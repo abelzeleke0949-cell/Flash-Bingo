@@ -1,0 +1,482 @@
+require('dotenv').config();
+
+// ============================================
+// ENVIRONMENT VALIDATION
+// ============================================
+const REQUIRED_ENV_VARS = ['BOT_TOKEN', 'MONGO_URI', 'ADMIN_KEY'];
+const missingVars = REQUIRED_ENV_VARS.filter(v => !process.env[v]);
+if (missingVars.length > 0) {
+    console.error('❌ FATAL: Missing required environment variables:', missingVars.join(', '));
+    process.exit(1);
+}
+
+const express = require('express');
+const mongoose = require('mongoose');
+const cors = require('cors');
+const helmet = require('helmet');
+const http = require('http');
+const { Server } = require('socket.io');
+const path = require('path');
+
+const bot = require('./bot/index');
+const { GameEngine, generateCard } = require('./game/engine');
+const User = require('./models/User');
+const Game = require('./models/Game');
+const Transaction = require('./models/Transaction');
+
+// Middleware
+const { 
+    requireTelegramAuth, 
+    requireWebhookAuth, 
+    requireAdminAuth,
+    verifyTelegramWebApp
+} = require('./middleware/auth');
+const { 
+    generalLimiter, 
+    financialLimiter, 
+    gameLimiter, 
+    webhookLimiter,
+    adminLimiter 
+} = require('./middleware/rateLimiter');
+
+// Services
+const walletService = require('./services/walletService');
+
+const app = express();
+
+// ============================================
+// SECURITY MIDDLEWARE
+// ============================================
+app.use(helmet({ contentSecurityPolicy: false })); // HTTP security headers (without strict CSP that blocks Telegram SDK)
+app.use(cors({
+    origin: (origin, callback) => callback(null, true),
+    credentials: true
+}));
+// Answer all OPTIONS preflight requests immediately before any auth middlewares
+app.use((req, res, next) => {
+    if (req.method === 'OPTIONS') {
+        return res.sendStatus(204);
+    }
+    next();
+});
+app.use(express.json());
+app.use(express.urlencoded({ extended: true }));
+
+// General rate limiting
+app.use('/api/', generalLimiter);
+
+// ============================================
+// STATIC FILES
+// ============================================
+app.use(express.static(path.join(__dirname, '../frontend/dist'), {
+    setHeaders: (res, filePath) => {
+        if (filePath.endsWith('.html')) {
+            res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate, proxy-revalidate');
+            res.setHeader('Pragma', 'no-cache');
+            res.setHeader('Expires', '0');
+        }
+    }
+}));
+
+// ============================================
+// DATABASE CONNECTION
+// ============================================
+mongoose.connect(process.env.MONGO_URI)
+    .then(() => console.log('✅ MongoDB connected'))
+    .catch(err => {
+        console.error('❌ MongoDB connection error:', err.message);
+        process.exit(1);
+    });
+
+// ============================================
+// TELEGRAM BOT
+// ============================================
+bot.launch()
+    .then(() => console.log('✅ Telegram bot launched!'))
+    .catch(err => console.error('❌ Telegram bot launch failed:', err.message));
+
+// Graceful shutdown
+const gracefulShutdown = async (signal) => {
+    console.log(`\n🛑 ${signal} received. Shutting down gracefully...`);
+    
+    // Stop accepting new connections
+    server.close(() => {
+        console.log('✅ HTTP server closed');
+    });
+    
+    // Stop bot
+    bot.stop(signal);
+    
+    // Close MongoDB connection
+    await mongoose.connection.close();
+    console.log('✅ MongoDB connection closed');
+    
+    process.exit(0);
+};
+
+process.once('SIGINT', () => gracefulShutdown('SIGINT'));
+process.once('SIGTERM', () => gracefulShutdown('SIGTERM'));
+
+// Handle uncaught errors
+process.on('unhandledRejection', (reason) => {
+    console.error('⚠️ Unhandled Rejection:', reason?.message || reason);
+});
+
+process.on('uncaughtException', (error) => {
+    console.error('⚠️ Uncaught Exception:', error.message);
+    // Don't exit in production - let process manager handle it
+    if (process.env.NODE_ENV !== 'production') {
+        process.exit(1);
+    }
+});
+
+// ============================================
+// SOCKET.IO SETUP
+// ============================================
+const server = http.createServer(app);
+const io = new Server(server, {
+    cors: { 
+        origin: (origin, callback) => callback(null, true),
+        methods: ['GET', 'POST'],
+        credentials: true
+    }
+});
+
+// Initialize Game Engines for different stakes
+const STAKES = [10]; //, 50, 100, 200, 500];
+const engines = {};
+for (const stake of STAKES) {
+    engines[stake] = new GameEngine(io, stake);
+}
+
+// WebSocket Authentication Middleware
+io.use((socket, next) => {
+    // In development mode or if skipping auth, bypass
+    if (process.env.NODE_ENV === 'development' || process.env.SKIP_AUTH === 'true') {
+        return next();
+    }
+
+    const initData = socket.handshake.auth?.initData || socket.handshake.query?.initData;
+    if (!initData) {
+        return next(new Error('Authentication error: Missing Telegram initData'));
+    }
+
+    const userData = verifyTelegramWebApp(initData, process.env.BOT_TOKEN);
+    if (!userData) {
+        return next(new Error('Authentication error: Invalid Telegram initData'));
+    }
+
+    socket.user = userData;
+    next();
+});
+
+// WebSocket Connections
+io.on('connection', (socket) => {
+    console.log('🔌 User connected:', socket.id);
+    
+    socket.on('joinRoom', async (stake) => {
+        // Leave any existing rooms
+        for (const s of STAKES) {
+            socket.leave(`room-${s}`);
+        }
+        
+        if (engines[stake]) {
+            socket.join(`room-${stake}`);
+            socket.emit('gameState', await engines[stake].getGameState());
+        }
+    });
+
+    socket.on('reserve-card', async ({ cardNum, stake, userId }) => {
+        console.log(`[Socket] reserve-card request: cardNum=${cardNum}, stake=${stake}, userId=${userId}`);
+        if (engines[stake]) {
+            const success = await engines[stake].reserveCard(cardNum.toString(), userId);
+            console.log(`[Socket] reserve-card result: ${success}`);
+        }
+    });
+
+    socket.on('release-card', async ({ cardNum, stake, userId }) => {
+        if (engines[stake]) {
+            await engines[stake].releaseCard(cardNum.toString(), userId);
+        }
+    });
+
+    socket.on('release-all-cards', async ({ stake, userId }) => {
+        if (engines[stake]) {
+            await engines[stake].releaseAllCards(userId);
+        }
+    });
+
+    socket.on('disconnect', () => {
+        console.log('🔌 User disconnected:', socket.id);
+        // We cannot reliably release all cards on disconnect without knowing the userId and stake here,
+        // but the 8-second auto-expiration in the engine handles orphaned locks gracefully.
+    });
+});
+
+// ============================================
+// PUBLIC API ENDPOINTS
+// ============================================
+
+// Health check
+app.get('/api/health', (req, res) => {
+    res.json({ 
+        status: 'ok', 
+        timestamp: new Date().toISOString(),
+        uptime: process.uptime()
+    });
+});
+
+// Authenticate / Get User Info (requires Telegram auth)
+app.post('/api/user', requireTelegramAuth, async (req, res) => {
+    const telegramId = req.user.telegramId;
+    const user = await User.findOne({ telegramId });
+    
+    if (!user) {
+        return res.status(404).json({ error: 'User not found. Please register via bot.' });
+    }
+    
+    res.json(user);
+});
+
+// ============================================
+// SMS WEBHOOK (Protected)
+// ============================================
+app.post('/api/sms-webhook', webhookLimiter, requireWebhookAuth, async (req, res) => {
+    console.log("--- SMS Webhook received ---");
+    
+    const body = req.body || {};
+    const text = body.content || body.text || body.message || body.msg || "";
+    
+    if (!text) {
+        return res.status(400).json({ error: 'No text provided' });
+    }
+    
+    console.log("Extracted text payload:", text.substring(0, 100) + '...');
+
+    let txnId = null;
+    let amount = null;
+    let senderInfo = null;
+
+    // Parse Telebirr SMS
+    if (text.toLowerCase().includes('telebirr') || text.includes('ቴሌብር')) {
+        let amountMatch = text.match(/received ETB\s*([\d,]+\.\d{2})/i) || text.match(/([\d,]+\.\d{2})\s*ብር.*ተቀብለዋል/i);
+        let txnMatch = text.match(/transaction number is\s*([A-Z0-9]+)/i) || text.match(/የሂሳብ እንቅስቃሴ ቁጥርዎ\s*([A-Z0-9]+)/i);
+        let senderMatch = text.match(/from\s+([^(]+)\s*\(/i) || text.match(/ከ\s+([^(]+)\s*\(/i);
+        
+        if (amountMatch && txnMatch) {
+            amount = parseFloat(amountMatch[1].replace(/,/g, ''));
+            txnId = txnMatch[1];
+            if (senderMatch) senderInfo = senderMatch[1].trim();
+        }
+    } 
+    // Parse CBE SMS
+    else if (text.includes('CBE') || text.includes('cbe.com.et') || text.includes('ንግድ ባንክ') || text.toLowerCase().includes('cbe')) {
+        let amountMatch = text.match(/received ETB\s*([\d,]+(?:\.\d+)?)/i) || text.match(/ETB\s*([\d,]+(?:\.\d+)?)/i) || text.match(/([\d,]+(?:\.\d+)?)\s*ብር/i);
+        let urlMatch = text.match(/cbe\.com\.et\/([A-Za-z0-9\-]+)/i);
+        let txnMatch = text.match(/transaction\s*(?:no|number|ref)?\D*([A-Z0-9]{8,})/i) || text.match(/የሂሳብ እንቅስቃሴ ቁጥርዎ\s*([A-Z0-9]+)/i);
+        let senderMatch = text.match(/from account[^)]+\(([^)]+)\)/i) || text.match(/ከ\s+([^(]+)/);
+
+        if (amountMatch && (urlMatch || txnMatch)) {
+            amount = parseFloat(amountMatch[1].replace(/,/g, ''));
+            txnId = urlMatch ? urlMatch[1] : txnMatch[1];
+            if (senderMatch) senderInfo = senderMatch[1].trim();
+        }
+    }
+
+    if (!txnId || !amount) {
+        return res.status(400).json({ error: 'Could not parse SMS format', text: text.substring(0, 200) });
+    }
+
+    // Check for duplicate transaction
+    let txn = await Transaction.findOne({ txnId });
+    if (txn) {
+        return res.status(200).json({ message: 'Transaction already processed' });
+    }
+
+    // Create new transaction object
+    txn = new Transaction({ txnId, amount, senderInfo, status: 'unclaimed', rawSms: text });
+    
+    // Attempt Auto-Deposit based on Masked Phone Number
+    let phoneLast4 = null;
+    let autoClaimedUser = null;
+
+    if (text.toLowerCase().includes('telebirr') || text.includes('ቴሌብር')) {
+        let phoneMatch = text.match(/\((?:251|0)?[97]\*+(\d{4})\)/);
+        if (phoneMatch) {
+            phoneLast4 = phoneMatch[1];
+        }
+    }
+
+    if (phoneLast4) {
+        // Find users matching the last 4 digits
+        const regex = new RegExp(`${phoneLast4}$`);
+        const matchingUsers = await User.find({ phoneNumber: regex });
+
+        if (matchingUsers.length === 1) {
+            autoClaimedUser = matchingUsers[0];
+            
+            // Auto claim it!
+            txn.status = 'claimed';
+            txn.claimedBy = autoClaimedUser.telegramId;
+            txn.claimedAt = new Date();
+            await txn.save();
+
+            const walletService = require('./services/walletService');
+            const result = await walletService.addBalance(autoClaimedUser.telegramId, amount);
+
+            console.log(`✅ AUTO-CLAIMED transaction: ${txnId} for ${amount} ETB by ${autoClaimedUser.telegramId}`);
+            
+            // Notify User
+            const bot = require('./bot/index');
+            try {
+                await bot.telegram.sendMessage(
+                    autoClaimedUser.telegramId,
+                    `🎉 ሰበር ዜና! የ ${amount} ብር ክፍያዎ በተሳካ ሁኔታ ገቢ ሆኗል!\n\nአዲሱ ቀሪ ሂሳብዎ: ${result.user.balance} ብር።`
+                );
+            } catch (err) {
+                console.error("Could not notify user of auto-deposit:", err.message);
+            }
+
+            return res.json({ success: true, txnId, amount, autoClaimed: true });
+        } else {
+            console.log(`⚠️ Auto-claim failed for ${txnId}: Found ${matchingUsers.length} users ending in ${phoneLast4}`);
+        }
+    }
+
+    // Save as unclaimed if auto-claim didn't happen
+    await txn.save();
+    
+    console.log(`✅ Saved unclaimed transaction: ${txnId} for ${amount} ETB`);
+    res.json({ success: true, txnId, amount, autoClaimed: false });
+});
+
+// ============================================
+// GAME ENDPOINTS (Protected)
+// ============================================
+
+// Buy Cards - Atomic operation to prevent race conditions
+app.post('/api/buy-cards', requireTelegramAuth, financialLimiter, async (req, res) => {
+    const telegramId = req.user.telegramId;
+    const { cardIds, stake } = req.body;
+    
+    // Validate input
+    if (!Array.isArray(cardIds) || cardIds.length < 1 || cardIds.length > 4) {
+        return res.status(400).json({ error: 'Invalid card selection (1-4 cards required)' });
+    }
+    
+    const engine = engines[stake];
+    if (!engine) {
+        return res.status(400).json({ error: 'Invalid room stake' });
+    }
+
+    const game = await Game.findById(engine.currentGameId);
+    if (!game || game.status !== 'waiting') {
+        return res.status(400).json({ error: 'Game not accepting purchases' });
+    }
+
+    const totalCost = game.stakePerCard * cardIds.length;
+    
+    // ATOMIC balance deduction - prevents race conditions
+    const result = await walletService.deductBalance(telegramId, totalCost);
+    
+    if (!result.success) {
+        return res.status(400).json({ error: result.error });
+    }
+    
+    const user = result.user;
+
+    // Generate cards and update game
+    const newCards = [];
+    for (const cardId of cardIds) {
+        const ownerName = user.username ? `@${user.username}` : user.phoneNumber;
+        const c = generateCard(user.telegramId, ownerName);
+        c.cardId = cardId.toString();
+        newCards.push(c);
+        game.cards.push(c);
+    }
+
+    game.totalStake += totalCost;
+    game.playersCount += 1;
+    await game.save();
+
+    res.json({ success: true, cards: newCards, balance: user.balance });
+});
+
+// Mark Number on Card
+app.post('/api/mark-number', requireTelegramAuth, gameLimiter, async (req, res) => {
+    const telegramId = req.user.telegramId;
+    const { cardId, number, stake } = req.body;
+    
+    const engine = engines[stake];
+    if (!engine) {
+        return res.status(400).json({ error: 'Invalid room stake' });
+    }
+
+    const game = await Game.findById(engine.currentGameId);
+    if (!game || game.status !== 'active') {
+        return res.status(400).json({ error: 'Game not active' });
+    }
+
+    // Check if number was drawn
+    if (!game.drawnNumbers.includes(number)) {
+        return res.status(400).json({ error: 'Number not drawn yet' });
+    }
+
+    // Atomic update of marked numbers
+    const updateResult = await Game.findOneAndUpdate(
+        { _id: game._id, cards: { $elemMatch: { cardId: String(cardId), ownerId: telegramId } } },
+        { $addToSet: { "cards.$.markedNumbers": number } },
+        { new: true }
+    );
+
+    if (!updateResult) {
+        return res.status(404).json({ error: 'Card not found or not owned by you' });
+    }
+
+    const updatedCard = updateResult.cards.find(c => c.cardId === String(cardId));
+    res.json({ success: true, markedNumbers: updatedCard.markedNumbers });
+});
+
+// Claim Bingo
+app.post('/api/claim-bingo', requireTelegramAuth, gameLimiter, async (req, res) => {
+    const telegramId = req.user.telegramId;
+    const { cardId, stake } = req.body;
+    
+    const engine = engines[stake];
+    if (!engine) {
+        return res.status(400).json({ error: 'Invalid room stake' });
+    }
+
+    const result = await engine.claimBingoCorrect(engine.currentGameId, cardId, telegramId);
+    
+    if (result.success) {
+        res.json(result);
+    } else {
+        res.status(400).json(result);
+    }
+});
+
+// ============================================
+// ADMIN API ROUTES
+// ============================================
+const adminRouter = require('./routes/admin');
+app.use('/api/admin', adminLimiter, adminRouter);
+
+// ============================================
+// CATCH-ALL ROUTE
+// ============================================
+app.use((req, res) => {
+    res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate, proxy-revalidate');
+    res.setHeader('Pragma', 'no-cache');
+    res.setHeader('Expires', '0');
+    res.sendFile(path.join(__dirname, '../frontend/dist/index.html'));
+});
+
+// ============================================
+// START SERVER
+// ============================================
+const PORT = process.env.PORT || 3000;
+server.listen(PORT, () => {
+    console.log(`🚀 Backend running on port ${PORT}`);
+    console.log(`📡 Environment: ${process.env.NODE_ENV || 'development'}`);
+});

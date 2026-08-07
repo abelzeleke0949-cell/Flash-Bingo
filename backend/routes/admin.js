@@ -1,0 +1,352 @@
+const express = require('express');
+const router = express.Router();
+const crypto = require('crypto');
+const User = require('../models/User');
+const Transaction = require('../models/Transaction');
+const Withdrawal = require('../models/Withdrawal');
+const Game = require('../models/Game');
+const bot = require('../bot/index');
+const walletService = require('../services/walletService');
+
+// ============================================
+// ADMIN AUTHENTICATION MIDDLEWARE
+// ============================================
+router.use((req, res, next) => {
+    if (req.method === 'OPTIONS') {
+        return next();
+    }
+    const adminKey = req.headers['x-admin-key'];
+    const expectedKey = process.env.ADMIN_KEY;
+    
+    if (!adminKey) {
+        return res.status(401).json({ error: 'Admin key required in x-admin-key header' });
+    }
+    
+    if (!expectedKey) {
+        console.error('❌ ADMIN_KEY not set in environment!');
+        return res.status(500).json({ error: 'Server configuration error' });
+    }
+    
+    // Timing-safe comparison to prevent timing attacks
+    try {
+        if (!crypto.timingSafeEqual(
+            Buffer.from(String(adminKey), 'utf8'),
+            Buffer.from(expectedKey, 'utf8')
+        )) {
+            return res.status(403).json({ error: 'Invalid admin key' });
+        }
+    } catch (e) {
+        return res.status(403).json({ error: 'Invalid admin key' });
+    }
+    
+    next();
+});
+
+// ============================================
+// STATS ENDPOINT
+// ============================================
+router.get('/stats', async (req, res) => {
+    try {
+        const totalUsers = await User.countDocuments();
+        
+        const balanceAgg = await User.aggregate([
+            { $group: { _id: null, totalBalance: { $sum: "$balance" }, totalFrozen: { $sum: "$frozenBalance" } } }
+        ]);
+        const totalUserBalance = balanceAgg.length > 0 ? balanceAgg[0].totalBalance : 0;
+        const totalFrozenBalance = balanceAgg.length > 0 ? balanceAgg[0].totalFrozen : 0;
+
+        const depositAgg = await Transaction.aggregate([
+            { $match: { status: 'claimed' } },
+            { $group: { _id: null, totalAmount: { $sum: "$amount" }, count: { $sum: 1 } } }
+        ]);
+        const totalDeposits = depositAgg.length > 0 ? depositAgg[0].totalAmount : 0;
+        const depositCount = depositAgg.length > 0 ? depositAgg[0].count : 0;
+
+        const pendingWithdrawalsCount = await Withdrawal.countDocuments({ status: 'pending' });
+        
+        const withdrawalsAgg = await Withdrawal.aggregate([
+            { $match: { status: 'approved' } },
+            { $group: { _id: null, total: { $sum: "$amount" }, count: { $sum: 1 } } }
+        ]);
+        const totalWithdrawals = withdrawalsAgg.length > 0 ? withdrawalsAgg[0].total : 0;
+
+        const activeGamesCount = await Game.countDocuments({ status: { $in: ['active', 'waiting'] } });
+        const finishedGamesCount = await Game.countDocuments({ status: 'finished' });
+
+        res.json({
+            totalUsers,
+            totalUserBalance,
+            totalFrozenBalance,
+            totalDeposits,
+            depositCount,
+            pendingWithdrawalsCount,
+            totalWithdrawals,
+            activeGamesCount,
+            finishedGamesCount
+        });
+    } catch (err) {
+        res.status(500).json({ error: err.message });
+    }
+});
+
+// ============================================
+// USER MANAGEMENT
+// ============================================
+
+// Get users with pagination
+router.get('/users', async (req, res) => {
+    try {
+        const { search, page = 1, limit = 100 } = req.query;
+        const skip = (parseInt(page) - 1) * parseInt(limit);
+        
+        let query = {};
+        if (search) {
+            query = {
+                $or: [
+                    { username: { $regex: search, $options: 'i' } },
+                    { telegramId: { $regex: search, $options: 'i' } },
+                    { phoneNumber: { $regex: search, $options: 'i' } }
+                ]
+            };
+        }
+        
+        const users = await User.find(query)
+            .sort({ balance: -1, registeredAt: -1 })
+            .skip(skip)
+            .limit(parseInt(limit));
+            
+        const total = await User.countDocuments(query);
+        
+        res.json({ users, total, page: parseInt(page), limit: parseInt(limit) });
+    } catch (err) {
+        res.status(500).json({ error: err.message });
+    }
+});
+
+// Adjust user balance (atomic operation)
+router.post('/user/balance', async (req, res) => {
+    try {
+        const { telegramId, adjustmentAmount, reason } = req.body;
+        
+        if (!telegramId || adjustmentAmount === undefined || isNaN(adjustmentAmount)) {
+            return res.status(400).json({ error: 'Invalid telegramId or adjustment amount' });
+        }
+
+        const delta = Number(adjustmentAmount);
+        
+        // Use atomic wallet service
+        const result = await walletService.adjustBalance(telegramId, delta);
+        
+        if (!result.success) {
+            return res.status(400).json({ error: result.error });
+        }
+        
+        const user = result.user;
+
+        // Send Telegram notification
+        try {
+            const sign = delta >= 0 ? '+' : '';
+            const reasonText = reason ? `\nምክንያት (Reason): ${reason}` : '';
+            await bot.telegram.sendMessage(
+                user.telegramId,
+                `🔔 የአስተዳዳሪ (Admin) የሂሳብ ማስተካከያ:\nየሂሳብ ለውጥ: ${sign}${delta} ብር${reasonText}\nአዲሱ ቀሪ ሂሳብዎ: ${user.balance} ብር።`
+            );
+        } catch (botErr) {
+            console.warn(`Could not send Telegram message to ${user.telegramId}:`, botErr.message);
+        }
+
+        res.json({ success: true, user });
+    } catch (err) {
+        res.status(500).json({ error: err.message });
+    }
+});
+
+// ============================================
+// WITHDRAWAL MANAGEMENT
+// ============================================
+
+// Get withdrawals with pagination
+router.get('/withdrawals', async (req, res) => {
+    try {
+        const { status, page = 1, limit = 100 } = req.query;
+        const skip = (parseInt(page) - 1) * parseInt(limit);
+        
+        let query = {};
+        if (status && status !== 'all') {
+            query.status = status;
+        }
+        
+        const withdrawals = await Withdrawal.find(query)
+            .sort({ createdAt: -1 })
+            .skip(skip)
+            .limit(parseInt(limit));
+            
+        const total = await Withdrawal.countDocuments(query);
+        
+        res.json({ withdrawals, total, page: parseInt(page), limit: parseInt(limit) });
+    } catch (err) {
+        res.status(500).json({ error: err.message });
+    }
+});
+
+// Approve withdrawal - deduct from FROZEN balance (already locked)
+router.post('/withdrawals/:id/approve', async (req, res) => {
+    try {
+        const withdrawal = await Withdrawal.findById(req.params.id);
+        if (!withdrawal) {
+            return res.status(404).json({ error: 'Withdrawal request not found' });
+        }
+        if (withdrawal.status !== 'pending') {
+            return res.status(400).json({ error: 'Request is already processed' });
+        }
+
+        // Deduct from frozen balance (funds were already frozen on request)
+        const result = await walletService.deductFrozenBalance(withdrawal.telegramId, withdrawal.amount);
+        
+        if (!result.success) {
+            return res.status(400).json({ 
+                error: `Frozen balance issue: ${result.error}. Funds may have already been used.` 
+            });
+        }
+
+        withdrawal.status = 'approved';
+        withdrawal.processedAt = new Date();
+        await withdrawal.save();
+
+        // Send Telegram alert
+        try {
+            await bot.telegram.sendMessage(
+                withdrawal.telegramId,
+                `✅ የገንዘብ ማውጫ ጥያቄዎ ፀድቋል! አድራሻዎ ላይ ገቢ መደረጉን ያረጋግጡ።\nየተላከው መጠን: ${withdrawal.amount} ብር (${withdrawal.method} -> ${withdrawal.accountDetail})\nአዲሱ ቀሪ ሂሳብዎ: ${result.user.balance} ብር ነው።`
+            );
+        } catch (botErr) {
+            console.warn(`Failed notifying user ${withdrawal.telegramId}:`, botErr.message);
+        }
+
+        res.json({ success: true, withdrawal, userBalance: result.user.balance });
+    } catch (err) {
+        res.status(500).json({ error: err.message });
+    }
+});
+
+// Reject withdrawal - unfreeze funds back to balance
+router.post('/withdrawals/:id/reject', async (req, res) => {
+    try {
+        const { reason } = req.body;
+        const withdrawal = await Withdrawal.findById(req.params.id);
+        
+        if (!withdrawal) {
+            return res.status(404).json({ error: 'Withdrawal request not found' });
+        }
+        if (withdrawal.status !== 'pending') {
+            return res.status(400).json({ error: 'Request is already processed' });
+        }
+
+        // Refund frozen balance back to available balance
+        const result = await walletService.unfreezeBalance(withdrawal.telegramId, withdrawal.amount);
+
+        withdrawal.status = 'rejected';
+        withdrawal.adminComment = reason || 'Declined by Admin';
+        withdrawal.processedAt = new Date();
+        await withdrawal.save();
+
+        // Send Telegram alert
+        try {
+            await bot.telegram.sendMessage(
+                withdrawal.telegramId,
+                `❌ የገንዘብ ማውጫ ጥያቄዎ (${withdrawal.amount} ብር) በአስተዳዳሪው ውድቅ ተደርጓል።\nምክንያት: ${withdrawal.adminComment}\n\nገንዘብዎ ወደ ሂሳብዎ ተመልሷል (${result.success ? result.user.balance : 'N/A'} ብር)።`
+            );
+        } catch (botErr) {
+            console.warn(`Failed notifying user ${withdrawal.telegramId}:`, botErr.message);
+        }
+
+        res.json({ success: true, withdrawal, userBalance: result.user?.balance });
+    } catch (err) {
+        res.status(500).json({ error: err.message });
+    }
+});
+
+// ============================================
+// TRANSACTIONS & GAMES
+// ============================================
+
+router.get('/transactions', async (req, res) => {
+    try {
+        const { page = 1, limit = 100 } = req.query;
+        const skip = (parseInt(page) - 1) * parseInt(limit);
+        
+        const txns = await Transaction.find()
+            .sort({ receivedAt: -1 })
+            .skip(skip)
+            .limit(parseInt(limit));
+            
+        const total = await Transaction.countDocuments();
+        
+        res.json({ txns, total, page: parseInt(page), limit: parseInt(limit) });
+    } catch (err) {
+        res.status(500).json({ error: err.message });
+    }
+});
+
+router.get('/games', async (req, res) => {
+    try {
+        const activeRooms = await Game.find({ status: { $in: ['waiting', 'active'] } })
+            .sort({ stakePerCard: 1 });
+        const recentFinished = await Game.find({ status: 'finished', winners: { $exists: true, $ne: [] } })
+            .sort({ startTime: -1 })
+            .limit(20);
+        res.json({ activeRooms, recentFinished });
+    } catch (err) {
+        res.status(500).json({ error: err.message });
+    }
+});
+
+// ============================================
+// BROADCAST - Async batched processing
+// ============================================
+router.post('/broadcast', async (req, res) => {
+    try {
+        const { message } = req.body;
+        if (!message || message.trim() === '') {
+            return res.status(400).json({ error: 'Message text cannot be empty' });
+        }
+
+        const users = await User.find({ telegramId: { $exists: true, $ne: null } }, 'telegramId');
+        
+        // Respond immediately - process in background
+        res.json({ 
+            success: true, 
+            message: `Broadcast started for ${users.length} users`,
+            totalTargeted: users.length
+        });
+        
+        // Process in background with rate limiting (25 messages/second)
+        const BATCH_SIZE = 25;
+        const BATCH_DELAY = 1000; // 1 second between batches
+        
+        let successCount = 0;
+        let failCount = 0;
+        
+        for (let i = 0; i < users.length; i += BATCH_SIZE) {
+            const batch = users.slice(i, i + BATCH_SIZE);
+            
+            await Promise.allSettled(batch.map(user => 
+                bot.telegram.sendMessage(user.telegramId, `📣 የፊኒክስ ቢንጎ ማሳሰቢያና መልዕክት:\n\n${message}`)
+                    .then(() => { successCount++; })
+                    .catch(() => { failCount++; })
+            ));
+            
+            // Wait between batches to respect Telegram rate limits
+            if (i + BATCH_SIZE < users.length) {
+                await new Promise(resolve => setTimeout(resolve, BATCH_DELAY));
+            }
+        }
+        
+        console.log(`📢 Broadcast complete: ${successCount} sent, ${failCount} failed`);
+        
+    } catch (err) {
+        res.status(500).json({ error: err.message });
+    }
+});
+
+module.exports = router;
