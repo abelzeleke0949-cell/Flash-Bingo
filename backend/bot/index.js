@@ -423,8 +423,8 @@ bot.hears(/^\/help|Help ❓/i, async (ctx) => {
         `📖 አጨዋወት (/how_to_play):\n` +
         `   • ጨዋታውንና ማስገቢያውን እንዴት እንደሚጠቀሙ ለማየት።\n\n` +
         `📞 ለተጨማሪ እርዳታ እና ለጥያቄዎች የመረጃ ማዕከላችንን ያግኙ:\n` +
-        `👉 ቴሌግራም አድራሻ (Telegram): @PhoenixBingoSupport\n` +
-        `👉 ስልክ ቁጥር (Phone Support): 0980126415 (Abel Zeleke Asemaraw)`;
+        `👉 ቴሌግራም አድራሻ (Telegram): @PheonixB1\n` +
+        `👉 ስልክ ቁጥር (Phone Support): 0980126415 (Abel)`;
     await ctx.reply(helpText);
 });
 
