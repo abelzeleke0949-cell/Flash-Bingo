@@ -150,32 +150,69 @@ bot.hears(/^\/withdraw|Withdraw 💸/i, async (ctx) => {
     );
 });
 
-bot.action('withdraw_telebirr', async (ctx) => {
-    await ctx.reply("በቴሌብር ለማውጣት: እባክዎ ስልክ ቁጥርዎን በሚከተለው ትዕዛዝ ያስገቡ:\n/telebirr <የስልክ_ቁጥር>\n\nምሳሌ: /telebirr 0911234567");
-});
+// State for conversational withdrawal
+const withdrawalState = new Map();
 
-bot.action('withdraw_cbe_acc', async (ctx) => {
-    await ctx.reply("በCBE አካውንት ለማውጣት: እባክዎ የአካውንት ቁጥርዎን በሚከተለው ትዕዛዝ ያስገቡ:\n/cbe_acc <የአካውንት_ቁጥር>\n\nምሳሌ: /cbe_acc 1000123456789");
+bot.action('withdraw_telebirr', async (ctx) => {
+    withdrawalState.set(ctx.from.id.toString(), 'Telebirr');
+    await ctx.reply("ስንት ብር ማውጣት ይፈልጋሉ? እባክዎ ማውጣት የሚፈልጉትን የብር መጠን ብቻ ይፃፉ (ምሳሌ: 50)");
 });
 
 bot.action('withdraw_cbe_wallet', async (ctx) => {
-    await ctx.reply("በCBE Wallet ለማውጣት: እባክዎ ስልክ ቁጥርዎን በሚከተለው ትዕዛዝ ያስገቡ:\n/cbe_wallet <ስልክ_ቁጥር>\n\nምሳሌ: /cbe_wallet 0911234567");
+    withdrawalState.set(ctx.from.id.toString(), 'CBE Wallet');
+    await ctx.reply("ስንት ብር ማውጣት ይፈልጋሉ? እባክዎ ማውጣት የሚፈልጉትን የብር መጠን ብቻ ይፃፉ (ምሳሌ: 50)");
 });
 
-bot.command('telebirr', async (ctx) => {
-    const phone = ctx.message.text.split(' ')[1];
-    if (!phone) return ctx.reply("እባክዎ ስልክ ቁጥርዎን ያስገቡ። ምሳሌ: /telebirr 0911234567");
+bot.action('withdraw_cbe_acc', async (ctx) => {
+    withdrawalState.set(ctx.from.id.toString(), 'CBE Account');
+    await ctx.reply("ስንት ብር ማውጣት ይፈልጋሉ? እና የCBE አካውንት ቁጥርዎን ይፃፉ\n\nምሳሌ: 50 1000123456789");
+});
 
+bot.on('text', async (ctx, next) => {
     const telegramId = ctx.from.id.toString();
+    if (!withdrawalState.has(telegramId)) {
+        return next();
+    }
+
+    const method = withdrawalState.get(telegramId);
+    const text = ctx.message.text.trim();
+    
+    // Cancel withdrawal state if they click a main menu button or send a command
+    const reservedWords = ['play', 'deposit', 'withdraw', 'balance', 'history', 'invite', 'how', 'update', 'help', 'start'];
+    if (text.startsWith('/') || reservedWords.some(word => text.toLowerCase().startsWith(word))) {
+        withdrawalState.delete(telegramId);
+        return next();
+    }
+
     const user = await User.findOne({ telegramId });
     if (!user) return ctx.reply("እባክዎ መጀመሪያ ይመዝገቡ (/start)");
 
-    const amount = user.balance || 0;
-    if (amount <= 0) {
-        return ctx.reply("❌ ለማውጣት በቂ ቀሪ ሂሳብ የለዎትም (0 ብር ላይ ነዎት)።");
+    let amount = 0;
+    let accountDetail = user.phoneNumber || "No phone registered";
+
+    if (method === 'CBE Account') {
+        const parts = text.split(' ');
+        amount = parseInt(parts[0]);
+        if (parts.length > 1) {
+            accountDetail = parts[1];
+        } else {
+            return ctx.reply("እባክዎ መጠኑን እና አካውንት ቁጥሩን በአንድ ላይ ይፃፉ! (ምሳሌ: 50 1000123456789)");
+        }
+    } else {
+        amount = parseInt(text);
+        if (!user.phoneNumber) {
+            return ctx.reply("❌ ስልክ ቁጥር አልተመዘገበም። እባክዎ /start በመጫን ስልክዎን ያስመዝግቡ።");
+        }
     }
 
-    // ATOMIC: Freeze balance immediately to prevent double-spend
+    if (isNaN(amount) || amount <= 0) {
+        return ctx.reply("እባክዎ ትክክለኛ የብር መጠን ያስገቡ! (ምሳሌ: 50)");
+    }
+
+    if (user.balance < amount) {
+        return ctx.reply(`❌ ለማውጣት በቂ ቀሪ ሂሳብ የለዎትም። (ቀሪ ሂሳብዎ: ${user.balance} ብር ነው)`);
+    }
+
     const walletService = require('../services/walletService');
     const result = await walletService.freezeBalance(telegramId, amount);
     
@@ -187,77 +224,13 @@ bot.command('telebirr', async (ctx) => {
         telegramId,
         username: user.username || ctx.from.first_name || "Unknown",
         amount: amount,
-        method: 'Telebirr',
-        accountDetail: phone
+        method: method,
+        accountDetail: accountDetail
     }).save();
 
-    await ctx.reply(`✅ የቴሌብር ማውጫ ጥያቄዎ ለገምጋሚ ተመዝግቧል። (${amount} ብር ወደ ${phone})\n\n⚠️ መጠኑ ከሂሳብዎ ተይዟል። በአስተዳዳሪ (Admin) ሲፀድቅ ይላካል!\nቀሪ ሂሳብ: ${result.user.balance} ብር`);
-    await sendMainMenu(ctx, result.user);
-});
+    withdrawalState.delete(telegramId);
 
-bot.command('cbe_acc', async (ctx) => {
-    const acc = ctx.message.text.split(' ')[1];
-    if (!acc) return ctx.reply("እባክዎ የአካውንት ቁጥርዎን ያስገቡ። ምሳሌ: /cbe_acc 1000123456789");
-    
-    const telegramId = ctx.from.id.toString();
-    const user = await User.findOne({ telegramId });
-    if (!user) return ctx.reply("እባክዎ መጀመሪያ ይመዝገቡ (/start)");
-
-    const amount = user.balance || 0;
-    if (amount <= 0) {
-        return ctx.reply("❌ ለማውጣት በቂ ቀሪ ሂሳብ የለዎትም (0 ብር ላይ ነዎት)።");
-    }
-
-    // ATOMIC: Freeze balance immediately to prevent double-spend
-    const walletService = require('../services/walletService');
-    const result = await walletService.freezeBalance(telegramId, amount);
-    
-    if (!result.success) {
-        return ctx.reply("❌ የሂሳብ ማውጫ ጥያቄ አልተሳካም። እባክዎ እንደገና ይሞክሩ።");
-    }
-
-    await new Withdrawal({
-        telegramId,
-        username: user.username || ctx.from.first_name || "Unknown",
-        amount: amount,
-        method: 'CBE Account',
-        accountDetail: acc
-    }).save();
-
-    await ctx.reply(`✅ የCBE አካውንት ማውጫ ጥያቄዎ ለገምጋሚ ተመዝግቧል። (${amount} ብር ወደ ${acc})\n\n⚠️ መጠኑ ከሂሳብዎ ተይዟል። በአስተዳዳሪ (Admin) ሲፀድቅ ይላካል!\nቀሪ ሂሳብ: ${result.user.balance} ብር`);
-    await sendMainMenu(ctx, result.user);
-});
-
-bot.command('cbe_wallet', async (ctx) => {
-    const phone = ctx.message.text.split(' ')[1];
-    if (!phone) return ctx.reply("እባክዎ ስልክ ቁጥርዎን ያስገቡ። ምሳሌ: /cbe_wallet 0911234567");
-    
-    const telegramId = ctx.from.id.toString();
-    const user = await User.findOne({ telegramId });
-    if (!user) return ctx.reply("እባክዎ መጀመሪያ ይመዝገቡ (/start)");
-
-    const amount = user.balance || 0;
-    if (amount <= 0) {
-        return ctx.reply("❌ ለማውጣት በቂ ቀሪ ሂሳብ የለዎትም (0 ብር ላይ ነዎት)።");
-    }
-
-    // ATOMIC: Freeze balance immediately to prevent double-spend
-    const walletService = require('../services/walletService');
-    const result = await walletService.freezeBalance(telegramId, amount);
-    
-    if (!result.success) {
-        return ctx.reply("❌ የሂሳብ ማውጫ ጥያቄ አልተሳካም። እባክዎ እንደገና ይሞክሩ።");
-    }
-
-    await new Withdrawal({
-        telegramId,
-        username: user.username || ctx.from.first_name || "Unknown",
-        amount: amount,
-        method: 'CBE Wallet',
-        accountDetail: phone
-    }).save();
-
-    await ctx.reply(`✅ የCBE Wallet ማውጫ ጥያቄዎ ለገምጋሚ ተመዝግቧል። (${amount} ብር ወደ ${phone})\n\n⚠️ መጠኑ ከሂሳብዎ ተይዟል። በአስተዳዳሪ (Admin) ሲፀድቅ ይላካል!\nቀሪ ሂሳብ: ${result.user.balance} ብር`);
+    await ctx.reply(`✅ የ ${method} ማውጫ ጥያቄዎ ለገምጋሚ ተመዝግቧል። (${amount} ብር ወደ ${accountDetail})\n\n⚠️ መጠኑ ከሂሳብዎ ተይዟል። በአስተዳዳሪ (Admin) ሲፀድቅ ይላካል!\nቀሪ ሂሳብ: ${result.user.balance} ብር`);
     await sendMainMenu(ctx, result.user);
 });
 
