@@ -30,14 +30,13 @@ bot.hears(/^\/start|Start 🚀/i, async (ctx) => {
 
     const referrerId = ctx.message.text.split(' ')[1];
     if (referrerId && referrerId !== telegramId && !existingUser) {
-        // Create initial record to track referrer
         existingUser = new User({ telegramId, username, referredBy: referrerId, balance: 0 });
         await existingUser.save().catch(() => {});
     }
 
     if (!existingUser || !existingUser.phoneNumber) {
         await ctx.reply(
-            "እንኳን ወደ ፊኒክስ ቢንጎ በደህና መጡ! ምዝገባውን ለማጠናቀቅ እባክዎ ስልክ ቁጥርዎን ያጋሩ።",
+            "⚡ እንኳን ወደ Light Bingo በደህና መጡ! ምዝገባውን ለማጠናቀቅ እባክዎ ስልክ ቁጥርዎን ያጋሩ።",
             Markup.keyboard([
                 Markup.button.contactRequest("ስልክ ቁጥርዎን ያጋሩ 📱")
             ]).resize().oneTime()
@@ -64,12 +63,12 @@ bot.on('contact', async (ctx) => {
             telegramId,
             username: ctx.from.username || ctx.from.first_name || "Unknown",
             phoneNumber,
-            balance: 20
+            balance: 5
         });
     } else {
         user.phoneNumber = phoneNumber;
         if (isNewRegistration) {
-            user.balance = (user.balance || 0) + 20;
+            user.balance = (user.balance || 0) + 5;
             if (user.referredBy) {
                 const referrer = await User.findOne({ telegramId: user.referredBy });
                 if (referrer) {
@@ -78,7 +77,7 @@ bot.on('contact', async (ctx) => {
                     try {
                         await bot.telegram.sendMessage(
                             referrer.telegramId,
-                            `🎉 የተጋበዘ ጓደኛዎ ተመዝግቧል! አጠቃላይ የተጋበዙ ሰዎች ብዛት: ${referrer.referralCount} ሆነዋል።\n\nበየ 10 ሰው 20 ብር የቦነስ ሽልማት ያገኛሉ! ለመመልከት /invite ይበሉ።`
+                            `⚡ Light Bingo: የተጋበዘ ጓደኛዎ ተመዝግቧል! አጠቃላይ የተጋበዙ ሰዎች ብዛት: ${referrer.referralCount} ሆነዋል።\n\nበየ 10 ሰው 5 ብር የቦነስ ሽልማት ያገኛሉ! ለመመልከት /invite ይበሉ።`
                         );
                     } catch (err) {}
                 }
@@ -89,13 +88,13 @@ bot.on('contact', async (ctx) => {
 
     if (isNewRegistration) {
         await ctx.reply(
-            `ምዝገባው ተጠናቋል! 🎉 የእንኳን ደህና መጡ ሽልማት አግኝተዋል።`,
+            `⚡ Light Bingo ምዝገባው ተጠናቋል! 🎉 5 ብር የእንኳን ደህና መጡ ሽልማት አግኝተዋል።`,
             Markup.inlineKeyboard([
                 Markup.button.callback("ሽልማትዎን ይውሰዱ 🎁", "claim_reward")
             ])
         );
     } else {
-        await ctx.reply("ስልክ ቁጥርዎ አัป데이트 ተደርጓል!");
+        await ctx.reply("ስልክ ቁጥርዎ ተሻሽሏል!");
         await sendMainMenu(ctx, user);
     }
 });
@@ -105,7 +104,7 @@ bot.action('claim_reward', async (ctx) => {
     const user = await User.findOne({ telegramId });
     
     if (user) {
-        await ctx.editMessageText(`✅ የእንኳን ደህና መጡ 20 ብር ሽልማት ሂሳብዎ ላይ ገቢ ሆኗል! አጠቃላይ ሂሳብ: ${user.balance} ብር።`);
+        await ctx.editMessageText(`✅ የእንኳን ደህና መጡ 5 ብር ሽልማት ሂሳብዎ ላይ ገቢ ሆኗል! አጠቃላይ ሂሳብ: ${user.balance} ብር።`);
         await sendMainMenu(ctx, user);
     }
 });
@@ -113,7 +112,7 @@ bot.action('claim_reward', async (ctx) => {
 // Deposit flow (Restricted to Telebirr Only)
 bot.hears(/^\/deposit|Deposit 💰/i, async (ctx) => {
     await ctx.reply(
-        "የገንዘብ ማስገቢያ አማራጭ (Deposit Option):\nከ20 ብር እስከ 10,000 ብር ማስገባት ይችላሉ።\n\nየመክፈያ አማራጩን ይምረጡ:",
+        "⚡ Light Bingo - የገንዘብ ማስገቢያ አማራጭ (Deposit Option):\nከ20 ብር እስከ 10,000 ብር ማስገባት ይችላሉ።\n\nየመክፈያ አማራጩን ይምረጡ:",
         Markup.inlineKeyboard([
             [Markup.button.callback("ቴሌብር (Telebirr) 📱", "pay_telebirr")]
         ])
@@ -121,7 +120,7 @@ bot.hears(/^\/deposit|Deposit 💰/i, async (ctx) => {
 });
 
 bot.action('pay_telebirr', async (ctx) => {
-    const msg = `📱 የቴሌብር (Telebirr) መክፈያ አድራሻ:\n\n1. ስልክ ቁጥር: 0980126415 (ባለቤት: Abel Zeleke)\n2. ማስገባት የሚፈልጉትን ገንዘብ ይላኩ (20 - 10,000 ብር)\n\n⚠️ ጠቃሚ ማሳሰቢያ: ገንዘቡን ሲልኩ እዚህ ቦት ላይ በተመዘገቡበት (contact share ባደረጉበት) ስልክ ቁጥር ብቻ ይላኩ!\n\nገንዘብዎ እንደተላከ ሲስተሙ በራሱ ጊዜ ወዲያውኑ ወደ ሂሳብዎ ገቢ ያደርጋል። ምንም አይነት የትራንዛክሽን ቁጥር መላክ አያስፈልግዎትም! 🚀`;
+    const msg = `📱 Light Bingo - የቴሌብር (Telebirr) መክፈያ አድራሻ:\n\n1. ስልክ ቁጥር: 09XXXXXXXX\n2. ማስገባት የሚፈልጉትን ገንዘብ ይላኩ (20 - 10,000 ብር)\n\n⚠️ ጠቃሚ ማሳሰቢያ: ገንዘቡን ሲልኩ እዚህ ቦት ላይ በተመዘገቡበት (contact share ባደረጉበት) ስልክ ቁጥር ብቻ ይላኩ!\n\nገንዘቡ እንደተላከ ሲስተሙ በራሱ ጊዜ ወዲያውኑ ወደ ሂሳብዎ ገቢ ያደርጋል። ምንም አይነት የትራንዛክሽን ቁጥር መላክ አያስፈልግዎትም! ⚡`;
     await ctx.reply(msg);
 });
 
@@ -131,7 +130,7 @@ bot.command('pay', async (ctx) => {
         return ctx.reply("እባክዎ ትክክለኛ መጠን ያስገቡ (ከ20 - 10000 ብር)። ምሳሌ: /pay 100");
     }
     await ctx.reply(
-        `የክፍያ ትዕዛዝዎ ተመዝግቧል።\n\nእባክዎ ${amount} ብር ከዚህ በታች ወዳለው የቴሌብር አድራሻ ይላኩ:\n👉 0980126415 (Abel Zeleke)\n\n⚠️ ማሳሰቢያ: እባክዎ በተመዘገቡበት ስልክ ቁጥር ብቻ ገንዘቡን ይላኩ። ሲልኩ ሲስተሙ ወዲያውኑ ፈልጎ ሂሳብዎን በራሱ ያሳድጋል! (የትራንዛክሽን ቁጥር አያስፈልግም)`
+        `⚡ Light Bingo - የክፍያ ትዕዛዝዎ ተመዝግቧል።\n\nእባክዎ ${amount} ብር ከዚህ በታች ወዳለው የቴሌብር አድራሻ ይላኩ:\n👉 0980126415 (Abel Zeleke)\n\n⚠️ ማሳሰቢያ: እባክዎ በተመዘገቡበት ስልክ ቁጥር ብቻ ገንዘቡን ይላኩ። ሲልኩ ሲስተሙ ወዲያውኑ ፈልጎ ሂሳብዎን በራሱ ያሳድጋል! (የትራንዛክሽን ቁጥር አያስፈልግም)`
     );
 });
 
@@ -141,7 +140,7 @@ bot.command('pay', async (ctx) => {
 // Withdrawal flow with Admin Queue recording
 bot.hears(/^\/withdraw|Withdraw 💸/i, async (ctx) => {
     await ctx.reply(
-        "የገንዘብ ማውጫ አማራጭዎን ይምረጡ:",
+        "⚡ Light Bingo - የገንዘብ ማውጫ አማራጭዎን ይምረጡ:",
         Markup.inlineKeyboard([
             [Markup.button.callback("ቴሌብር (Telebirr)", "withdraw_telebirr")],
             [Markup.button.callback("የኢትዮጵያ ንግድ ባንክ (CBE Account)", "withdraw_cbe_acc")],
@@ -230,21 +229,21 @@ bot.on('text', async (ctx, next) => {
 
     withdrawalState.delete(telegramId);
 
-    await ctx.reply(`✅ የ ${method} ማውጫ ጥያቄዎ ለገምጋሚ ተመዝግቧል። (${amount} ብር ወደ ${accountDetail})\n\n⚠️ መጠኑ ከሂሳብዎ ተይዟል። በአስተዳዳሪ (Admin) ሲፀድቅ ይላካል!\nቀሪ ሂሳብ: ${result.user.balance} ብር`);
+    await ctx.reply(`✅ Light Bingo: የ ${method} ማውጫ ጥያቄዎ ለገምጋሚ ተመዝግቧል። (${amount} ብር ወደ ${accountDetail})\n\n⚠️ መጠኑ ከሂሳብዎ ተይዟል። በአስተዳዳሪ (Admin) ሲፀድቅ ይላካል!\nቀሪ ሂሳብ: ${result.user.balance} ብር`);
     await sendMainMenu(ctx, result.user);
 });
 
 // Play and Balance commands
 bot.hears(/^\/play|Play 🎮/i, async (ctx) => {
     await ctx.reply("ከታች ያለውን በመጫን ጨዋታውን ይጀምሩ:", Markup.inlineKeyboard([
-        Markup.button.webApp("Phoenix Bingo 🎰", process.env.FRONTEND_URL)
+        Markup.button.webApp("⚡ Light Bingo 🎮", process.env.FRONTEND_URL)
     ]));
 });
 
 bot.hears(/^\/balance|Balance 💳/i, async (ctx) => {
     const user = await User.findOne({ telegramId: ctx.from.id.toString() });
     if (user) {
-        await ctx.reply(`የእርስዎ ቀሪ ሂሳብ: ${user.balance} ብር ነው`);
+        await ctx.reply(`⚡ Light Bingo - የእርስዎ ቀሪ ሂሳብ: ${user.balance} ብር ነው`);
     } else {
         await ctx.reply("ተጠቃሚው አልተገኘም። እባክዎ እንደገና /start ይበሉ።");
     }
@@ -258,7 +257,7 @@ bot.hears(/^\/history|History 📜/i, async (ctx) => {
 
     let report = "";
     if (txns.length === 0 && withdrawals.length === 0) {
-        return ctx.reply("📜 እስካሁን ምንም የገቢ/ወጪ ታሪክ የለም (No transaction history found)።");
+        return ctx.reply("📜 Light Bingo: እስካሁን ምንም የገቢ/ወጪ ታሪክ የለም (No transaction history found)።");
     }
 
     if (txns.length > 0) {
@@ -287,7 +286,7 @@ const handleInvite = async (ctx) => {
     const user = await User.findOne({ telegramId });
     if (!user) return ctx.reply("እባክዎ መጀመሪያ ይመዝገቡ (/start)");
 
-    const botUsername = ctx.botInfo ? ctx.botInfo.username : 'PhoenixBingoBot';
+    const botUsername = ctx.botInfo ? ctx.botInfo.username : 'LightBingoBot';
     const inviteLink = `https://t.me/${botUsername}?start=${telegramId}`;
 
     const totalInvited = user.referralCount || 0;
@@ -296,7 +295,7 @@ const handleInvite = async (ctx) => {
     const unclaimedBlocks = Math.max(0, earnedBlocks - claimedBlocks);
     const rewardToClaim = unclaimedBlocks * 20;
 
-    const msg = `🎉 ጓደኛ በመጋበዝ ይሸለሙ (Refer & Earn)!\n\nየእርስዎ መጋበዣ ሊнክ (Your Invite Link):\n${inviteLink}\n\n👥 የተጋበዙ ሰዎች ብዛት: ${totalInvited} ሰው(ዎች)\n🎯 የሽልማት ህግ: በየ 10 ግብዣ 20 ብር የቦነስ ሽልማት ያገኛሉ!\n\n🎁 ለመውሰድ የሚችሉት ሽልማት: ${rewardToClaim} ብር`;
+    const msg = `⚡ Light Bingo - ጓደኛ በመጋበዝ ይሸለሙ (Refer & Earn)!\n\nየእርስዎ መጋበዣ ሊንክ (Your Invite Link):\n${inviteLink}\n\n👥 የተጋበዙ ሰዎች ብዛት: ${totalInvited} ሰው(ዎች)\n🎯 የሽልማት ህግ: በየ 10 ግብዣ 5 ብር የቦነስ ሽልማት ያገኛሉ!\n\n🎁 ለመውሰድ የሚችሉት ሽልማት: ${rewardToClaim} ብር`;
 
     if (rewardToClaim > 0) {
         await ctx.reply(msg, {
@@ -322,7 +321,7 @@ bot.action('claim_referral', async (ctx) => {
     const earnedBlocks = Math.floor(totalInvited / 10);
     const claimedBlocks = user.rewardsClaimedCount || 0;
     const unclaimedBlocks = Math.max(0, earnedBlocks - claimedBlocks);
-    const rewardToClaim = unclaimedBlocks * 20;
+    const rewardToClaim = unclaimedBlocks * 5;
 
     if (rewardToClaim <= 0) {
         return ctx.reply("ለጊዜው የሚወሰድ የግብዣ ሽልማት የለም። 10 ሰው እስኪሞላ ድረስ መጋበዝዎን ይቀጥሉ!");
@@ -332,7 +331,7 @@ bot.action('claim_referral', async (ctx) => {
     user.rewardsClaimedCount = earnedBlocks;
     await user.save();
 
-    await ctx.reply(`✅ በተሳካ ሁኔታ የ ${rewardToClaim} ብር የግብዣ ሽልማት ተቀብለዋል! አዲሱ ቀሪ ሂሳብዎ: ${user.balance} ብር።`);
+    await ctx.reply(`✅ Light Bingo: በተሳካ ሁኔታ የ ${rewardToClaim} ብር የግብዣ ሽልማት ተቀብለዋል! አዲሱ ቀሪ ሂሳብዎ: ${user.balance} ብር።`);
     await ctx.deleteMessage().catch(() => {});
 });
 
@@ -354,7 +353,7 @@ bot.hears(/^\/update_username|Update Username ✏️/i, async (ctx) => {
     if (user) {
         user.username = newName;
         await user.save();
-        await ctx.reply(`✅ ስምዎ በተሳካ ሁኔታ ወደ "${newName}" ተቀይሯል። በቢንጎ ጨዋታ ላይ ይህ ስም ይታያል!`);
+        await ctx.reply(`✅ ስምዎ በተሳካ ሁኔታ ወደ "${newName}" ተቀይሯል። በ Light Bingo ጨዋታ ላይ ይህ ስም ይታያል!`);
     } else {
         await ctx.reply("እባክዎ መጀመሪያ /start ይበሉ።");
     }
@@ -362,15 +361,15 @@ bot.hears(/^\/update_username|Update Username ✏️/i, async (ctx) => {
 
 // How to Play Command
 bot.hears(/^\/how_to_play|How to Play 📖/i, async (ctx) => {
-    const instructions = `📖 የፊኒክስ ቢንጎ (Phoenix Bingo) አጨዋወትና አጠቃቀም መመሪያ:\n\n` +
+    const instructions = `📖 Light Bingo - አጨዋወትና አጠቃቀም መመሪያ:\n\n` +
         `1️⃣ ገንዘብ ማስገባት (How to Deposit):\n` +
         `   • /deposit የሚለውን ይጫኑና ቴሌብር ይምረጡ።\n` +
-        `   • ቴሌብር (Telebirr): 0980126415 (Abel Zeleke)\n` +
+        `   • ቴሌብር (Telebirr): 09XXXXXXXX\n` +
         `   • ⚠️ ጥብቅ ማሳሰቢያ: ገንዘቡን ሲልኩ ቦት ላይ በተመዘገቡበት (contact ባጋሩበት) ስልክ ቁጥር ብቻ ይላኩ!\n` +
         `   • ገንዘቡን እንደላኩ ሲስተሙ በራሱ ጊዜ ፈልጎ ወዲያውኑ ገቢ ያደርግልዎታል።\n\n` +
         `2️⃣ መግቢያና ምርጫ:\n` +
-        `   • "BINGO 🎰" የሚለውን በመጫን ጨዋታውን ይክፈቱ።\n` +
-        `   • መጫወት የሚፈልጉትን የክፍያ ክፍል (ለምሳሌ 10 ብር, 50 ብር ወዘተ) ይምረጡ።\n\n` +
+        `   • "⚡ Light Bingo 🎮" የሚለውን በመጫን ጨዋታውን ይክፈቱ።\n` +
+        `   • መጫወት የሚፈልጉትን የክፍያ ክፍል (ለምሳሌ 10 ብር) ይምረጡ።\n\n` +
         `3️⃣ ካርድ መግዛት:\n` +
         `   • በ10 ብር ክፍል በአንድ ዙር እስከ 4 ካርድ መግዛትና መጫወት ይችላሉ።\n` +
         `   • በ50፣ 100፣ 200 እና 500 ብር ክፍሎች በአንድ ዙር 1 ካርድ ብቻ ይገዙና ይጫወታሉ።\n\n` +
@@ -380,13 +379,13 @@ bot.hears(/^\/how_to_play|How to Play 📖/i, async (ctx) => {
         `5️⃣ ማሸነፍ (BINGO!):\n` +
         `   • በካርድዎ ላይ በአግድም፣ ወደላይ/ታች ወይም በዲያጎናል በኩል ሙሉ መስመር (5 ቁጥሮች) ከተሟሉ፣ በፍጥነት "BINGO!" የሚለውን በተን ይጫኑ!\n` +
         `   • አሸናፊ ከሆኑ ወዲያውኑ የዙሩ አጠቃላይ ሽልማት ወደ ሂሳብዎ ገቢ ይሆናል።\n\n` +
-        `መልካም እድል! 🍀`;
+        `⚡ መልካም እድል! 🍀`;
     await ctx.reply(instructions);
 });
 
-// Help Command with Owner Contact Info
+// Help Command
 bot.hears(/^\/help|Help ❓/i, async (ctx) => {
-    const helpText = `❓ የረዳት እና መረጃ ማዕከል (Help & Support):\n\n` +
+    const helpText = `⚡ Light Bingo - የረዳት እና መረጃ ማዕከል (Help & Support):\n\n` +
         `💰 ገንዘብ ለማስገባት (/deposit):\n` +
         `   • ቴሌብር (Telebirr) አማራጭን ይምረጡ።\n` +
         `   • በተሰጠው ስልክ ቁጥር (0980126415) በተመዘገቡበት ስልክዎ ገንዘቡን ይላኩ።\n` +
@@ -395,9 +394,9 @@ bot.hears(/^\/help|Help ❓/i, async (ctx) => {
         `   • ያሸነፉትን ገንዘብ ወደ ሂሳብዎ ለማስገባት መጠየቂያ (ቴሌብር፣ CBE አካውንት፣ CBE Wallet)።\n\n` +
         `📖 አጨዋወት (/how_to_play):\n` +
         `   • ጨዋታውንና ማስገቢያውን እንዴት እንደሚጠቀሙ ለማየት።\n\n` +
-        `📞 ለተጨማሪ እርዳታ እና ለጥያቄዎች የመረጃ ማዕከላችንን ያግኙ:\n` +
-        `👉 ቴሌግራም አድራሻ (Telegram): @PheonixB1\n` +
-        `👉 ስልክ ቁጥር (Phone Support): 0980126415 (Abel)`;
+        `📞 ለተጨማሪ እርዳታ እና ለጥያቄዎች የ Light Bingo ድጋፍ ያግኙ:\n` +
+        `👉 ቴሌግራም (Telegram): @LightBingoSupport\n` +
+        `👉 ስልክ ቁጥር (Phone Support): 0980126415`;
     await ctx.reply(helpText);
 });
 

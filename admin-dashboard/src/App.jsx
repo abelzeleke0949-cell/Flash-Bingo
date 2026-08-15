@@ -4,7 +4,7 @@ import './App.css';
 const API_BASE = import.meta.env.VITE_API_URL || 'http://localhost:3000/api/admin';
 
 export default function App() {
-  const [adminKey, setAdminKey] = useState(localStorage.getItem('phoenix_admin_key') || '');
+  const [adminKey, setAdminKey] = useState(localStorage.getItem('light_admin_key') || '');
   const [isAuth, setIsAuth] = useState(false);
   const [loginInput, setLoginInput] = useState('');
   const [activeTab, setActiveTab] = useState('overview');
@@ -42,7 +42,7 @@ export default function App() {
       });
       if (res.status === 401) {
         setIsAuth(false);
-        localStorage.removeItem('phoenix_admin_key');
+        localStorage.removeItem('light_admin_key');
         throw new Error('Invalid Admin PIN / Unauthorized');
       }
       const data = await res.json();
@@ -80,13 +80,13 @@ export default function App() {
   const handleLogin = (e) => {
     e.preventDefault();
     setAdminKey(loginInput.trim());
-    localStorage.setItem('phoenix_admin_key', loginInput.trim());
+    localStorage.setItem('light_admin_key', loginInput.trim());
   };
 
   const handleLogout = () => {
     setAdminKey('');
     setIsAuth(false);
-    localStorage.removeItem('phoenix_admin_key');
+    localStorage.removeItem('light_admin_key');
   };
 
   useEffect(() => {
@@ -179,9 +179,9 @@ export default function App() {
     return (
       <div className="login-screen">
         <div className="glass-panel login-card">
-          <div style={{ fontSize: '3rem' }}>🎰</div>
+          <div style={{ fontSize: '3rem' }}>⚡</div>
           <div>
-            <h1 className="brand-title" style={{ fontSize: '2rem' }}>PHOENIX BINGO</h1>
+            <h1 className="brand-title" style={{ fontSize: '2rem' }}>LIGHT BINGO</h1>
             <p className="brand-subtitle">Admin Command Center</p>
           </div>
           <form onSubmit={handleLogin} style={{ width: '100%', display: 'flex', flexDirection: 'column', gap: '16px' }}>
@@ -199,7 +199,7 @@ export default function App() {
             </button>
           </form>
           <p style={{ color: 'var(--text-muted)', fontSize: '0.8rem', marginTop: '12px' }}>
-            Default Key: phoenix-admin-2026
+            Default Key: light-admin-2026
           </p>
         </div>
       </div>
@@ -211,9 +211,9 @@ export default function App() {
       {/* Sidebar */}
       <aside className="sidebar">
         <div className="brand-header">
-          <span style={{ fontSize: '2.2rem' }}>🦅</span>
+          <span style={{ fontSize: '2.2rem' }}>⚡</span>
           <div>
-            <div className="brand-title">PHOENIX ADMIN</div>
+            <div className="brand-title">LIGHT ADMIN</div>
             <div className="brand-subtitle">Live Gaming Control</div>
           </div>
         </div>
@@ -262,7 +262,7 @@ export default function App() {
             🚪 Logout Admin
           </button>
           <div>Connected to backend Port 3000</div>
-          <div>Phoenix Bingo OS © 2026</div>
+          <div>Light Bingo OS © 2026</div>
         </div>
       </aside>
 

@@ -13,10 +13,12 @@ const socket = io({
   }
 });
 
-// Helper: get auth headers for all API calls
 function getAuthHeaders() {
   const initData = window.Telegram?.WebApp?.initData || '';
-  const headers = { 'Content-Type': 'application/json' };
+  const headers = { 
+    'Content-Type': 'application/json',
+    'ngrok-skip-browser-warning': '69420'
+  };
   if (initData) {
     headers['Authorization'] = `Bearer ${initData}`;
   }
@@ -60,7 +62,10 @@ function App() {
     console.log('👤 Telegram ID:', telegramId);
 
     // Build headers - send initData if available for proper auth
-    const headers = { 'Content-Type': 'application/json' };
+    const headers = { 
+      'Content-Type': 'application/json',
+      'ngrok-skip-browser-warning': '69420'
+    };
     if (initData) {
       headers['Authorization'] = `Bearer ${initData}`;
     }
@@ -207,11 +212,11 @@ function App() {
     })
     .then(res => res.json())
     .then(data => {
-      alert(data.message || (data.success ? 'BINGO!' : 'Invalid bingo'));
       if (data.success) {
-        // Refresh user balance
+        // Winner! balance will update via gameEnded event
         setUser(prev => prev ? { ...prev, balance: data.newBalance || prev.balance } : prev);
       }
+      // On invalid bingo: silently ignore — game continues for everyone
     })
     .catch(err => console.error('Claim bingo error:', err));
   }, [user, roomStake]);
@@ -235,7 +240,8 @@ function App() {
   if (!user) {
     return (
       <div style={{ color: 'white', padding: 20, textAlign: 'center', marginTop: 50 }}>
-        <div style={{ fontSize: 24, marginBottom: 10 }}>የተጠቃሚ መረጃ በመጫን ላይ...</div>
+        <div style={{ fontSize: 24, marginBottom: 10, color: '#00c8ff' }}>⚡ Light Bingo</div>
+        <div style={{ fontSize: 16, marginBottom: 8 }}>የተጠቃሚ መረጃ በመጫን ላይ...</div>
         <div style={{ fontSize: 14, opacity: 0.7 }}>እባክዎ በቴሌግራም ቦት በኩል ይክፈቱ።</div>
       </div>
     );
@@ -244,7 +250,7 @@ function App() {
   return (
     <div className="app-container">
       <div className="app-header">
-        <h1 className="title">Phoenix Bingo</h1>
+        <h1 className="title">⚡ Light Bingo</h1>
         <div className="balance-box">
           <span className="balance-amount">
             {hideBalance ? '***' : `${user.balance} ብር`}
@@ -288,6 +294,9 @@ function App() {
           onMarkNumber={handleMarkNumber}
           onClaimBingo={claimBingo}
           onClose={() => setView('lobby')}
+          onRefund={(newBalance) => setUser(prev => prev ? { ...prev, balance: newBalance } : prev)}
+          user={user}
+          roomStake={roomStake}
         />
       )}
 
@@ -304,12 +313,13 @@ function App() {
           justifyContent: 'center', 
           zIndex: 9999 
         }}>
-          <div className="glass-panel" style={{ textAlign: 'center', maxWidth: 400, width: '90%', padding: '30px' }}>
-            <h1 style={{ color: 'var(--primary-color)', fontSize: '3rem', margin: '0 0 10px 0' }}>BINGO!</h1>
-            <h2 style={{ marginBottom: 20 }}>ጨዋታው አልቋል</h2>
-            <div style={{ fontSize: '1.2rem', marginBottom: 10 }}><strong>አሸናፊ:</strong> {winnerInfo.name}</div>
-            <div style={{ fontSize: '1.2rem', marginBottom: 10 }}><strong>ያሸነፉት መጠን:</strong> {winnerInfo.amount} ብር</div>
-            <div style={{ fontSize: '1.2rem', marginBottom: 20 }}><strong>ያሸነፈው ካርድ:</strong> #{winnerInfo.cardId}</div>
+          <div className="glass-panel" style={{ textAlign: 'center', maxWidth: 400, width: '90%', padding: '30px', border: '1px solid rgba(0,200,255,0.4)', boxShadow: '0 0 40px rgba(0,200,255,0.3)' }}>
+            <div style={{ fontSize: '3rem', marginBottom: '8px', filter: 'drop-shadow(0 0 20px rgba(0,200,255,0.8))' }}>⚡</div>
+            <h1 style={{ color: 'var(--primary-color)', fontSize: '3rem', margin: '0 0 10px 0', textShadow: '0 0 20px rgba(0,200,255,0.7)' }}>BINGO!</h1>
+            <h2 style={{ marginBottom: 20, color: '#cce8ff' }}>Light Bingo - ጨዋታው አልቋል</h2>
+            <div style={{ fontSize: '1.2rem', marginBottom: 10 }}><strong style={{ color: 'var(--primary-color)' }}>አሸናፊ:</strong> {winnerInfo.name}</div>
+            <div style={{ fontSize: '1.2rem', marginBottom: 10 }}><strong style={{ color: 'var(--primary-color)' }}>ያሸነፉት መጠን:</strong> {winnerInfo.amount} ብር</div>
+            <div style={{ fontSize: '1.2rem', marginBottom: 20 }}><strong style={{ color: 'var(--primary-color)' }}>ያሸነፈው ካርድ:</strong> #{winnerInfo.cardId}</div>
             <button className="btn btn-primary" onClick={() => setWinnerInfo(null)} style={{ width: '100%' }}>አሪፍ!</button>
           </div>
         </div>

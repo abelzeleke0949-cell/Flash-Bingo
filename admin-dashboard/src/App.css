@@ -63,11 +63,11 @@
   color: var(--text-primary);
 }
 .nav-item.active {
-  background: linear-gradient(90deg, rgba(249, 115, 22, 0.15) 0%, rgba(255, 255, 255, 0.02) 100%);
+  background: linear-gradient(90deg, rgba(0, 200, 255, 0.15) 0%, rgba(255, 255, 255, 0.02) 100%);
   color: var(--text-primary);
-  border: 1px solid rgba(249, 115, 22, 0.3);
+  border: 1px solid rgba(0, 200, 255, 0.35);
   font-weight: 700;
-  box-shadow: 0 4px 15px rgba(249, 115, 22, 0.1);
+  box-shadow: 0 4px 15px rgba(0, 200, 255, 0.12);
 }
 
 .nav-icon {
@@ -125,8 +125,8 @@
   width: 120px;
   height: 120px;
   background: var(--accent-gradient);
-  opacity: 0.15;
-  filter: blur(30px);
+  opacity: 0.1;
+  filter: blur(35px);
   border-radius: 50%;
 }
 .kpi-label {

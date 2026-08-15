@@ -16,6 +16,7 @@ async function authFetch(url, body = {}) {
   
   const headers = {
     'Content-Type': 'application/json',
+    'ngrok-skip-browser-warning': '69420'
   };
   
   // Add Telegram auth header if available
@@ -170,7 +171,7 @@ export default function CardSelection({ gameState, user, roomStake, socket, onBu
           let color = 'white';
           
           if (isUnavailable) {
-            bg = 'var(--accent-color)';
+            bg = '#ff3b3b';
             color = 'white';
           } else if (isSelected) {
             bg = 'var(--primary-color)';

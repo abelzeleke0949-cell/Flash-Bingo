@@ -81,7 +81,7 @@ class GameEngine {
 
     startCountdown() {
         this.state = 'COUNTDOWN';
-        this.countdown = 30; // 30 seconds to buy cards (standardized for all rooms)
+        this.countdown = 45; // 45 seconds to buy cards (standardized for all rooms)
         
         console.log(`Starting countdown for game ${this.currentGameId}`);
         
@@ -95,8 +95,8 @@ class GameEngine {
                 const game = await Game.findById(this.currentGameId);
                 const uniquePlayers = new Set(game.cards.map(c => c.ownerId)).size;
                 
-                // Require at least 2 cards/players to start a multiplayer competition
-                if (game.cards.length >= 2) {
+                // Require at least 2 unique players to start a multiplayer competition
+                if (uniquePlayers >= 2) {
                     await this.startGame();
                 } else {
                     console.log('Not enough players to start. Restarting countdown...');
@@ -256,7 +256,47 @@ class GameEngine {
             await this.endGame();
             return { success: true, message: 'BINGO!' };
         }
-        return { success: false, message: 'Not a valid bingo' };
+        console.log(`[BINGO MISS] userId=${userId} cardId=${cardId} - invalid claim, game continues.`);
+        return { success: false, message: 'Not a valid bingo — game continues!' };
+    }
+
+    async cancelAndRefund(gameId, userId, stake) {
+        const game = await Game.findById(gameId);
+        if (!game) return { success: false, message: 'Game not found' };
+        if (this.state !== 'COUNTDOWN') return { success: false, message: 'Can only cancel during countdown' };
+        
+        // Get cards owned by this user
+        const userCards = game.cards.filter(c => c.ownerId === userId);
+        if (userCards.length === 0) return { success: false, message: 'No cards to refund' };
+        
+        // Check if there are other players
+        const otherPlayers = game.cards.filter(c => c.ownerId !== userId);
+        if (otherPlayers.length > 0) return { success: false, message: 'Cannot cancel — other players have joined' };
+        
+        // Calculate refund amount
+        const refundAmount = userCards.length * stake;
+        
+        // Remove user's cards from game
+        game.cards = game.cards.filter(c => c.ownerId !== userId);
+        game.totalStake = Math.max(0, game.totalStake - refundAmount);
+        game.playersCount = 0;
+        await game.save();
+        
+        // Release all soft locks by user
+        await this.releaseAllCards(userId);
+        
+        // Refund user
+        const User = require('../models/User');
+        const user = await User.findOne({ telegramId: userId });
+        if (user) {
+            user.balance += refundAmount;
+            await user.save();
+        }
+        
+        // Emit updated game state
+        this.io.to(`room-${this.stake}`).emit('gameState', await this.getGameState());
+        
+        return { success: true, refundAmount, newBalance: user ? user.balance : 0 };
     }
 
     async endGame() {
@@ -280,7 +320,7 @@ class GameEngine {
         if (this.softLocks.has(cardId)) {
             const existing = this.softLocks.get(cardId);
             if (existing.userId !== userId) return false;
-            clearTimeout(existing.timeout);
+            if (existing.timeout) clearTimeout(existing.timeout); // Clear old timeout if migrating
         }
         
         const limit = this.stake === 10 ? 4 : 1;
@@ -290,12 +330,8 @@ class GameEngine {
         }
         if (count >= limit && !this.softLocks.has(cardId)) return false;
 
-        const timeout = setTimeout(async () => {
-            this.softLocks.delete(cardId);
-            this.io.to(`room-${this.stake}`).emit('gameState', await this.getGameState());
-        }, 8000);
-
-        this.softLocks.set(cardId, { userId, timeout });
+        // No timeout - lock remains until game starts or user releases
+        this.softLocks.set(cardId, { userId, timeout: null });
         this.io.to(`room-${this.stake}`).emit('gameState', await this.getGameState());
         return true;
     }

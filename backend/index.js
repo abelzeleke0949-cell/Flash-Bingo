@@ -456,6 +456,24 @@ app.post('/api/claim-bingo', requireTelegramAuth, gameLimiter, async (req, res) 
     }
 });
 
+// Cancel & Refund — allowed only during countdown with no other players
+app.post('/api/cancel-refund', requireTelegramAuth, async (req, res) => {
+    const telegramId = req.user.telegramId;
+    const { stake } = req.body;
+
+    const engine = engines[stake];
+    if (!engine) {
+        return res.status(400).json({ error: 'Invalid room stake' });
+    }
+
+    const result = await engine.cancelAndRefund(engine.currentGameId, telegramId, stake);
+    if (result.success) {
+        res.json(result);
+    } else {
+        res.status(400).json(result);
+    }
+});
+
 // ============================================
 // ADMIN API ROUTES
 // ============================================
