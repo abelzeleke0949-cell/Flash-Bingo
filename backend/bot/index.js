@@ -400,4 +400,9 @@ bot.hears(/^\/help|Help ❓/i, async (ctx) => {
     await ctx.reply(helpText);
 });
 
+// Global Error Handler to prevent the bot from crashing
+bot.catch((err, ctx) => {
+    console.error(`⚠️ Bot Error for ${ctx.updateType}:`, err.message);
+});
+
 module.exports = bot;
