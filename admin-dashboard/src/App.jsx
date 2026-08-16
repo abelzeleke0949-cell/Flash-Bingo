@@ -8,6 +8,7 @@ export default function App() {
   const [isAuth, setIsAuth] = useState(false);
   const [loginInput, setLoginInput] = useState('');
   const [activeTab, setActiveTab] = useState('overview');
+  const [sidebarOpen, setSidebarOpen] = useState(false);
   const [errorMsg, setErrorMsg] = useState('');
   const [loading, setLoading] = useState(false);
 
@@ -206,10 +207,23 @@ export default function App() {
     );
   }
 
+  const handleNavClick = (tab) => {
+    setActiveTab(tab);
+    setSidebarOpen(false);
+  };
+
   return (
     <div className="app-container">
+      {/* Mobile Hamburger Button */}
+      <button className="hamburger" onClick={() => setSidebarOpen(!sidebarOpen)} aria-label="Toggle menu">
+        {sidebarOpen ? '✕' : '☰'}
+      </button>
+
+      {/* Mobile Overlay */}
+      <div className={`sidebar-overlay ${sidebarOpen ? 'open' : ''}`} onClick={() => setSidebarOpen(false)} />
+
       {/* Sidebar */}
-      <aside className="sidebar">
+      <aside className={`sidebar ${sidebarOpen ? 'open' : ''}`}>
         <div className="brand-header">
           <span style={{ fontSize: '2.2rem' }}>⚡</span>
           <div>
@@ -219,40 +233,22 @@ export default function App() {
         </div>
 
         <nav className="nav-menu">
-          <div 
-            className={`nav-item ${activeTab === 'overview' ? 'active' : ''}`}
-            onClick={() => setActiveTab('overview')}
-          >
+          <div className={`nav-item ${activeTab === 'overview' ? 'active' : ''}`} onClick={() => handleNavClick('overview')}>
             <span className="nav-icon">📊</span> Overview KPIs
           </div>
-          <div 
-            className={`nav-item ${activeTab === 'players' ? 'active' : ''}`}
-            onClick={() => setActiveTab('players')}
-          >
+          <div className={`nav-item ${activeTab === 'players' ? 'active' : ''}`} onClick={() => handleNavClick('players')}>
             <span className="nav-icon">👥</span> Players & Wallets
           </div>
-          <div 
-            className={`nav-item ${activeTab === 'withdrawals' ? 'active' : ''}`}
-            onClick={() => setActiveTab('withdrawals')}
-          >
+          <div className={`nav-item ${activeTab === 'withdrawals' ? 'active' : ''}`} onClick={() => handleNavClick('withdrawals')}>
             <span className="nav-icon">💸</span> Withdrawals Queue
           </div>
-          <div 
-            className={`nav-item ${activeTab === 'deposits' ? 'active' : ''}`}
-            onClick={() => setActiveTab('deposits')}
-          >
+          <div className={`nav-item ${activeTab === 'deposits' ? 'active' : ''}`} onClick={() => handleNavClick('deposits')}>
             <span className="nav-icon">📱</span> Telebirr Deposits
           </div>
-          <div 
-            className={`nav-item ${activeTab === 'rooms' ? 'active' : ''}`}
-            onClick={() => setActiveTab('rooms')}
-          >
+          <div className={`nav-item ${activeTab === 'rooms' ? 'active' : ''}`} onClick={() => handleNavClick('rooms')}>
             <span className="nav-icon">🎰</span> Bingo Rooms & Winners
           </div>
-          <div 
-            className={`nav-item ${activeTab === 'broadcast' ? 'active' : ''}`}
-            onClick={() => setActiveTab('broadcast')}
-          >
+          <div className={`nav-item ${activeTab === 'broadcast' ? 'active' : ''}`} onClick={() => handleNavClick('broadcast')}>
             <span className="nav-icon">📣</span> Telegram Broadcaster
           </div>
         </nav>
