@@ -73,17 +73,7 @@ app.use(cors({
     allowedHeaders: ['Content-Type', 'Authorization', 'x-admin-key', 'x-webhook-secret'],
 }));
 
-// Answer all OPTIONS preflight requests immediately before any auth middlewares
-app.options('(.*)', cors({
-    origin: (origin, callback) => {
-        if (!origin || ALLOWED_ORIGINS.includes(origin)) return callback(null, true);
-        if (process.env.NODE_ENV !== 'production' && /^https?:\/\/localhost(:\d+)?$/.test(origin)) return callback(null, true);
-        return callback(new Error(`CORS: origin ${origin} not allowed`));
-    },
-    credentials: true,
-    methods: ['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS'],
-    allowedHeaders: ['Content-Type', 'Authorization', 'x-admin-key', 'x-webhook-secret'],
-}));
+// OPTIONS preflight is handled automatically by the cors() middleware above
 
 app.use(helmet({
     contentSecurityPolicy: false,            // Telegram SDK needs inline scripts
