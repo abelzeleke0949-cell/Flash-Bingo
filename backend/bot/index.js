@@ -36,9 +36,9 @@ bot.hears(/^\/start|Start 🚀/i, async (ctx) => {
 
     if (!existingUser || !existingUser.phoneNumber) {
         await ctx.reply(
-            "⚡ እንኳን ወደ Light Bingo በደህና መጡ! ምዝገባውን ለማጠናቀቅ እባክዎ ስልክ ቁጥርዎን ያጋሩ።",
+            "እንኳን ወደ Light Bingo በደህና መጡ! ጨዋታውን ለመጀመር እባክዎ ስልክ ቁጥርዎን ያጋሩ::",
             Markup.keyboard([
-                Markup.button.contactRequest("ስልክ ቁጥርዎን ያጋሩ 📱")
+                [Markup.button.contactRequest("📱 ስልክ ቁጥር ያጋሩ")]
             ]).resize().oneTime()
         );
     } else {
