@@ -47,18 +47,48 @@ const app = express();
 // ============================================
 // SECURITY MIDDLEWARE
 // ============================================
-app.use(helmet({ contentSecurityPolicy: false })); // HTTP security headers (without strict CSP that blocks Telegram SDK)
+
+const ALLOWED_ORIGINS = [
+    'https://lightb.tech',
+    'https://admin.lightb.tech',
+    'https://www.lightb.tech',
+    ...(process.env.EXTRA_ORIGINS ? process.env.EXTRA_ORIGINS.split(',').map(o => o.trim()) : [])
+];
+
+// CORS must be registered before helmet and all other middleware
 app.use(cors({
-    origin: (origin, callback) => callback(null, true),
-    credentials: true
+    origin: (origin, callback) => {
+        // Allow requests with no origin (mobile apps, curl, Postman, same-origin)
+        if (!origin || ALLOWED_ORIGINS.includes(origin)) {
+            return callback(null, true);
+        }
+        // Allow any localhost origin in development
+        if (process.env.NODE_ENV !== 'production' && /^https?:\/\/localhost(:\d+)?$/.test(origin)) {
+            return callback(null, true);
+        }
+        return callback(new Error(`CORS: origin ${origin} not allowed`));
+    },
+    credentials: true,
+    methods: ['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS'],
+    allowedHeaders: ['Content-Type', 'Authorization', 'x-admin-key', 'x-webhook-secret'],
 }));
+
 // Answer all OPTIONS preflight requests immediately before any auth middlewares
-app.use((req, res, next) => {
-    if (req.method === 'OPTIONS') {
-        return res.sendStatus(204);
-    }
-    next();
-});
+app.options('*', cors({
+    origin: (origin, callback) => {
+        if (!origin || ALLOWED_ORIGINS.includes(origin)) return callback(null, true);
+        if (process.env.NODE_ENV !== 'production' && /^https?:\/\/localhost(:\d+)?$/.test(origin)) return callback(null, true);
+        return callback(new Error(`CORS: origin ${origin} not allowed`));
+    },
+    credentials: true,
+    methods: ['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS'],
+    allowedHeaders: ['Content-Type', 'Authorization', 'x-admin-key', 'x-webhook-secret'],
+}));
+
+app.use(helmet({
+    contentSecurityPolicy: false,            // Telegram SDK needs inline scripts
+    crossOriginResourcePolicy: false,        // Don't block cross-origin fetches from the browser
+}));
 app.use(express.json());
 app.use(express.urlencoded({ extended: true }));
 
@@ -135,8 +165,12 @@ process.on('uncaughtException', (error) => {
 // ============================================
 const server = http.createServer(app);
 const io = new Server(server, {
-    cors: { 
-        origin: (origin, callback) => callback(null, true),
+    cors: {
+        origin: (origin, callback) => {
+            if (!origin || ALLOWED_ORIGINS.includes(origin)) return callback(null, true);
+            if (process.env.NODE_ENV !== 'production' && /^https?:\/\/localhost(:\d+)?$/.test(origin)) return callback(null, true);
+            return callback(new Error(`CORS: origin ${origin} not allowed`));
+        },
         methods: ['GET', 'POST'],
         credentials: true
     }
