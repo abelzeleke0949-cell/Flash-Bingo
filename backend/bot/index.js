@@ -235,8 +235,12 @@ bot.on('text', async (ctx, next) => {
 
 // Play and Balance commands
 bot.hears(/^\/play|Play 🎮/i, async (ctx) => {
+    const webAppUrl = process.env.FRONTEND_URL && process.env.FRONTEND_URL.startsWith('https://') 
+        ? process.env.FRONTEND_URL 
+        : 'https://lightb.tech';
+
     await ctx.reply("ከታች ያለውን በመጫን ጨዋታውን ይጀምሩ:", Markup.inlineKeyboard([
-        Markup.button.webApp("⚡ Light Bingo 🎮", process.env.FRONTEND_URL)
+        Markup.button.webApp("🎮 Light Bingo Play", webAppUrl)
     ]));
 });
 
