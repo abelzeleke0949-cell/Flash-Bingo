@@ -9,29 +9,55 @@ const BINGO_NUMBERS = {
     O: [61, 62, 63, 64, 65, 66, 67, 68, 69, 70, 71, 72, 73, 74, 75]
 };
 
-function getRandom(arr, n) {
+function getSeededRandom(arr, n, rng) {
     let result = new Array(n),
         len = arr.length,
         taken = new Array(len);
     if (n > len) throw new RangeError("getRandom: more elements taken than available");
     while (n--) {
-        let x = Math.floor(Math.random() * len);
+        let x = Math.floor(rng() * len);
         result[n] = arr[x in taken ? taken[x] : x];
         taken[x] = --len in taken ? taken[len] : len;
     }
     return result;
 }
 
-function generateCard(ownerId, ownerName) {
+function getRandom(arr, n) {
+    return getSeededRandom(arr, n, Math.random);
+}
+
+function generateCard(ownerId, ownerName, cardId) {
+    let rng = Math.random;
+    let finalCardId = cardId !== undefined ? cardId.toString() : Math.random().toString(36).substring(7);
+
+    if (cardId !== undefined) {
+        let seed = parseInt(cardId, 10);
+        if (isNaN(seed)) {
+            // Generate a seed from the string
+            seed = 0;
+            for (let i = 0; i < finalCardId.length; i++) {
+                seed = ((seed << 5) - seed) + finalCardId.charCodeAt(i);
+                seed |= 0;
+            }
+        }
+        
+        // Mulberry32 deterministic PRNG
+        rng = function() {
+            let t = seed += 0x6D2B79F5;
+            t = Math.imul(t ^ t >>> 15, t | 1);
+            t ^= t + Math.imul(t ^ t >>> 7, t | 61);
+            return ((t ^ t >>> 14) >>> 0) / 4294967296;
+        };
+    }
+
     // Generate a flat array of 25 strings (B1, I16, etc.)
-    const b = getRandom(BINGO_NUMBERS.B, 5).map(n => `B${n}`);
-    const i = getRandom(BINGO_NUMBERS.I, 5).map(n => `I${n}`);
-    const n = getRandom(BINGO_NUMBERS.N, 5).map(num => `N${num}`);
-    const g = getRandom(BINGO_NUMBERS.G, 5).map(num => `G${num}`);
-    const o = getRandom(BINGO_NUMBERS.O, 5).map(num => `O${num}`);
+    const b = getSeededRandom(BINGO_NUMBERS.B, 5, rng).map(n => `B${n}`);
+    const i = getSeededRandom(BINGO_NUMBERS.I, 5, rng).map(n => `I${n}`);
+    const n = getSeededRandom(BINGO_NUMBERS.N, 5, rng).map(num => `N${num}`);
+    const g = getSeededRandom(BINGO_NUMBERS.G, 5, rng).map(num => `G${num}`);
+    const o = getSeededRandom(BINGO_NUMBERS.O, 5, rng).map(num => `O${num}`);
     
-    // Create card array (column by column or row by row. Usually represented row by row)
-    // We will do row by row for easier frontend rendering (5 rows of 5)
+    // Create card array (row by row for 5x5 grid)
     let numbers = [];
     for(let row=0; row<5; row++) {
         numbers.push(b[row], i[row], n[row], g[row], o[row]);
@@ -39,7 +65,7 @@ function generateCard(ownerId, ownerName) {
     numbers[12] = 'FREE'; // Center space
 
     return {
-        cardId: Math.random().toString(36).substring(7),
+        cardId: finalCardId,
         ownerId,
         ownerName,
         numbers,
