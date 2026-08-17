@@ -13,26 +13,14 @@ function parseNumber(str) {
 const LETTER_COLORS = { B: '#4fc3f7', I: '#81c784', N: '#ffb74d', G: '#ba68c8', O: '#e57373' };
 
 export default function GameRoom({ gameState, isPlay, myCards, onMarkNumber, onClaimBingo, onClose, user, roomStake, onRefund }) {
-  // Stable dummy card — generated once, never regenerated between rounds
-  const dummyCard = useMemo(() => {
-    if (isPlay) return null;
-    const randoms = (min, max, count) => {
-      let res = new Set();
-      while (res.size < count) res.add(Math.floor(Math.random() * (max - min + 1)) + min);
-      return Array.from(res);
-    };
-    const b = randoms(1, 15, 5).map(n => 'B' + n);
-    const i = randoms(16, 30, 5).map(n => 'I' + n);
-    const n = randoms(31, 45, 5).map(n => 'N' + n);
-    const g = randoms(46, 60, 5).map(n => 'G' + n);
-    const o = randoms(61, 75, 5).map(n => 'O' + n);
-    let numbers = [];
-    for (let row = 0; row < 5; row++) {
-      numbers.push(b[row], i[row], n[row], g[row], o[row]);
-    }
-    numbers[12] = 'FREE';
-    return { cardId: 'DEMO-WATCH', numbers, markedNumbers: ['FREE'] };
-  }, []); // Empty deps — generated once on mount, never again
+  // All 75 bingo numbers grouped by letter for the watch-mode reference display
+  const allBingoColumns = useMemo(() => ({
+    B: Array.from({ length: 15 }, (_, i) => `B${i + 1}`),
+    I: Array.from({ length: 15 }, (_, i) => `I${i + 16}`),
+    N: Array.from({ length: 15 }, (_, i) => `N${i + 31}`),
+    G: Array.from({ length: 15 }, (_, i) => `G${i + 46}`),
+    O: Array.from({ length: 15 }, (_, i) => `O${i + 61}`),
+  }), []);
   const [cancelling, setCancelling] = useState(false);
   const [claimingId, setClaimingId] = useState(null);
   const [cancelMsg, setCancelMsg] = useState('');
@@ -72,8 +60,6 @@ export default function GameRoom({ gameState, isPlay, myCards, onMarkNumber, onC
     }
   }, [onClaimBingo]);
 
-
-
   // Handle phone call / app focus interruption — re-join room on visibility restore
   useEffect(() => {
     const handleVisibilityChange = () => {
@@ -97,8 +83,6 @@ export default function GameRoom({ gameState, isPlay, myCards, onMarkNumber, onC
   const isWaiting = gameState.state === 'COUNTDOWN' || gameState.status === 'waiting';
   const hasCards = myCards && myCards.length > 0;
   const noOtherPlayers = gameState.playersCount <= 1;
-
-  const cardsToRender = isPlay ? myCards : (dummyCard ? [dummyCard] : []);
 
   return (
     <div className="game-room">
@@ -234,64 +218,106 @@ export default function GameRoom({ gameState, isPlay, myCards, onMarkNumber, onC
       )}
 
       {/* Cards Area */}
-      <div className={`cards-container ${cardsToRender.length > 1 ? 'multi-cards' : ''}`}>
-        {cardsToRender.map((card, idx) => (
-          <div key={idx} className="bingo-card">
-            <div className="card-header">
-              <span>ካርድ #{card.cardId}</span>
-              {isPlay && (
-                <>
-                  <button
-                    className="bingo-btn"
-                    onClick={() => handleClaimBingo(card.cardId)}
-                    disabled={claimingId === card.cardId}
-                    style={{ opacity: claimingId === card.cardId ? 0.5 : 1 }}
-                  >
-                    {claimingId === card.cardId ? '⏳...' : 'BINGO!'}
-                  </button>
-                </>
-              )}
-            </div>
+      {isPlay ? (
+        <div className={`cards-container ${myCards.length > 1 ? 'multi-cards' : ''}`}>
+          {myCards.map((card, idx) => (
+            <div key={idx} className="bingo-card">
+              <div className="card-header">
+                <span>ካርድ #{card.cardId}</span>
+                <button
+                  className="bingo-btn"
+                  onClick={() => handleClaimBingo(card.cardId)}
+                  disabled={claimingId === card.cardId}
+                  style={{ opacity: claimingId === card.cardId ? 0.5 : 1 }}
+                >
+                  {claimingId === card.cardId ? '⏳...' : 'BINGO!'}
+                </button>
+              </div>
 
-            <div className="bingo-header-row">
-              {['B', 'I', 'N', 'G', 'O'].map(l => (
-                <div key={l} style={{ color: '#ffffff', textShadow: '0 0 10px rgba(255,255,255,0.5)' }}>{l}</div>
-              ))}
-            </div>
+              <div className="bingo-header-row">
+                {['B', 'I', 'N', 'G', 'O'].map(l => (
+                  <div key={l} style={{ color: '#ffffff', textShadow: '0 0 10px rgba(255,255,255,0.5)' }}>{l}</div>
+                ))}
+              </div>
 
-            <div className="bingo-grid">
-              {card.numbers.map((num, i) => {
-                const isDrawn = gameState.drawnNumbers?.includes(num);
-                const isMarked = card.markedNumbers?.includes(num) || (!isPlay && isDrawn);
-                // NO ready-to-mark highlight — player must find and mark themselves
-                const isReadyToMark = isPlay && isDrawn && !isMarked;
-                const { letter, num: numPart } = parseNumber(num);
+              <div className="bingo-grid">
+                {card.numbers.map((num, i) => {
+                  const isDrawn = gameState.drawnNumbers?.includes(num);
+                  const isMarked = card.markedNumbers?.includes(num);
+                  const isReadyToMark = isDrawn && !isMarked;
+                  const { num: numPart } = parseNumber(num);
 
-                return (
-                  <div
-                    key={i}
-                    className={`grid-cell ${isMarked ? 'marked' : ''} ${num === 'FREE' ? 'free-cell' : ''}`}
-                    onClick={() => {
-                      if (isReadyToMark) {
-                        onMarkNumber(card.cardId, num);
-                      }
-                    }}
-                    style={{ cursor: isReadyToMark ? 'pointer' : (isMarked ? 'default' : 'pointer') }}
-                  >
-                    {num === 'FREE' ? (
-                      'FREE'
-                    ) : (
-                      <span>
-                        <span style={{ color: isMarked ? '#fff' : '#ffffff' }}>{numPart}</span>
-                      </span>
-                    )}
-                  </div>
-                );
-              })}
+                  return (
+                    <div
+                      key={i}
+                      className={`grid-cell ${isMarked ? 'marked' : ''} ${num === 'FREE' ? 'free-cell' : ''}`}
+                      onClick={() => {
+                        if (isReadyToMark) {
+                          onMarkNumber(card.cardId, num);
+                        }
+                      }}
+                      style={{ cursor: isReadyToMark ? 'pointer' : (isMarked ? 'default' : 'pointer') }}
+                    >
+                      {num === 'FREE' ? 'FREE' : <span><span style={{ color: '#ffffff' }}>{numPart}</span></span>}
+                    </div>
+                  );
+                })}
+              </div>
             </div>
-          </div>
-        ))}
-      </div>
+          ))}
+        </div>
+      ) : (
+        /* Watch mode: full 75-number reference board — 5 columns, all numbers listed */
+        <div style={{ display: 'flex', gap: '8px', padding: '0 8px', marginBottom: '16px' }}>
+          {['B', 'I', 'N', 'G', 'O'].map(letter => (
+            <div key={letter} style={{ flex: 1, minWidth: 0 }}>
+              <div style={{
+                textAlign: 'center',
+                fontWeight: '900',
+                fontSize: '18px',
+                color: LETTER_COLORS[letter],
+                textShadow: `0 0 12px ${LETTER_COLORS[letter]}80`,
+                padding: '8px 0',
+                background: 'rgba(0,0,0,0.3)',
+                borderRadius: '8px 8px 0 0',
+                borderBottom: `2px solid ${LETTER_COLORS[letter]}60`
+              }}>
+                {letter}
+              </div>
+              <div style={{
+                display: 'flex',
+                flexDirection: 'column',
+                gap: '3px',
+                maxHeight: '320px',
+                overflowY: 'auto',
+                padding: '6px 2px',
+                background: 'rgba(0,10,30,0.5)',
+                borderRadius: '0 0 8px 8px'
+              }}>
+                {allBingoColumns[letter].map(num => {
+                  const isDrawn = gameState.drawnNumbers?.includes(num);
+                  return (
+                    <div key={num} style={{
+                      textAlign: 'center',
+                      padding: '6px 2px',
+                      borderRadius: '6px',
+                      fontWeight: '700',
+                      fontSize: '13px',
+                      transition: 'all 0.3s',
+                      background: isDrawn ? `${LETTER_COLORS[letter]}30` : 'rgba(255,255,255,0.04)',
+                      border: isDrawn ? `1px solid ${LETTER_COLORS[letter]}90` : '1px solid transparent',
+                      color: isDrawn ? '#fff' : 'rgba(255,255,255,0.5)',
+                      textShadow: isDrawn ? `0 0 8px ${LETTER_COLORS[letter]}` : 'none'
+                    }}>
+                      {num}
+                    </div>
+                  );
+                })}
+              </div>
+            </div>
+          ))}
+        </div>
+      )}
     </div>
   );
 }
