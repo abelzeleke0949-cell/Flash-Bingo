@@ -173,6 +173,9 @@ for (const stake of STAKES) {
     engines[stake] = new GameEngine(io, stake);
 }
 
+// Track disconnects for auto-refunding
+const disconnectTimeouts = new Map();
+
 // WebSocket Authentication Middleware
 io.use((socket, next) => {
     // In development mode or if skipping auth, bypass
@@ -197,6 +200,16 @@ io.use((socket, next) => {
 // WebSocket Connections
 io.on('connection', (socket) => {
     console.log('🔌 User connected:', socket.id);
+    
+    // If they reconnected, clear any pending auto-refund timeout
+    if (socket.user && socket.user.telegramId) {
+        const userId = socket.user.telegramId;
+        if (disconnectTimeouts.has(userId)) {
+            clearTimeout(disconnectTimeouts.get(userId));
+            disconnectTimeouts.delete(userId);
+            console.log(`[Socket] Cleared auto-refund timeout for reconnected user ${userId}`);
+        }
+    }
     
     socket.on('joinRoom', async (stake) => {
         // Leave any existing rooms
@@ -233,11 +246,27 @@ io.on('connection', (socket) => {
     socket.on('disconnect', async () => {
         console.log('🔌 User disconnected:', socket.id);
         if (socket.user && socket.user.telegramId) {
+            const userId = socket.user.telegramId;
+            
+            // Release soft locks immediately
             for (const stake of STAKES) {
                 if (engines[stake]) {
-                    await engines[stake].releaseAllCards(socket.user.telegramId);
+                    await engines[stake].releaseAllCards(userId);
                 }
             }
+
+            // Schedule auto-refund for hard locks (purchased cards) after 10 seconds
+            // This only succeeds if the game hasn't started and no other players have joined.
+            const timeout = setTimeout(async () => {
+                disconnectTimeouts.delete(userId);
+                console.log(`[Socket] Auto-refunding disconnected user ${userId}`);
+                for (const stake of STAKES) {
+                    if (engines[stake] && engines[stake].currentGameId) {
+                        await engines[stake].cancelAndRefund(engines[stake].currentGameId, userId, stake);
+                    }
+                }
+            }, 10000); // 10 seconds grace period
+            disconnectTimeouts.set(userId, timeout);
         }
     });
 });
