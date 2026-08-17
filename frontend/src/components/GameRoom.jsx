@@ -85,7 +85,7 @@ export default function GameRoom({ gameState, isPlay, myCards, onMarkNumber, onC
   const noOtherPlayers = gameState.playersCount <= 1;
 
   return (
-    <div className="game-room">
+    <div className="game-room" style={!isPlay ? { display: 'flex', flexDirection: 'column', height: 'calc(100vh - 80px)' } : undefined}>
       {/* Top bar */}
       <div className="top-bar-info" style={{ flexWrap: 'wrap', alignItems: 'center', gap: '10px' }}>
         <span>ተጫዋቾች: {gameState.playersCount}</span>
@@ -100,80 +100,112 @@ export default function GameRoom({ gameState, isPlay, myCards, onMarkNumber, onC
       )}
 
       {/* ── LIVE NUMBERS AREA ── */}
-      <div className="glass-panel live-numbers-area" style={{ padding: '12px 15px', margin: '8px 0', minHeight: '210px' }}>
-
-        {/* Current number — BIG with split letter/number coloring */}
-        {currentNumber ? (
-          <div style={{ textAlign: 'center', marginBottom: '10px' }}>
-            <span style={{ fontSize: '14px', color: 'var(--text-muted)', display: 'block', marginBottom: '4px' }}>
-              ወቅታዊ ቁጥር
+      {!isPlay && currentNumber ? (
+        /* Watch mode: compact current number inline — no scrollable list */
+        <div style={{
+          display: 'flex',
+          alignItems: 'center',
+          justifyContent: 'center',
+          gap: '10px',
+          padding: '6px 12px',
+          margin: '4px 8px',
+          background: 'rgba(0,20,60,0.5)',
+          borderRadius: '10px',
+          border: '1px solid rgba(0,150,200,0.25)'
+        }}>
+          <span style={{ fontSize: '11px', color: 'var(--text-muted)', whiteSpace: 'nowrap' }}>ወቅታዊ</span>
+          <span style={{
+            fontSize: '28px',
+            fontWeight: '900',
+            lineHeight: 1,
+            display: 'inline-flex',
+            alignItems: 'baseline',
+            gap: '1px'
+          }}>
+            <span style={{ color: '#ffffff', textShadow: '0 0 10px rgba(255,255,255,0.5)' }}>
+              {parseNumber(currentNumber).letter}
             </span>
-            <div style={{ display: 'inline-flex', alignItems: 'baseline', gap: '2px', lineHeight: 1 }}>
-              <span style={{
-                fontSize: '72px',
-                fontWeight: '900',
-                color: '#ffffff',
-                textShadow: '0 0 20px rgba(255,255,255,0.6)',
-                letterSpacing: '-2px'
-              }}>
-                {parseNumber(currentNumber).letter}
+            <span style={{ color: '#ff3b3b', textShadow: '0 0 12px rgba(255,60,60,0.6)' }}>
+              {parseNumber(currentNumber).num}
+            </span>
+          </span>
+          <span style={{ fontSize: '11px', color: 'var(--text-muted)' }}>({drawnNumbers.length} ተጠሩ)</span>
+        </div>
+      ) : (
+        /* Play mode or waiting: full live numbers area */
+        <div className="glass-panel live-numbers-area" style={{ padding: '12px 15px', margin: '8px 0', minHeight: isPlay ? '210px' : '60px' }}>
+          {currentNumber ? (
+            <div style={{ textAlign: 'center', marginBottom: isPlay ? '10px' : 0 }}>
+              <span style={{ fontSize: '14px', color: 'var(--text-muted)', display: 'block', marginBottom: '4px' }}>
+                ወቅታዊ ቁጥር
               </span>
-              <span style={{
-                fontSize: '72px',
-                fontWeight: '900',
-                color: '#ff3b3b',
-                textShadow: '0 0 20px rgba(255,60,60,0.7)',
-                letterSpacing: '-2px'
-              }}>
-                {parseNumber(currentNumber).num}
-              </span>
+              <div style={{ display: 'inline-flex', alignItems: 'baseline', gap: '2px', lineHeight: 1 }}>
+                <span style={{
+                  fontSize: isPlay ? '72px' : '36px',
+                  fontWeight: '900',
+                  color: '#ffffff',
+                  textShadow: '0 0 20px rgba(255,255,255,0.6)',
+                  letterSpacing: '-2px'
+                }}>
+                  {parseNumber(currentNumber).letter}
+                </span>
+                <span style={{
+                  fontSize: isPlay ? '72px' : '36px',
+                  fontWeight: '900',
+                  color: '#ff3b3b',
+                  textShadow: '0 0 20px rgba(255,60,60,0.7)',
+                  letterSpacing: '-2px'
+                }}>
+                  {parseNumber(currentNumber).num}
+                </span>
+              </div>
             </div>
-          </div>
-        ) : (
-          <div style={{ textAlign: 'center', padding: '16px 0', color: 'var(--text-muted)', fontSize: '15px' }}>
-            {isWaiting ? `⏳ ጨዋታው በ ${gameState.countdown} ሰከንድ ይጀምራል...` : 'ቁጥሮች ሲጠሩ ይታያሉ'}
-          </div>
-        )}
+          ) : (
+            <div style={{ textAlign: 'center', padding: '16px 0', color: 'var(--text-muted)', fontSize: '15px' }}>
+              {isWaiting ? `⏳ ጨዋታው በ ${gameState.countdown} ሰከንድ ይጀምራል...` : 'ቁጥሮች ሲጠሩ ይታያሉ'}
+            </div>
+          )}
 
-        {/* All called numbers scrollable list */}
-        {allCalledReversed.length > 0 && (
-          <div>
-            <div style={{ fontSize: '12px', color: 'var(--text-muted)', textAlign: 'center', marginBottom: '6px' }}>
-              የተጠሩ ቁጥሮች ({drawnNumbers.length})
+          {/* Called numbers list — only in play mode */}
+          {isPlay && allCalledReversed.length > 0 && (
+            <div>
+              <div style={{ fontSize: '12px', color: 'var(--text-muted)', textAlign: 'center', marginBottom: '6px' }}>
+                የተጠሩ ቁጥሮች ({drawnNumbers.length})
+              </div>
+              <div style={{
+                display: 'flex',
+                flexWrap: 'wrap',
+                gap: '6px',
+                justifyContent: 'center',
+                height: '80px',
+                overflowY: 'auto',
+                padding: '4px'
+              }}>
+                {allCalledReversed.map((n, i) => {
+                  const { letter, num } = parseNumber(n);
+                  const isCurrent = i === 0;
+                  return (
+                    <div key={i} style={{
+                      display: 'inline-flex',
+                      alignItems: 'center',
+                      background: isCurrent ? 'rgba(0, 200, 255, 0.18)' : 'rgba(0,40,100,0.45)',
+                      border: isCurrent ? '1px solid rgba(0,200,255,0.6)' : '1px solid rgba(0,150,200,0.2)',
+                      borderRadius: '8px',
+                      padding: '3px 8px',
+                      fontWeight: '800',
+                      fontSize: isCurrent ? '16px' : '13px',
+                      transition: 'all 0.2s'
+                    }}>
+                      <span style={{ color: '#ffffff' }}>{letter}</span>
+                      <span style={{ color: '#ff5555' }}>{num}</span>
+                    </div>
+                  );
+                })}
+              </div>
             </div>
-            <div style={{
-              display: 'flex',
-              flexWrap: 'wrap',
-              gap: '6px',
-              justifyContent: 'center',
-              height: '80px',
-              overflowY: 'auto',
-              padding: '4px'
-            }}>
-              {allCalledReversed.map((n, i) => {
-                const { letter, num } = parseNumber(n);
-                const isCurrent = i === 0;
-                return (
-                  <div key={i} style={{
-                    display: 'inline-flex',
-                    alignItems: 'center',
-                    background: isCurrent ? 'rgba(0, 200, 255, 0.18)' : 'rgba(0,40,100,0.45)',
-                    border: isCurrent ? '1px solid rgba(0,200,255,0.6)' : '1px solid rgba(0,150,200,0.2)',
-                    borderRadius: '8px',
-                    padding: '3px 8px',
-                    fontWeight: '800',
-                    fontSize: isCurrent ? '16px' : '13px',
-                    transition: 'all 0.2s'
-                  }}>
-                    <span style={{ color: '#ffffff' }}>{letter}</span>
-                    <span style={{ color: '#ff5555' }}>{num}</span>
-                  </div>
-                );
-              })}
-            </div>
-          </div>
-        )}
-      </div>
+          )}
+        </div>
+      )}
 
       {/* Cancel & Refund button — only during countdown with cards purchased and no other players */}
       {isPlay && isWaiting && hasCards && noOtherPlayers && (
@@ -268,16 +300,16 @@ export default function GameRoom({ gameState, isPlay, myCards, onMarkNumber, onC
         </div>
       ) : (
         /* Watch mode: full 75-number reference board — 5 columns, all numbers listed */
-        <div style={{ display: 'flex', gap: '8px', padding: '0 8px', marginBottom: '16px' }}>
+        <div style={{ display: 'flex', gap: '6px', padding: '0 8px', flex: 1, minHeight: 0 }}>
           {['B', 'I', 'N', 'G', 'O'].map(letter => (
-            <div key={letter} style={{ flex: 1, minWidth: 0 }}>
+            <div key={letter} style={{ flex: 1, minWidth: 0, display: 'flex', flexDirection: 'column' }}>
               <div style={{
                 textAlign: 'center',
                 fontWeight: '900',
-                fontSize: '18px',
+                fontSize: '16px',
                 color: LETTER_COLORS[letter],
                 textShadow: `0 0 12px ${LETTER_COLORS[letter]}80`,
-                padding: '8px 0',
+                padding: '6px 0',
                 background: 'rgba(0,0,0,0.3)',
                 borderRadius: '8px 8px 0 0',
                 borderBottom: `2px solid ${LETTER_COLORS[letter]}60`
@@ -287,10 +319,10 @@ export default function GameRoom({ gameState, isPlay, myCards, onMarkNumber, onC
               <div style={{
                 display: 'flex',
                 flexDirection: 'column',
-                gap: '3px',
-                maxHeight: '320px',
+                gap: '2px',
+                flex: 1,
                 overflowY: 'auto',
-                padding: '6px 2px',
+                padding: '4px 2px',
                 background: 'rgba(0,10,30,0.5)',
                 borderRadius: '0 0 8px 8px'
               }}>
@@ -299,7 +331,7 @@ export default function GameRoom({ gameState, isPlay, myCards, onMarkNumber, onC
                   return (
                     <div key={num} style={{
                       textAlign: 'center',
-                      padding: '6px 2px',
+                      padding: '5px 2px',
                       borderRadius: '6px',
                       fontWeight: '700',
                       fontSize: '13px',
@@ -307,7 +339,8 @@ export default function GameRoom({ gameState, isPlay, myCards, onMarkNumber, onC
                       background: isDrawn ? `${LETTER_COLORS[letter]}30` : 'rgba(255,255,255,0.04)',
                       border: isDrawn ? `1px solid ${LETTER_COLORS[letter]}90` : '1px solid transparent',
                       color: isDrawn ? '#fff' : 'rgba(255,255,255,0.5)',
-                      textShadow: isDrawn ? `0 0 8px ${LETTER_COLORS[letter]}` : 'none'
+                      textShadow: isDrawn ? `0 0 8px ${LETTER_COLORS[letter]}` : 'none',
+                      flexShrink: 0
                     }}>
                       {num}
                     </div>
