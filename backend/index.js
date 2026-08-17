@@ -454,7 +454,7 @@ app.post('/api/mark-number', requireTelegramAuth, gameLimiter, async (req, res) 
     const updateResult = await Game.findOneAndUpdate(
         { _id: game._id, cards: { $elemMatch: { cardId: String(cardId), ownerId: telegramId } } },
         { $addToSet: { "cards.$.markedNumbers": number } },
-        { new: true }
+        { returnDocument: 'after' }
     );
 
     if (!updateResult) {

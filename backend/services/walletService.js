@@ -21,7 +21,7 @@ async function deductBalance(telegramId, amount) {
     const user = await User.findOneAndUpdate(
         { telegramId: String(telegramId), balance: { $gte: amount } },
         { $inc: { balance: -amount } },
-        { new: true }
+        { returnDocument: 'after' }
     );
 
     if (!user) {
@@ -45,7 +45,7 @@ async function addBalance(telegramId, amount) {
     const user = await User.findOneAndUpdate(
         { telegramId: String(telegramId) },
         { $inc: { balance: amount } },
-        { new: true, upsert: false }
+        { returnDocument: 'after', upsert: false }
     );
 
     if (!user) {
@@ -74,7 +74,7 @@ async function freezeBalance(telegramId, amount) {
                 frozenBalance: amount 
             } 
         },
-        { new: true }
+        { returnDocument: 'after' }
     );
 
     if (!user) {
@@ -103,7 +103,7 @@ async function unfreezeBalance(telegramId, amount) {
                 frozenBalance: -amount 
             } 
         },
-        { new: true }
+        { returnDocument: 'after' }
     );
 
     if (!user) {
@@ -127,7 +127,7 @@ async function deductFrozenBalance(telegramId, amount) {
     const user = await User.findOneAndUpdate(
         { telegramId: String(telegramId), frozenBalance: { $gte: amount } },
         { $inc: { frozenBalance: -amount } },
-        { new: true }
+        { returnDocument: 'after' }
     );
 
     if (!user) {
@@ -147,7 +147,7 @@ async function adjustBalance(telegramId, delta) {
     const user = await User.findOneAndUpdate(
         { telegramId: String(telegramId) },
         { $inc: { balance: delta } },
-        { new: true }
+        { returnDocument: 'after' }
     );
 
     if (!user) {
