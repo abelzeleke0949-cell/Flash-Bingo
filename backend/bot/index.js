@@ -63,12 +63,12 @@ bot.on('contact', async (ctx) => {
             telegramId,
             username: ctx.from.username || ctx.from.first_name || "Unknown",
             phoneNumber,
-            balance: 5
+            balance: 10
         });
     } else {
         user.phoneNumber = phoneNumber;
         if (isNewRegistration) {
-            user.balance = (user.balance || 0) + 5;
+            user.balance = (user.balance || 0) + 10;
             if (user.referredBy) {
                 const referrer = await User.findOne({ telegramId: user.referredBy });
                 if (referrer) {
@@ -88,7 +88,7 @@ bot.on('contact', async (ctx) => {
 
     if (isNewRegistration) {
         await ctx.reply(
-            `⚡ Light Bingo ምዝገባው ተጠናቋል! 🎉 5 ብር የእንኳን ደህና መጡ ሽልማት አግኝተዋል።`,
+            `⚡ Light Bingo ምዝገባው ተጠናቋል! 🎉 10 ብር የእንኳን ደህና መጡ ሽልማት አግኝተዋል።`,
             Markup.inlineKeyboard([
                 Markup.button.callback("ሽልማትዎን ይውሰዱ 🎁", "claim_reward")
             ])
@@ -104,7 +104,7 @@ bot.action('claim_reward', async (ctx) => {
     const user = await User.findOne({ telegramId });
     
     if (user) {
-        await ctx.editMessageText(`✅ የእንኳን ደህና መጡ 5 ብር ሽልማት ሂሳብዎ ላይ ገቢ ሆኗል! አጠቃላይ ሂሳብ: ${user.balance} ብር።`);
+        await ctx.editMessageText(`✅ የእንኳን ደህና መጡ 10 ብር ሽልማት ሂሳብዎ ላይ ገቢ ሆኗል! አጠቃላይ ሂሳብ: ${user.balance} ብር።`);
         await sendMainMenu(ctx, user);
     }
 });
@@ -294,12 +294,12 @@ const handleInvite = async (ctx) => {
     const inviteLink = `https://t.me/${botUsername}?start=${telegramId}`;
 
     const totalInvited = user.referralCount || 0;
-    const earnedBlocks = Math.floor(totalInvited / 10);
+    const earnedBlocks = Math.floor(totalInvited / 4);
     const claimedBlocks = user.rewardsClaimedCount || 0;
     const unclaimedBlocks = Math.max(0, earnedBlocks - claimedBlocks);
-    const rewardToClaim = unclaimedBlocks * 20;
+    const rewardToClaim = unclaimedBlocks * 10;
 
-    const msg = `⚡ Light Bingo - ጓደኛ በመጋበዝ ይሸለሙ (Refer & Earn)!\n\nየእርስዎ መጋበዣ ሊንክ (Your Invite Link):\n${inviteLink}\n\n👥 የተጋበዙ ሰዎች ብዛት: ${totalInvited} ሰው(ዎች)\n🎯 የሽልማት ህግ: በየ 10 ግብዣ 5 ብር የቦነስ ሽልማት ያገኛሉ!\n\n🎁 ለመውሰድ የሚችሉት ሽልማት: ${rewardToClaim} ብር`;
+    const msg = `⚡ Light Bingo - ጓደኛ በመጋበዝ ይሸለሙ (Refer & Earn)!\n\nየእርስዎ መጋበዣ ሊንክ (Your Invite Link):\n${inviteLink}\n\n👥 የተጋበዙ ሰዎች ብዛት: ${totalInvited} ሰው(ዎች)\n🎯 የሽልማት ህግ: በየ 4 ግብዣ 10 ብር የቦነስ ሽልማት ያገኛሉ!\n\n🎁 ለመውሰድ የሚችሉት ሽልማት: ${rewardToClaim} ብር`;
 
     if (rewardToClaim > 0) {
         await ctx.reply(msg, {
@@ -322,10 +322,10 @@ bot.action('claim_referral', async (ctx) => {
     if (!user) return;
 
     const totalInvited = user.referralCount || 0;
-    const earnedBlocks = Math.floor(totalInvited / 10);
+    const earnedBlocks = Math.floor(totalInvited / 4);
     const claimedBlocks = user.rewardsClaimedCount || 0;
     const unclaimedBlocks = Math.max(0, earnedBlocks - claimedBlocks);
-    const rewardToClaim = unclaimedBlocks * 5;
+    const rewardToClaim = unclaimedBlocks * 10;
 
     if (rewardToClaim <= 0) {
         return ctx.reply("ለጊዜው የሚወሰድ የግብዣ ሽልማት የለም። 10 ሰው እስኪሞላ ድረስ መጋበዝዎን ይቀጥሉ!");
