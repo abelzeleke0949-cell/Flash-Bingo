@@ -297,7 +297,10 @@ function App() {
           onMarkNumber={handleMarkNumber}
           onClaimBingo={claimBingo}
           onClose={() => setView('lobby')}
-          onRefund={(newBalance) => setUser(prev => prev ? { ...prev, balance: newBalance } : prev)}
+          onRefund={(newBalance) => {
+            setUser(prev => prev ? { ...prev, balance: newBalance } : prev);
+            setMyCards([]);
+          }}
           user={user}
           roomStake={roomStake}
         />

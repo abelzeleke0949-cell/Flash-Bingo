@@ -30,10 +30,10 @@ const financialLimiter = rateLimit({
     }
 });
 
-// Game actions rate limiter - 30 requests per minute
+// Game actions rate limiter - 200 requests per minute (allows fast tapping on multiple cards)
 const gameLimiter = rateLimit({
     windowMs: 60 * 1000,
-    max: 30,
+    max: 200,
     message: { error: 'Too many game actions. Please slow down.' },
     standardHeaders: true,
     legacyHeaders: false,

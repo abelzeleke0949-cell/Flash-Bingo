@@ -230,10 +230,15 @@ io.on('connection', (socket) => {
         }
     });
 
-    socket.on('disconnect', () => {
+    socket.on('disconnect', async () => {
         console.log('🔌 User disconnected:', socket.id);
-        // We cannot reliably release all cards on disconnect without knowing the userId and stake here,
-        // but the 8-second auto-expiration in the engine handles orphaned locks gracefully.
+        if (socket.user && socket.user.telegramId) {
+            for (const stake of STAKES) {
+                if (engines[stake]) {
+                    await engines[stake].releaseAllCards(socket.user.telegramId);
+                }
+            }
+        }
     });
 });
 
