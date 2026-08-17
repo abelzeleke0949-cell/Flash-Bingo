@@ -85,53 +85,32 @@ export default function GameRoom({ gameState, isPlay, myCards, onMarkNumber, onC
   const noOtherPlayers = gameState.playersCount <= 1;
 
   return (
-    <div className="game-room" style={!isPlay ? { display: 'flex', flexDirection: 'column', height: 'calc(100vh - 80px)' } : undefined}>
+    <div className="game-room" style={!isPlay ? { display: 'flex', flexDirection: 'column', height: 'calc(100vh - 80px)', gap: 0 } : undefined}>
       {/* Top bar */}
-      <div className="top-bar-info" style={{ flexWrap: 'wrap', alignItems: 'center', gap: '10px' }}>
+      <div className="top-bar-info" style={{ flexWrap: 'wrap', alignItems: 'center', gap: '10px', marginBottom: !isPlay ? 0 : 15 }}>
         <span>ተጫዋቾች: {gameState.playersCount}</span>
         <span>ደራሽ: {gameState.totalStake} ብር</span>
+        {!isPlay && currentNumber && (
+          <span style={{ display: 'inline-flex', alignItems: 'baseline', gap: '2px', marginLeft: 8 }}>
+            <span style={{ color: '#ffffff', fontWeight: 900, fontSize: 22 }}>
+              {parseNumber(currentNumber).letter}
+            </span>
+            <span style={{ color: '#ff3b3b', fontWeight: 900, fontSize: 22, textShadow: '0 0 10px rgba(255,60,60,0.5)' }}>
+              {parseNumber(currentNumber).num}
+            </span>
+          </span>
+        )}
         <button onClick={onClose} style={{ background: 'none', border: 'none', color: 'white', cursor: 'pointer', fontSize: 18, marginLeft: 'auto' }}>✖</button>
       </div>
 
       {!isPlay && (
-        <div style={{ textAlign: 'center', marginBottom: 10, color: 'var(--accent-color)' }}>
-          <small>እርስዎ በተመልካች ሁነታ ላይ ነዎት። ይህ የሙከራ ካርድ ነው።</small>
+        <div style={{ textAlign: 'center', marginBottom: 2, marginTop: -8, color: 'var(--accent-color)' }}>
+          <small>ተመልካች ሁነታ — ቁጥሮች ሲጠሩ ይከታተሉ</small>
         </div>
       )}
 
       {/* ── LIVE NUMBERS AREA ── */}
-      {!isPlay && currentNumber ? (
-        /* Watch mode: compact current number inline — no scrollable list */
-        <div style={{
-          display: 'flex',
-          alignItems: 'center',
-          justifyContent: 'center',
-          gap: '10px',
-          padding: '6px 12px',
-          margin: '4px 8px',
-          background: 'rgba(0,20,60,0.5)',
-          borderRadius: '10px',
-          border: '1px solid rgba(0,150,200,0.25)'
-        }}>
-          <span style={{ fontSize: '11px', color: 'var(--text-muted)', whiteSpace: 'nowrap' }}>ወቅታዊ</span>
-          <span style={{
-            fontSize: '28px',
-            fontWeight: '900',
-            lineHeight: 1,
-            display: 'inline-flex',
-            alignItems: 'baseline',
-            gap: '1px'
-          }}>
-            <span style={{ color: '#ffffff', textShadow: '0 0 10px rgba(255,255,255,0.5)' }}>
-              {parseNumber(currentNumber).letter}
-            </span>
-            <span style={{ color: '#ff3b3b', textShadow: '0 0 12px rgba(255,60,60,0.6)' }}>
-              {parseNumber(currentNumber).num}
-            </span>
-          </span>
-          <span style={{ fontSize: '11px', color: 'var(--text-muted)' }}>({drawnNumbers.length} ተጠሩ)</span>
-        </div>
-      ) : (
+      {isPlay ? (
         /* Play mode or waiting: full live numbers area */
         <div className="glass-panel live-numbers-area" style={{ padding: '12px 15px', margin: '8px 0', minHeight: isPlay ? '210px' : '60px' }}>
           {currentNumber ? (
