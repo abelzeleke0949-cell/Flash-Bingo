@@ -101,11 +101,12 @@ router.get('/users', async (req, res) => {
         
         let query = {};
         if (search) {
+            const safeSearch = search.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
             query = {
                 $or: [
-                    { username: { $regex: search, $options: 'i' } },
-                    { telegramId: { $regex: search, $options: 'i' } },
-                    { phoneNumber: { $regex: search, $options: 'i' } }
+                    { username: { $regex: safeSearch, $options: 'i' } },
+                    { telegramId: { $regex: safeSearch, $options: 'i' } },
+                    { phoneNumber: { $regex: safeSearch, $options: 'i' } }
                 ]
             };
         }

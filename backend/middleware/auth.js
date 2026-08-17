@@ -41,8 +41,10 @@ function verifyTelegramWebApp(initData, botToken) {
             .update(params)
             .digest('hex');
         
-        // Timing-safe comparison
-        if (calculatedHash !== hash) {
+        // Timing-safe comparison to prevent timing attacks
+        const hashBuf = Buffer.from(hash, 'hex');
+        const calcBuf = Buffer.from(calculatedHash, 'hex');
+        if (hashBuf.length !== calcBuf.length || !crypto.timingSafeEqual(hashBuf, calcBuf)) {
             console.error('Telegram HMAC verification failed');
             return null;
         }
@@ -163,12 +165,19 @@ function requireWebhookAuth(req, res, next) {
     const expectedSecret = process.env.WEBHOOK_SECRET;
 
     if (!expectedSecret) {
-        console.warn('⚠️ WEBHOOK_SECRET not configured! Webhooks are insecure.');
-        // If not configured, we allow it for development, but warn loudly.
-        return next();
+        console.error('⛔ FATAL: WEBHOOK_SECRET not configured! Rejecting webhook for security.');
+        return res.status(500).json({ error: 'Server configuration error' });
     }
 
-    if (!providedSecret || providedSecret !== expectedSecret) {
+    if (!providedSecret) {
+        console.error('⛔ Unauthorized webhook attempt: missing secret.');
+        return res.status(401).json({ error: 'Unauthorized webhook' });
+    }
+
+    // Timing-safe comparison
+    const inputBuf = Buffer.from(String(providedSecret), 'utf8');
+    const expectedBuf = Buffer.from(String(expectedSecret), 'utf8');
+    if (inputBuf.length !== expectedBuf.length || !crypto.timingSafeEqual(inputBuf, expectedBuf)) {
         console.error('⛔ Unauthorized webhook attempt rejected.');
         return res.status(401).json({ error: 'Unauthorized webhook' });
     }

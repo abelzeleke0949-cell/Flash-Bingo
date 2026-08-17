@@ -1,35 +1,12 @@
 import { useState, useEffect } from 'react';
+import { getAuthHeaders } from '../utils/auth';
 
-/**
- * Helper to get Telegram initData for authentication
- */
-function getTelegramAuthData() {
-  const tg = window.Telegram?.WebApp;
-  return tg?.initData || null;
-}
-
-/**
- * Helper to make authenticated API requests
- */
 async function authFetch(url, body = {}) {
-  const initData = getTelegramAuthData();
-  
-  const headers = {
-    'Content-Type': 'application/json',
-    'ngrok-skip-browser-warning': '69420'
-  };
-  
-  // Add Telegram auth header if available
-  if (initData) {
-    headers['Authorization'] = `Bearer ${initData}`;
-  }
-  
   const res = await fetch(url, {
     method: 'POST',
-    headers,
+    headers: getAuthHeaders(),
     body: JSON.stringify(body)
   });
-  
   return res.json();
 }
 

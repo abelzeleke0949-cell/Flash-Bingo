@@ -1,14 +1,5 @@
-import { useState, useEffect, useCallback, useRef, useMemo } from 'react';
-
-function getAuthHeaders() {
-  const initData = window.Telegram?.WebApp?.initData || '';
-  const headers = { 
-    'Content-Type': 'application/json',
-    'ngrok-skip-browser-warning': '69420'
-  };
-  if (initData) headers['Authorization'] = `Bearer ${initData}`;
-  return headers;
-}
+import { useState, useEffect, useCallback, useMemo } from 'react';
+import { getAuthHeaders } from '../utils/auth';
 
 // Parses "B15" → { letter: "B", num: "15" }
 function parseNumber(str) {
@@ -19,7 +10,7 @@ function parseNumber(str) {
 }
 
 // Letter color map
-const LETTER_COLORS = { B: '#ffffff', I: '#ffffff', N: '#ffffff', G: '#ffffff', O: '#ffffff' };
+const LETTER_COLORS = { B: '#4fc3f7', I: '#81c784', N: '#ffb74d', G: '#ba68c8', O: '#e57373' };
 
 export default function GameRoom({ gameState, isPlay, myCards, onMarkNumber, onClaimBingo, onClose, user, roomStake, onRefund }) {
   // Stable dummy card — generated once, never regenerated between rounds
@@ -45,9 +36,6 @@ export default function GameRoom({ gameState, isPlay, myCards, onMarkNumber, onC
   const [cancelling, setCancelling] = useState(false);
   const [claimingId, setClaimingId] = useState(null);
   const [cancelMsg, setCancelMsg] = useState('');
-  const [bingoPenalty, setBingoPenalty] = useState(false);
-  const lastBingoOpportunityRef = useRef(null);
-  const penaltyTimerRef = useRef(null);
 
   const handleCancelRefund = useCallback(async () => {
     if (!user || !roomStake) return;
@@ -73,14 +61,7 @@ export default function GameRoom({ gameState, isPlay, myCards, onMarkNumber, onC
     setCancelling(false);
   }, [user, roomStake, onClose]);
 
-  // Track when a bingo opportunity starts (new number drawn that completes a line)
-  // If player doesn't claim within 5 seconds, they are penalized for that line
   const handleClaimBingo = useCallback(async (cardId) => {
-    if (bingoPenalty) {
-      setCancelMsg('⚠️ ቀዳሚ BINGO ዕድልን አምልጠዋል! ሌላ መስመር እስኪሞላ ይጠብቁ።');
-      setTimeout(() => setCancelMsg(''), 4000);
-      return;
-    }
     setClaimingId(cardId);
     setCancelMsg('');
     const res = await onClaimBingo(cardId);
@@ -89,31 +70,9 @@ export default function GameRoom({ gameState, isPlay, myCards, onMarkNumber, onC
       setCancelMsg(`❌ ${res.message || 'ትክክለኛ BINGO አይደለም!'}`);
       setTimeout(() => setCancelMsg(''), 4000);
     }
-  }, [bingoPenalty, onClaimBingo]);
+  }, [onClaimBingo]);
 
-  // Watch drawn numbers: when a new number is called, start a 5s window
-  // If window expires without claim, set penalty for that opportunity
-  const prevDrawnLengthRef = useRef(0);
-  useEffect(() => {
-    const drawnNums = gameState?.drawnNumbers || [];
-    if (drawnNums.length > prevDrawnLengthRef.current) {
-      prevDrawnLengthRef.current = drawnNums.length;
-      // Clear any existing penalty timer
-      if (penaltyTimerRef.current) clearTimeout(penaltyTimerRef.current);
-      // Reset penalty on each new number (gives fresh 5s window)
-      setBingoPenalty(false);
-      lastBingoOpportunityRef.current = Date.now();
-      // After 5 seconds, lock out bingo for this number
-      penaltyTimerRef.current = setTimeout(() => {
-        setBingoPenalty(true);
-        // Auto-clear penalty after 30 seconds (next number resets anyway)
-        setTimeout(() => setBingoPenalty(false), 30000);
-      }, 5000);
-    }
-    return () => {
-      if (penaltyTimerRef.current) clearTimeout(penaltyTimerRef.current);
-    };
-  }, [gameState?.drawnNumbers?.length]);
+
 
   // Handle phone call / app focus interruption — re-join room on visibility restore
   useEffect(() => {
@@ -282,14 +241,11 @@ export default function GameRoom({ gameState, isPlay, myCards, onMarkNumber, onC
               <span>ካርድ #{card.cardId}</span>
               {isPlay && (
                 <>
-                  {bingoPenalty && (
-                    <span style={{ fontSize: '11px', color: '#ff6b6b', marginRight: '6px' }}>⏳ ዕድሉ አልፏል</span>
-                  )}
                   <button
                     className="bingo-btn"
                     onClick={() => handleClaimBingo(card.cardId)}
-                    disabled={bingoPenalty || claimingId === card.cardId}
-                    style={{ opacity: (bingoPenalty || claimingId === card.cardId) ? 0.5 : 1 }}
+                    disabled={claimingId === card.cardId}
+                    style={{ opacity: claimingId === card.cardId ? 0.5 : 1 }}
                   >
                     {claimingId === card.cardId ? '⏳...' : 'BINGO!'}
                   </button>

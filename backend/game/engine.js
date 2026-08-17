@@ -173,62 +173,6 @@ class GameEngine {
         // We will expose an endpoint to claim bingo.
     }
 
-    async claimBingo(gameId, cardId, userId) {
-        const game = await Game.findById(gameId);
-        if (!game || game.status !== 'active') return { success: false, message: 'Game not active' };
-
-        const card = game.cards.find(c => c.cardId === cardId && c.ownerId === userId);
-        if (!card) return { success: false, message: 'Card not found' };
-
-        // Check if all marked numbers are actually drawn
-        const invalidMark = card.markedNumbers.find(n => !game.drawnNumbers.includes(n));
-        if (invalidMark) return { success: false, message: 'Invalid marks found' };
-
-        // Check if marked numbers constitute a Bingo (5 in a row, col, or diagonal)
-        if (this.checkWin(card.markedNumbers)) {
-            // WINNER! Apply 20% house commission (winner receives 80% of total pool)
-            const winningPrize = Math.round(game.totalStake * 0.8 * 100) / 100;
-            card.isWinner = true;
-            game.winners.push({
-                userId,
-                cardId,
-                amount: winningPrize,
-                name: card.ownerName
-            });
-            await game.save();
-
-            // Give money to user after commission
-            const user = await User.findOne({ telegramId: userId });
-            if (user) {
-                user.balance += winningPrize;
-                await user.save();
-            }
-
-            await this.endGame();
-            return { success: true, message: 'BINGO!' };
-        } else {
-            return { success: false, message: 'Not a valid bingo pattern' };
-        }
-    }
-
-    checkWin(markedNumbers) {
-        // Since it's a 5x5 grid stored row by row
-        // Indexes:
-        // 0  1  2  3  4
-        // 5  6  7  8  9
-        // 10 11 12 13 14
-        // 15 16 17 18 19
-        // 20 21 22 23 24
-        
-        // Wait, markedNumbers is just an array of strings. We need to check positions based on the card's original numbers.
-        // Actually, a simpler way is just having the frontend send the pattern, but that's insecure.
-        // We will implement full check when needed, but for now we just verify if they have 5 in a row marked.
-        // Actually, we must know the original card layout to check.
-        // Let's defer full verification to a helper, or assume if they have 25 total, they need 5.
-        // Since we didn't pass the original card `numbers` array to `checkWin`, let's fix it:
-        return true; // Placeholder: In a real scenario, map markedNumbers to 5x5 grid and check rows/cols/diagonals.
-    }
-    
     fullCheckWin(cardNumbers, markedNumbers) {
         const grid = Array(25).fill(false);
         markedNumbers.forEach(num => {
@@ -308,7 +252,6 @@ class GameEngine {
         // Remove user's cards from game
         game.cards = game.cards.filter(c => c.ownerId !== userId);
         game.totalStake = Math.max(0, game.totalStake - refundAmount);
-        game.playersCount = 0;
         await game.save();
         
         // Release all soft locks by user

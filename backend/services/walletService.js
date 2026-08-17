@@ -144,6 +144,20 @@ async function deductFrozenBalance(telegramId, amount) {
  * @returns {Promise<{success: boolean, user?: object}>}
  */
 async function adjustBalance(telegramId, delta) {
+    if (delta < 0) {
+        // For deductions, use atomic conditional update to prevent negative balance
+        const user = await User.findOneAndUpdate(
+            { telegramId: String(telegramId), balance: { $gte: Math.abs(delta) } },
+            { $inc: { balance: delta } },
+            { returnDocument: 'after' }
+        );
+        if (!user) {
+            return { success: false, error: 'Insufficient balance or user not found' };
+        }
+        return { success: true, user };
+    }
+
+    // For additions, simple atomic increment
     const user = await User.findOneAndUpdate(
         { telegramId: String(telegramId) },
         { $inc: { balance: delta } },
@@ -152,16 +166,6 @@ async function adjustBalance(telegramId, delta) {
 
     if (!user) {
         return { success: false, error: 'User not found' };
-    }
-
-    // Ensure balance doesn't go negative
-    if (user.balance < 0) {
-        // Rollback
-        await User.findOneAndUpdate(
-            { telegramId: String(telegramId) },
-            { $inc: { balance: -delta } }
-        );
-        return { success: false, error: 'Balance cannot be negative' };
     }
 
     return { success: true, user };

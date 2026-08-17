@@ -379,7 +379,6 @@ app.post('/api/sms-webhook', webhookLimiter, requireWebhookAuth, async (req, res
             txn.claimedAt = new Date();
             await txn.save();
 
-            const walletService = require('./services/walletService');
             const result = await walletService.addBalance(autoClaimedUser.telegramId, amount);
 
             console.log(`✅ AUTO-CLAIMED transaction: ${txnId} for ${amount} ETB by ${autoClaimedUser.telegramId}`);
@@ -453,7 +452,6 @@ app.post('/api/buy-cards', requireTelegramAuth, financialLimiter, async (req, re
     }
 
     game.totalStake += totalCost;
-    game.playersCount += 1;
     await game.save();
 
     res.json({ success: true, cards: newCards, balance: user.balance });

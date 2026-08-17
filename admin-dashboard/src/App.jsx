@@ -199,9 +199,7 @@ export default function App() {
               Unlock Dashboard 🚀
             </button>
           </form>
-          <p style={{ color: 'var(--text-muted)', fontSize: '0.8rem', marginTop: '12px' }}>
-            Default Key: light-admin-2026
-          </p>
+
         </div>
       </div>
     );

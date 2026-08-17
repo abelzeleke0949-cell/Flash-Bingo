@@ -4,6 +4,7 @@ import Lobby from './components/Lobby';
 import GameRoom from './components/GameRoom';
 import CardSelection from './components/CardSelection';
 import RoomSelection from './components/RoomSelection';
+import { getAuthHeaders } from './utils/auth';
 
 // Initialize socket outside component to prevent re-creation
 // Use a dynamic auth callback so it always grabs the latest Telegram initData on connect/reconnect
@@ -12,18 +13,6 @@ const socket = io({
     cb({ initData: window.Telegram?.WebApp?.initData || '' });
   }
 });
-
-function getAuthHeaders() {
-  const initData = window.Telegram?.WebApp?.initData || '';
-  const headers = { 
-    'Content-Type': 'application/json',
-    'ngrok-skip-browser-warning': '69420'
-  };
-  if (initData) {
-    headers['Authorization'] = `Bearer ${initData}`;
-  }
-  return headers;
-}
 
 function App() {
   const [user, setUser] = useState(null);
@@ -185,7 +174,15 @@ function App() {
 
   const handleMarkNumber = useCallback((cardId, number) => {
     if (!user) return;
-    
+
+    // Optimistic update: mark instantly in UI for zero lag
+    setMyCards(cards => cards.map(c =>
+      c.cardId === cardId && !c.markedNumbers?.includes(number)
+        ? { ...c, markedNumbers: [...(c.markedNumbers || []), number] }
+        : c
+    ));
+
+    // Non-blocking server call for persistence
     fetch('/api/mark-number', {
       method: 'POST',
       headers: getAuthHeaders(),
@@ -194,12 +191,23 @@ function App() {
     .then(res => res.json())
     .then(data => {
       if (data.success) {
-        setMyCards(cards => cards.map(c => 
+        // Sync with server truth
+        setMyCards(cards => cards.map(c =>
           c.cardId === cardId ? { ...c, markedNumbers: data.markedNumbers } : c
+        ));
+      } else {
+        // Revert optimistic mark on failure
+        setMyCards(cards => cards.map(c =>
+          c.cardId === cardId ? { ...c, markedNumbers: (c.markedNumbers || []).filter(n => n !== number) } : c
         ));
       }
     })
-    .catch(err => console.error('Mark number error:', err));
+    .catch(() => {
+      // Revert on network error
+      setMyCards(cards => cards.map(c =>
+        c.cardId === cardId ? { ...c, markedNumbers: (c.markedNumbers || []).filter(n => n !== number) } : c
+      ));
+    });
   }, [user, roomStake]);
 
   const claimBingo = useCallback((cardId) => {
