@@ -203,9 +203,9 @@ function App() {
   }, [user, roomStake]);
 
   const claimBingo = useCallback((cardId) => {
-    if (!user) return;
+    if (!user) return Promise.resolve({ success: false });
     
-    fetch('/api/claim-bingo', {
+    return fetch('/api/claim-bingo', {
       method: 'POST',
       headers: getAuthHeaders(),
       body: JSON.stringify({ telegramId: user.telegramId, cardId, stake: roomStake })
@@ -216,9 +216,12 @@ function App() {
         // Winner! balance will update via gameEnded event
         setUser(prev => prev ? { ...prev, balance: data.newBalance || prev.balance } : prev);
       }
-      // On invalid bingo: silently ignore — game continues for everyone
+      return data;
     })
-    .catch(err => console.error('Claim bingo error:', err));
+    .catch(err => {
+      console.error('Claim bingo error:', err);
+      return { success: false, message: 'ግንኙነት ተቋርጧል (Network Error)' };
+    });
   }, [user, roomStake]);
 
   const handleSelectRoom = useCallback((stake) => {

@@ -43,6 +43,7 @@ export default function GameRoom({ gameState, isPlay, myCards, onMarkNumber, onC
     return { cardId: 'DEMO-WATCH', numbers, markedNumbers: ['FREE'] };
   }, []); // Empty deps — generated once on mount, never again
   const [cancelling, setCancelling] = useState(false);
+  const [claimingId, setClaimingId] = useState(null);
   const [cancelMsg, setCancelMsg] = useState('');
   const [bingoPenalty, setBingoPenalty] = useState(false);
   const lastBingoOpportunityRef = useRef(null);
@@ -74,13 +75,20 @@ export default function GameRoom({ gameState, isPlay, myCards, onMarkNumber, onC
 
   // Track when a bingo opportunity starts (new number drawn that completes a line)
   // If player doesn't claim within 5 seconds, they are penalized for that line
-  const handleClaimBingo = useCallback((cardId) => {
+  const handleClaimBingo = useCallback(async (cardId) => {
     if (bingoPenalty) {
       setCancelMsg('⚠️ ቀዳሚ BINGO ዕድልን አምልጠዋል! ሌላ መስመር እስኪሞላ ይጠብቁ።');
-      setTimeout(() => setCancelMsg(''), 3000);
+      setTimeout(() => setCancelMsg(''), 4000);
       return;
     }
-    onClaimBingo(cardId);
+    setClaimingId(cardId);
+    setCancelMsg('');
+    const res = await onClaimBingo(cardId);
+    setClaimingId(null);
+    if (res && !res.success) {
+      setCancelMsg(`❌ ${res.message || 'ትክክለኛ BINGO አይደለም!'}`);
+      setTimeout(() => setCancelMsg(''), 4000);
+    }
   }, [bingoPenalty, onClaimBingo]);
 
   // Watch drawn numbers: when a new number is called, start a 5s window
@@ -246,19 +254,23 @@ export default function GameRoom({ gameState, isPlay, myCards, onMarkNumber, onC
           >
             {cancelling ? '⏳ በመሰረዝ ላይ...' : '❌ ጨዋታ ሰርዝ እና ገንዘብ መልስ'}
           </button>
-          {cancelMsg && (
-            <div style={{
-              marginTop: '8px',
-              padding: '8px 14px',
-              borderRadius: '8px',
-              background: cancelMsg.startsWith('✅') ? 'rgba(76,209,55,0.15)' : 'rgba(244,63,94,0.15)',
-              color: cancelMsg.startsWith('✅') ? '#4cd137' : '#ff6b6b',
-              fontSize: '13px',
-              fontWeight: '600'
-            }}>
-              {cancelMsg}
-            </div>
-          )}
+        </div>
+      )}
+
+      {/* Global Message Area for Errors and Info */}
+      {cancelMsg && (
+        <div style={{
+          margin: '8px 16px',
+          padding: '10px 14px',
+          borderRadius: '8px',
+          background: cancelMsg.startsWith('✅') ? 'rgba(76,209,55,0.15)' : (cancelMsg.startsWith('⚠️') ? 'rgba(255,165,0,0.15)' : 'rgba(244,63,94,0.15)'),
+          color: cancelMsg.startsWith('✅') ? '#4cd137' : (cancelMsg.startsWith('⚠️') ? '#ffa502' : '#ff6b6b'),
+          fontSize: '14px',
+          fontWeight: '700',
+          textAlign: 'center',
+          boxShadow: '0 4px 12px rgba(0,0,0,0.2)'
+        }}>
+          {cancelMsg}
         </div>
       )}
 
@@ -276,10 +288,10 @@ export default function GameRoom({ gameState, isPlay, myCards, onMarkNumber, onC
                   <button
                     className="bingo-btn"
                     onClick={() => handleClaimBingo(card.cardId)}
-                    disabled={bingoPenalty}
-                    style={{ opacity: bingoPenalty ? 0.5 : 1 }}
+                    disabled={bingoPenalty || claimingId === card.cardId}
+                    style={{ opacity: (bingoPenalty || claimingId === card.cardId) ? 0.5 : 1 }}
                   >
-                    BINGO!
+                    {claimingId === card.cardId ? '⏳...' : 'BINGO!'}
                   </button>
                 </>
               )}
