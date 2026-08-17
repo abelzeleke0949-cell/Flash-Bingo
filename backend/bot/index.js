@@ -328,7 +328,7 @@ bot.action('claim_referral', async (ctx) => {
     const rewardToClaim = unclaimedBlocks * 10;
 
     if (rewardToClaim <= 0) {
-        return ctx.reply("ለጊዜው የሚወሰድ የግብዣ ሽልማት የለም። 10 ሰው እስኪሞላ ድረስ መጋበዝዎን ይቀጥሉ!");
+        return ctx.reply("ለጊዜው የሚወሰድ የግብዣ ሽልማት የለም። 4 ሰው እስኪሞላ ድረስ መጋበዝዎን ይቀጥሉ!");
     }
 
     user.balance = (user.balance || 0) + rewardToClaim;
