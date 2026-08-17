@@ -248,6 +248,9 @@ class GameEngine {
         if(grid[0] && grid[6] && grid[12] && grid[18] && grid[24]) return true;
         if(grid[4] && grid[8] && grid[12] && grid[16] && grid[20]) return true;
 
+        // Check 4 corners
+        if(grid[0] && grid[4] && grid[20] && grid[24]) return true;
+
         return false;
     }
 
