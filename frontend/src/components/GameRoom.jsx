@@ -42,7 +42,11 @@ export default function GameRoom({ gameState, isPlay, myCards, onMarkNumber, onC
     numbers[12] = 'FREE';
     return { cardId: 'DEMO-WATCH', numbers, markedNumbers: ['FREE'] };
   }, []); // Empty deps — generated once on mount, never again
-
+  const [cancelling, setCancelling] = useState(false);
+  const [cancelMsg, setCancelMsg] = useState('');
+  const [bingoPenalty, setBingoPenalty] = useState(false);
+  const lastBingoOpportunityRef = useRef(null);
+  const penaltyTimerRef = useRef(null);
 
   const handleCancelRefund = useCallback(async () => {
     if (!user || !roomStake) return;
