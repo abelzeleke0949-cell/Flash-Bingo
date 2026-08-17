@@ -214,8 +214,10 @@ body {
   border: 1px solid var(--glass-border);
   border-radius: 16px;
   overflow: hidden;
-  margin-bottom: 20px;
+  margin: 0 auto 20px auto;
   box-shadow: 0 8px 24px rgba(0, 80, 200, 0.25);
+  width: 100%;
+  max-width: 380px; /* Prevent card from growing too massive */
 }
 
 .card-header {
@@ -257,14 +259,14 @@ body {
 
 .bingo-grid {
   display: grid;
-  grid-template-columns: repeat(5, 1fr);
+  grid-template-columns: repeat(5, minmax(0, 1fr));
   gap: 4px;
   padding: 8px;
 }
 
 .bingo-header-row {
   display: grid;
-  grid-template-columns: repeat(5, 1fr);
+  grid-template-columns: repeat(5, minmax(0, 1fr));
   text-align: center;
   font-weight: 900;
   color: var(--primary-color);
