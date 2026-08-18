@@ -223,7 +223,9 @@ io.on('connection', (socket) => {
         }
     });
 
-    socket.on('reserve-card', async ({ cardNum, stake, userId }) => {
+    socket.on('reserve-card', async ({ cardNum, stake }) => {
+        const userId = socket.user?.telegramId;
+        if (!userId) return;
         console.log(`[Socket] reserve-card request: cardNum=${cardNum}, stake=${stake}, userId=${userId}`);
         if (engines[stake]) {
             const success = await engines[stake].reserveCard(cardNum.toString(), userId);
@@ -231,13 +233,17 @@ io.on('connection', (socket) => {
         }
     });
 
-    socket.on('release-card', async ({ cardNum, stake, userId }) => {
+    socket.on('release-card', async ({ cardNum, stake }) => {
+        const userId = socket.user?.telegramId;
+        if (!userId) return;
         if (engines[stake]) {
             await engines[stake].releaseCard(cardNum.toString(), userId);
         }
     });
 
-    socket.on('release-all-cards', async ({ stake, userId }) => {
+    socket.on('release-all-cards', async ({ stake }) => {
+        const userId = socket.user?.telegramId;
+        if (!userId) return;
         if (engines[stake]) {
             await engines[stake].releaseAllCards(userId);
         }
@@ -377,7 +383,15 @@ app.post('/api/sms-webhook', webhookLimiter, requireWebhookAuth, async (req, res
             txn.status = 'claimed';
             txn.claimedBy = autoClaimedUser.telegramId;
             txn.claimedAt = new Date();
-            await txn.save();
+            
+            try {
+                await txn.save();
+            } catch (err) {
+                if (err.code === 11000) {
+                    return res.status(200).json({ message: 'Transaction already processed' });
+                }
+                throw err;
+            }
 
             const result = await walletService.addBalance(autoClaimedUser.telegramId, amount);
 
@@ -401,7 +415,14 @@ app.post('/api/sms-webhook', webhookLimiter, requireWebhookAuth, async (req, res
     }
 
     // Save as unclaimed if auto-claim didn't happen
-    await txn.save();
+    try {
+        await txn.save();
+    } catch (err) {
+        if (err.code === 11000) {
+            return res.status(200).json({ message: 'Transaction already processed' });
+        }
+        throw err;
+    }
     
     console.log(`✅ Saved unclaimed transaction: ${txnId} for ${amount} ETB`);
     res.json({ success: true, txnId, amount, autoClaimed: false });
@@ -441,6 +462,22 @@ app.post('/api/buy-cards', requireTelegramAuth, financialLimiter, async (req, re
     }
     
     const user = result.user;
+
+    // Check if any requested cardIds are already taken by other players
+    const takenByOthers = game.cards.filter(c => cardIds.includes(c.cardId) && c.ownerId !== telegramId);
+    if (takenByOthers.length > 0) {
+        // Refund the deducted balance
+        await walletService.addBalance(telegramId, totalCost);
+        return res.status(400).json({ error: 'Some cards are already taken by another player' });
+    }
+
+    // Check max card limit per user per game
+    const userExistingCards = game.cards.filter(c => c.ownerId === telegramId).length;
+    const maxCards = game.stakePerCard === 10 ? 4 : 1;
+    if (userExistingCards + cardIds.length > maxCards) {
+        await walletService.addBalance(telegramId, totalCost);
+        return res.status(400).json({ error: `Maximum ${maxCards} cards per player per game` });
+    }
 
     // Generate cards and update game
     const newCards = [];

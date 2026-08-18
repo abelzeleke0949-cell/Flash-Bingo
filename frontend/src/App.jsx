@@ -233,8 +233,10 @@ function App() {
     .then(res => res.json())
     .then(data => {
       if (data.success) {
-        // Winner! balance will update via gameEnded event
         setUser(prev => prev ? { ...prev, balance: data.newBalance || prev.balance } : prev);
+        if (data.winner) {
+          setWinnerInfo(data.winner);
+        }
       }
       return data;
     })

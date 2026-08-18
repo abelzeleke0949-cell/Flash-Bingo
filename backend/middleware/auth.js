@@ -48,6 +48,22 @@ function verifyTelegramWebApp(initData, botToken) {
             console.error('Telegram HMAC verification failed');
             return null;
         }
+
+        // Validate auth_date is not stale (reject if older than 24 hours)
+        const authDateStr = urlParams.get('auth_date');
+        if (authDateStr) {
+            const authTimestamp = parseInt(authDateStr, 10);
+            if (isNaN(authTimestamp)) {
+                console.error('Invalid auth_date format');
+                return null;
+            }
+            const now = Math.floor(Date.now() / 1000);
+            const MAX_AUTH_AGE = 86400; // 24 hours
+            if (now - authTimestamp > MAX_AUTH_AGE) {
+                console.error('Telegram auth_date expired (>24h)');
+                return null;
+            }
+        }
         
         // Parse and return user data
         const userJson = urlParams.get('user');
@@ -58,7 +74,7 @@ function verifyTelegramWebApp(initData, botToken) {
                 username: userData.username,
                 firstName: userData.first_name,
                 lastName: userData.last_name,
-                authDate: urlParams.get('auth_date'),
+                authDate: authDateStr,
                 queryId: urlParams.get('query_id')
             };
         }

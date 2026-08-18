@@ -331,11 +331,20 @@ bot.action('claim_referral', async (ctx) => {
         return ctx.reply("ለጊዜው የሚወሰድ የግብዣ ሽልማት የለም። 4 ሰው እስኪሞላ ድረስ መጋበዝዎን ይቀጥሉ!");
     }
 
-    user.balance = (user.balance || 0) + rewardToClaim;
-    user.rewardsClaimedCount = earnedBlocks;
-    await user.save();
+    // Atomic update: only claim if rewardsClaimedCount hasn't changed since our read
+    const updated = await User.findOneAndUpdate(
+        { _id: user._id, rewardsClaimedCount: claimedBlocks },
+        {
+            $inc: { balance: rewardToClaim, rewardsClaimedCount: unclaimedBlocks }
+        },
+        { returnDocument: 'after' }
+    );
 
-    await ctx.reply(`✅ Light Bingo: በተሳካ ሁኔታ የ ${rewardToClaim} ብር የግብዣ ሽልማት ተቀብለዋል! አዲሱ ቀሪ ሂሳብዎ: ${user.balance} ብር።`);
+    if (!updated) {
+        return ctx.reply("እባክዎ እንደገና ይሞክሩ።");
+    }
+
+    await ctx.reply(`✅ Light Bingo: በተሳካ ሁኔታ የ ${rewardToClaim} ብር የግብዣ ሽልማት ተቀብለዋል! አዲሱ ቀሪ ሂሳብዎ: ${updated.balance} ብር።`);
     await ctx.deleteMessage().catch(() => {});
 });
 

@@ -200,6 +200,7 @@ class GameEngine {
     }
 
     async claimBingoCorrect(gameId, cardId, userId) {
+        // First read for validation (read-only)
         const game = await Game.findById(gameId);
         if (!game || game.status !== 'active') return { success: false, message: 'Game not active' };
 
@@ -210,22 +211,35 @@ class GameEngine {
         if (invalidMark) return { success: false, message: 'Invalid marks found' };
 
         if (this.fullCheckWin(card.numbers, card.markedNumbers)) {
-            // WINNER! Apply 20% house commission (winner receives 80% of total pool)
             const winningPrize = Math.round(game.totalStake * 0.8 * 100) / 100;
-            card.isWinner = true;
-            game.winners.push({
-                userId,
-                cardId,
-                amount: winningPrize,
-                name: card.ownerName || 'Unknown'
-            });
-            await game.save();
+
+            // Atomic guard: only allow one winner by requiring empty winners array
+            const updatedGame = await Game.findOneAndUpdate(
+                { _id: gameId, status: 'active', winners: { $size: 0 } },
+                {
+                    $set: { status: 'finished' },
+                    $push: {
+                        winners: {
+                            userId,
+                            cardId,
+                            amount: winningPrize,
+                            name: card.ownerName || 'Unknown'
+                        }
+                    }
+                },
+                { returnDocument: 'after' }
+            );
+
+            if (!updatedGame) {
+                return { success: false, message: 'Another player won first — game over!' };
+            }
 
             const walletResult = await addBalance(userId, winningPrize);
             const newBalance = walletResult.success ? walletResult.user.balance : 0;
+            const winner = { userId, cardId, name: card.ownerName || 'Unknown', amount: winningPrize };
 
             await this.endGame();
-            return { success: true, message: 'BINGO!', newBalance };
+            return { success: true, message: 'BINGO!', newBalance, winner };
         }
         console.log(`[BINGO MISS] userId=${userId} cardId=${cardId} - invalid claim, game continues.`);
         return { success: false, message: 'Not a valid bingo — game continues!' };
