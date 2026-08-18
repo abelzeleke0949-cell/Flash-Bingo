@@ -217,7 +217,7 @@ class GameEngine {
                 userId,
                 cardId,
                 amount: winningPrize,
-                name: card.ownerName
+                name: card.ownerName || 'Unknown'
             });
             await game.save();
 
@@ -273,14 +273,20 @@ class GameEngine {
         game.status = 'finished';
         await game.save();
 
-        // Include winner's new balance so the frontend can sync it
-        const winnersWithBalance = [];
-        for (const w of game.winners) {
-            const user = await User.findOne({ telegramId: w.userId });
-            winnersWithBalance.push({ ...w, newBalance: user ? user.balance : w.amount });
+        // Emit winner info with updated balance for the frontend
+        const winnersData = game.winners.map(w => ({
+            userId: w.userId,
+            cardId: w.cardId,
+            amount: w.amount,
+            name: w.name || 'Unknown'
+        }));
+        // Attach each winner's fresh balance from DB
+        for (const w of winnersData) {
+            const u = await User.findOne({ telegramId: w.userId });
+            w.newBalance = u ? u.balance : w.amount;
         }
 
-        this.io.to(`room-${this.stake}`).emit('gameEnded', { winners: winnersWithBalance });
+        this.io.to(`room-${this.stake}`).emit('gameEnded', { winners: winnersData });
 
         // Wait a few seconds, then start a new game
         setTimeout(() => {

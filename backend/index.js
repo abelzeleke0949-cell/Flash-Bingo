@@ -445,7 +445,7 @@ app.post('/api/buy-cards', requireTelegramAuth, financialLimiter, async (req, re
     // Generate cards and update game
     const newCards = [];
     for (const cardId of cardIds) {
-        const ownerName = user.username ? `@${user.username}` : user.phoneNumber;
+        const ownerName = user.username ? `@${user.username}` : (user.phoneNumber || `Player-${user.telegramId.slice(-4)}`);
         const c = generateCard(user.telegramId, ownerName, cardId);
         newCards.push(c);
         game.cards.push(c);
