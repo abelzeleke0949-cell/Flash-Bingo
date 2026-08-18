@@ -5,10 +5,10 @@
 
 const rateLimit = require('express-rate-limit');
 
-// General API rate limiter - 100 requests per 15 minutes per IP
+// General API rate limiter - 2000 requests per 15 minutes per IP
 const generalLimiter = rateLimit({
     windowMs: 15 * 60 * 1000, // 15 minutes
-    max: 100,
+    max: 2000,
     message: { error: 'Too many requests, please try again later.' },
     standardHeaders: true,
     legacyHeaders: false,
@@ -30,10 +30,10 @@ const financialLimiter = rateLimit({
     }
 });
 
-// Game actions rate limiter - 200 requests per minute (allows fast tapping on multiple cards)
+// Game actions rate limiter - 500 requests per minute (allows fast tapping on multiple cards)
 const gameLimiter = rateLimit({
     windowMs: 60 * 1000,
-    max: 200,
+    max: 500,
     message: { error: 'Too many game actions. Please slow down.' },
     standardHeaders: true,
     legacyHeaders: false,
