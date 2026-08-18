@@ -26,6 +26,7 @@ function App() {
   // Use refs to track socket room membership and avoid stale closures
   const currentRoomRef = useRef(null);
   const isInitializedRef = useRef(false);
+  const userRef = useRef(null);
 
   // ============================================
   // EFFECT 1: Run-once initialization (Telegram WebApp + User fetch)
@@ -95,6 +96,10 @@ function App() {
       if (winners && winners.length > 0) {
         const w = winners[0];
         setWinnerInfo(w);
+        // If the current user is the winner, sync their balance from the server
+        if (w.userId && w.userId === userRef.current?.telegramId && w.newBalance != null) {
+          setUser(prev => prev ? { ...prev, balance: w.newBalance } : prev);
+        }
       } else {
         setWinnerInfo({ name: 'ማንም', amount: 0, cardId: 'N/A' });
       }
@@ -124,6 +129,13 @@ function App() {
       socket.off('gameEnded', handleGameEnded);
     };
   }, []); // Empty dependency - runs ONCE
+
+  // ============================================
+  // EFFECT 2.5: Keep userRef in sync for socket callbacks
+  // ============================================
+  useEffect(() => {
+    userRef.current = user;
+  }, [user]);
 
   // ============================================
   // EFFECT 3: Room joining (only when roomStake changes)

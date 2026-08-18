@@ -1,5 +1,6 @@
 const Game = require('../models/Game');
 const User = require('../models/User');
+const { addBalance } = require('../services/walletService');
 
 const BINGO_NUMBERS = {
     B: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15],
@@ -220,14 +221,11 @@ class GameEngine {
             });
             await game.save();
 
-            const user = await User.findOne({ telegramId: userId });
-            if (user) {
-                user.balance += winningPrize;
-                await user.save();
-            }
+            const walletResult = await addBalance(userId, winningPrize);
+            const newBalance = walletResult.success ? walletResult.user.balance : 0;
 
             await this.endGame();
-            return { success: true, message: 'BINGO!' };
+            return { success: true, message: 'BINGO!', newBalance };
         }
         console.log(`[BINGO MISS] userId=${userId} cardId=${cardId} - invalid claim, game continues.`);
         return { success: false, message: 'Not a valid bingo — game continues!' };
@@ -258,17 +256,13 @@ class GameEngine {
         await this.releaseAllCards(userId);
         
         // Refund user
-        const User = require('../models/User');
-        const user = await User.findOne({ telegramId: userId });
-        if (user) {
-            user.balance += refundAmount;
-            await user.save();
-        }
+        const walletResult = await addBalance(userId, refundAmount);
+        const newBalance = walletResult.success ? walletResult.user.balance : 0;
         
         // Emit updated game state
         this.io.to(`room-${this.stake}`).emit('gameState', await this.getGameState());
         
-        return { success: true, refundAmount, newBalance: user ? user.balance : 0 };
+        return { success: true, refundAmount, newBalance };
     }
 
     async endGame() {
@@ -279,7 +273,14 @@ class GameEngine {
         game.status = 'finished';
         await game.save();
 
-        this.io.to(`room-${this.stake}`).emit('gameEnded', { winners: game.winners });
+        // Include winner's new balance so the frontend can sync it
+        const winnersWithBalance = [];
+        for (const w of game.winners) {
+            const user = await User.findOne({ telegramId: w.userId });
+            winnersWithBalance.push({ ...w, newBalance: user ? user.balance : w.amount });
+        }
+
+        this.io.to(`room-${this.stake}`).emit('gameEnded', { winners: winnersWithBalance });
 
         // Wait a few seconds, then start a new game
         setTimeout(() => {
