@@ -1,7 +1,7 @@
 const mongoose = require('mongoose');
 
 const gameSchema = new mongoose.Schema({
-    status: { type: String, enum: ['waiting', 'active', 'finished'], default: 'waiting' },
+    status: { type: String, enum: ['waiting', 'active', 'settling', 'finished'], default: 'waiting' },
     drawnNumbers: [{ type: String }],
     startTime: { type: Date },
     totalStake: { type: Number, default: 0 },

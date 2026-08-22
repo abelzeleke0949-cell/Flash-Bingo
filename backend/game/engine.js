@@ -2,6 +2,10 @@ const Game = require('../models/Game');
 const User = require('../models/User');
 const { addBalance } = require('../services/walletService');
 
+// Grace period after the first valid bingo during which simultaneous
+// claims can still join; afterwards the pot is split equally among them.
+const SETTLEMENT_WINDOW_MS = 5000;
+
 const BINGO_NUMBERS = {
     B: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15],
     I: [16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30],
@@ -91,6 +95,7 @@ class GameEngine {
         this.stake = stake || 10;
         this.currentGameId = null;
         this.timer = null;
+        this.settleTimer = null;
         this.countdown = 0;
         this.state = 'IDLE'; // IDLE, COUNTDOWN, PLAYING
         this.availableNumbers = [];
@@ -101,6 +106,8 @@ class GameEngine {
     async setup() {
         const game = await ensureWaitingGame(this.stake);
         this.currentGameId = game._id;
+        clearTimeout(this.settleTimer);
+        this.settleTimer = null;
         for (const [_, lock] of this.softLocks) clearTimeout(lock.timeout);
         this.softLocks.clear();
         this.startCountdown();
@@ -163,6 +170,8 @@ class GameEngine {
         }
 
         const game = await Game.findById(this.currentGameId);
+        // Board is frozen once a bingo claim opens the settlement window
+        if (!game || game.status !== 'active') return;
         const number = this.availableNumbers.pop();
         game.drawnNumbers.push(number);
         await game.save();
@@ -199,10 +208,55 @@ class GameEngine {
         return false;
     }
 
+    // Return indexes (0-24) of the completed winning pattern on a card, [] if none
+    getWinningPatternIndexes(cardNumbers, markedNumbers) {
+        const grid = Array(25).fill(false);
+        markedNumbers.forEach(num => {
+            const idx = cardNumbers.indexOf(num);
+            if(idx !== -1) grid[idx] = true;
+        });
+        // Check rows
+        for(let i=0; i<5; i++) {
+            const row = [0,1,2,3,4].map(j => i*5+j);
+            if(row.every(j => grid[j])) return row;
+        }
+        // Check cols
+        for(let i=0; i<5; i++) {
+            const col = [0,1,2,3,4].map(j => j*5+i);
+            if(col.every(j => grid[j])) return col;
+        }
+        const diag1 = [0,6,12,18,24];
+        if(diag1.every(j => grid[j])) return diag1;
+        const diag2 = [4,8,12,16,20];
+        if(diag2.every(j => grid[j])) return diag2;
+        // 4 corners
+        const corners = [0,4,20,24];
+        if(corners.every(j => grid[j])) return corners;
+        return [];
+    }
+
+    // Build the public winner payload: identity + prize + the actual card with marks
+    buildWinnerPayload(winnerRecord, game) {
+        const card = game.cards.find(c => c.cardId === winnerRecord.cardId);
+        return {
+            userId: winnerRecord.userId,
+            cardId: winnerRecord.cardId,
+            name: winnerRecord.name || 'Unknown',
+            amount: winnerRecord.amount,
+            ...(card ? {
+                cardNumbers: card.numbers,
+                markedNumbers: card.markedNumbers || [],
+                winningPattern: this.getWinningPatternIndexes(card.numbers, card.markedNumbers || [])
+            } : { cardNumbers: [], markedNumbers: [], winningPattern: [] })
+        };
+    }
+
     async claimBingoCorrect(gameId, cardId, userId) {
         // First read for validation (read-only)
         const game = await Game.findById(gameId);
-        if (!game || game.status !== 'active') return { success: false, message: 'Game not active' };
+        if (!game || (game.status !== 'active' && game.status !== 'settling')) {
+            return { success: false, message: 'Game not active' };
+        }
 
         const card = game.cards.find(c => c.cardId === cardId && c.ownerId === userId);
         if (!card) return { success: false, message: 'Card not found' };
@@ -210,39 +264,76 @@ class GameEngine {
         const invalidMark = card.markedNumbers.find(n => n !== 'FREE' && !game.drawnNumbers.includes(n));
         if (invalidMark) return { success: false, message: 'Invalid marks found' };
 
-        if (this.fullCheckWin(card.numbers, card.markedNumbers)) {
-            const winningPrize = Math.round(game.totalStake * 0.8 * 100) / 100;
-
-            // Atomic guard: only allow one winner by requiring empty winners array
-            const updatedGame = await Game.findOneAndUpdate(
-                { _id: gameId, status: 'active', winners: { $size: 0 } },
-                {
-                    $set: { status: 'finished' },
-                    $push: {
-                        winners: {
-                            userId,
-                            cardId,
-                            amount: winningPrize,
-                            name: card.ownerName || 'Unknown'
-                        }
-                    }
-                },
-                { returnDocument: 'after' }
-            );
-
-            if (!updatedGame) {
-                return { success: false, message: 'Another player won first — game over!' };
-            }
-
-            const walletResult = await addBalance(userId, winningPrize);
-            const newBalance = walletResult.success ? walletResult.user.balance : 0;
-            const winner = { userId, cardId, name: card.ownerName || 'Unknown', amount: winningPrize };
-
-            await this.endGame();
-            return { success: true, message: 'BINGO!', newBalance, winner };
+        if (!this.fullCheckWin(card.numbers, card.markedNumbers)) {
+            console.log(`[BINGO MISS] userId=${userId} cardId=${cardId} - invalid claim, game continues.`);
+            return { success: false, message: 'Not a valid bingo — game continues!' };
         }
-        console.log(`[BINGO MISS] userId=${userId} cardId=${cardId} - invalid claim, game continues.`);
-        return { success: false, message: 'Not a valid bingo — game continues!' };
+
+        // Valid bingo. Atomically either open the settlement window (first winner)
+        // or join as an additional simultaneous winner. One win entry per user.
+        const updatedGame = await Game.findOneAndUpdate(
+            { _id: gameId, status: { $in: ['active', 'settling'] }, 'winners.userId': { $ne: userId } },
+            {
+                $set: { status: 'settling' },
+                $push: {
+                    winners: {
+                        userId,
+                        cardId,
+                        amount: 0, // finalized when the settlement window closes
+                        name: card.ownerName || 'Unknown'
+                    }
+                }
+            },
+            { returnDocument: 'after' }
+        );
+
+        if (!updatedGame) {
+            const current = await Game.findById(gameId);
+            if (current && current.winners.some(w => w.userId === userId)) {
+                return { success: true, message: 'BINGO!', pendingSettlement: true };
+            }
+            return { success: false, message: 'Another player won first — game over!' };
+        }
+
+        // Freeze the board on the first valid claim: stop calling numbers
+        if (this.state === 'PLAYING') {
+            this.state = 'SETTLING';
+            clearInterval(this.timer);
+            this.timer = null;
+        }
+
+        // (Re)start the settlement window so near-simultaneous claims can join
+        clearTimeout(this.settleTimer);
+        this.settleTimer = setTimeout(() => this.finalizeSettlement(), SETTLEMENT_WINDOW_MS);
+
+        return { success: true, message: 'BINGO!', pendingSettlement: true };
+    }
+
+    // Close the settlement window: split the pot equally among all winners
+    async finalizeSettlement() {
+        clearTimeout(this.settleTimer);
+        this.settleTimer = null;
+        this.state = 'IDLE';
+
+        const game = await Game.findById(this.currentGameId);
+        if (!game || game.status === 'finished') return;
+
+        const pot = Math.round((game.totalStake || 0) * 0.8 * 100) / 100;
+        const winnerCount = Math.max(1, game.winners.length);
+        const share = Math.round(pot / winnerCount * 100) / 100;
+
+        for (const w of game.winners) w.amount = share;
+        game.status = 'finished';
+        await game.save();
+
+        // Credit every winner's wallet
+        for (const w of game.winners) {
+            await addBalance(w.userId, share);
+        }
+
+        console.log(`[SETTLEMENT] ${winnerCount} winner(s), ${share} birr each from pot ${pot}`);
+
+        await this.endGame();
     }
 
     async cancelAndRefund(gameId, userId, stake) {
@@ -281,19 +372,17 @@ class GameEngine {
 
     async endGame() {
         clearInterval(this.timer);
+        clearTimeout(this.settleTimer);
+        this.timer = null;
+        this.settleTimer = null;
         this.state = 'IDLE';
         
         const game = await Game.findById(this.currentGameId);
         game.status = 'finished';
         await game.save();
 
-        // Emit winner info with updated balance for the frontend
-        const winnersData = game.winners.map(w => ({
-            userId: w.userId,
-            cardId: w.cardId,
-            amount: w.amount,
-            name: w.name || 'Unknown'
-        }));
+        // Emit winner info (with the winning card + marked numbers) and updated balance for the frontend
+        const winnersData = game.winners.map(w => this.buildWinnerPayload(w, game));
         // Attach each winner's fresh balance from DB
         for (const w of winnersData) {
             const u = await User.findOne({ telegramId: w.userId });

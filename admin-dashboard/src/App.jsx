@@ -19,6 +19,7 @@ export default function App() {
   const [withdrawals, setWithdrawals] = useState([]);
   const [transactions, setTransactions] = useState([]);
   const [gamesData, setGamesData] = useState({ activeRooms: [], recentFinished: [] });
+  const [profitData, setProfitData] = useState(null);
   
   // Balance modal state
   const [selectedUser, setSelectedUser] = useState(null);
@@ -115,6 +116,9 @@ export default function App() {
       } else if (tab === 'rooms') {
         const data = await apiFetch('/games');
         setGamesData(data);
+      } else if (tab === 'profit') {
+        const data = await apiFetch('/profit-report');
+        setProfitData(data);
       }
     } catch (err) {
       setErrorMsg(err.message);
@@ -246,6 +250,9 @@ export default function App() {
           <div className={`nav-item ${activeTab === 'rooms' ? 'active' : ''}`} onClick={() => handleNavClick('rooms')}>
             <span className="nav-icon">🎰</span> Bingo Rooms & Winners
           </div>
+          <div className={`nav-item ${activeTab === 'profit' ? 'active' : ''}`} onClick={() => handleNavClick('profit')}>
+            <span className="nav-icon">💰</span> Profit Report
+          </div>
           <div className={`nav-item ${activeTab === 'broadcast' ? 'active' : ''}`} onClick={() => handleNavClick('broadcast')}>
             <span className="nav-icon">📣</span> Telegram Broadcaster
           </div>
@@ -270,6 +277,7 @@ export default function App() {
               {activeTab === 'withdrawals' && 'Pending Withdrawal Requests'}
               {activeTab === 'deposits' && 'Telebirr SMS Deposit Log'}
               {activeTab === 'rooms' && 'Live Bingo Games & Winners Log'}
+              {activeTab === 'profit' && 'House Profit Report — Per Game Earnings'}
               {activeTab === 'broadcast' && 'Community Telegram Broadcaster'}
             </h1>
             <span style={{ color: 'var(--text-secondary)', fontSize: '0.9rem' }}>
@@ -524,7 +532,110 @@ export default function App() {
           </div>
         )}
 
-        {/* TAB 6: TELEGRAM BROADCASTER */}
+        {/* TAB 6: PROFIT REPORT */}
+        {activeTab === 'profit' && profitData && (
+          <div>
+            <div className="kpi-grid" style={{ marginBottom: '28px' }}>
+              <div className="glass-panel kpi-card" style={{ borderColor: 'var(--emerald)' }}>
+                <div className="kpi-label">💰 Net Profit (All Time)</div>
+                <div className="kpi-value" style={{ color: 'var(--emerald)' }}>
+                  {(profitData.summary?.totalProfit || 0).toLocaleString()} ETB
+                </div>
+                <div className="kpi-subtext">From {profitData.summary?.gamesCount || 0} completed games</div>
+              </div>
+              <div className="glass-panel kpi-card">
+                <div className="kpi-label">Today's Net Profit</div>
+                <div className="kpi-value">{(profitData.today?.profit || 0).toLocaleString()} ETB</div>
+                <div className="kpi-subtext">{profitData.today?.gamesCount || 0} games finished today</div>
+              </div>
+              <div className="glass-panel kpi-card">
+                <div className="kpi-label">Total Revenue Collected</div>
+                <div className="kpi-value">{(profitData.summary?.totalRevenue || 0).toLocaleString()} ETB</div>
+                <div className="kpi-subtext">All card sales across every room</div>
+              </div>
+              <div className="glass-panel kpi-card">
+                <div className="kpi-label">Total Prize Payouts</div>
+                <div className="kpi-value" style={{ color: 'var(--rose)' }}>
+                  {(profitData.summary?.totalPayout || 0).toLocaleString()} ETB
+                </div>
+                <div className="kpi-subtext">Paid out to winning players</div>
+              </div>
+            </div>
+
+            <h2 style={{ marginBottom: '16px' }}>📊 Per-Game Breakdown (Newest First)</h2>
+            <div className="glass-panel table-container">
+              <table className="data-table">
+                <thead>
+                  <tr>
+                    <th>Date / Time</th>
+                    <th>Game ID</th>
+                    <th>Room Stake</th>
+                    <th>Cards Sold</th>
+                    <th>Players</th>
+                    <th>Revenue In</th>
+                    <th>Winners</th>
+                    <th>Payout Out</th>
+                    <th>House Profit</th>
+                    <th>Margin</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {profitData.games.map((g) => {
+                    const margin = g.revenue > 0 ? ((g.profit / g.revenue) * 100).toFixed(1) : null;
+                    return (
+                      <tr key={g._id}>
+                        <td style={{ fontSize: '0.85rem', color: 'var(--text-secondary)' }}>
+                          {new Date(g.startTime || Date.now()).toLocaleString()}
+                        </td>
+                        <td><code style={{ fontSize: '0.75rem' }}>{g._id.slice(-8)}</code></td>
+                        <td><span className="badge badge-info">{g.stakePerCard} Birr</span></td>
+                        <td>{g.cardsSold}</td>
+                        <td>{g.players}</td>
+                        <td><strong style={{ color: 'var(--accent-secondary)' }}>+{g.revenue} ETB</strong></td>
+                        <td style={{ maxWidth: '220px' }}>
+                          {g.winners.length === 0 ? (
+                            <span style={{ color: 'var(--text-muted)', fontStyle: 'italic' }}>No winner</span>
+                          ) : (
+                            g.winners.map((w, i) => (
+                              <span key={i} style={{
+                                display: 'inline-block',
+                                background: 'rgba(255,215,0,0.12)',
+                                border: '1px solid rgba(255,215,0,0.35)',
+                                borderRadius: '6px',
+                                padding: '2px 7px',
+                                margin: '2px',
+                                fontSize: '0.8rem',
+                                fontWeight: 600
+                              }}>
+                                🏆 {w.name} ({w.amount})
+                              </span>
+                            ))
+                          )}
+                        </td>
+                        <td style={{ color: 'var(--rose)', fontWeight: 700 }}>-{g.payout} ETB</td>
+                        <td>
+                          <span className="badge badge-success" style={{ fontSize: '1rem', padding: '5px 10px' }}>
+                            +{g.profit} ETB
+                          </span>
+                        </td>
+                        <td>
+                          {margin !== null ? (
+                            <strong style={{ color: Number(margin) >= 20 ? 'var(--emerald)' : 'var(--accent-primary)' }}>{margin}%</strong>
+                          ) : '—'}
+                        </td>
+                      </tr>
+                    );
+                  })}
+                  {(!profitData.games || profitData.games.length === 0) && (
+                    <tr><td colSpan="10" style={{ textAlign: 'center', padding: '32px', color: 'var(--text-muted)' }}>No finished games yet — profit will appear here after the first round completes.</td></tr>
+                  )}
+                </tbody>
+              </table>
+            </div>
+          </div>
+        )}
+
+        {/* TAB 7: TELEGRAM BROADCASTER */}
         {activeTab === 'broadcast' && (
           <div className="glass-panel" style={{ padding: '32px', maxWidth: '700px' }}>
             <h2 style={{ marginBottom: '8px' }}>📣 Broadcast Announcement to All Telegram Players</h2>

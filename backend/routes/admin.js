@@ -303,6 +303,93 @@ router.get('/games', async (req, res) => {
 });
 
 // ============================================
+// PROFIT REPORT — house earnings per game
+// Revenue = totalStake collected from card sales
+// Payout  = sum of winner prize amounts
+// Profit  = Revenue - Payout (commission + no-winner rounds)
+// ============================================
+router.get('/profit-report', async (req, res) => {
+    try {
+        const { limit = 100 } = req.query;
+
+        const round2 = (n) => Math.round(n * 100) / 100;
+
+        // Per-game breakdown (newest first)
+        const finishedGames = await Game.find({ status: 'finished' })
+            .sort({ startTime: -1 })
+            .limit(Math.min(parseInt(limit) || 100, 500))
+            .select('startTime stakePerCard totalStake cards winners');
+
+        const games = finishedGames.map(g => {
+            const revenue = g.totalStake || 0;
+            const payout = round2((g.winners || []).reduce((s, w) => s + (w.amount || 0), 0));
+            return {
+                _id: g._id,
+                startTime: g.startTime,
+                stakePerCard: g.stakePerCard,
+                cardsSold: (g.cards || []).length,
+                players: new Set((g.cards || []).map(c => c.ownerId)).size,
+                revenue: round2(revenue),
+                payout,
+                profit: round2(revenue - payout),
+                winners: (g.winners || []).map(w => ({ name: w.name || 'Unknown', amount: w.amount }))
+            };
+        });
+
+        // All-time totals across every finished game
+        const [summary] = await Game.aggregate([
+            { $match: { status: 'finished' } },
+            { $project: {
+                totalStake: 1,
+                payout: { $sum: '$winners.amount' },
+                startTime: 1
+            }},
+            { $group: {
+                _id: null,
+                totalRevenue: { $sum: '$totalStake' },
+                totalPayout: { $sum: '$payout' },
+                gamesCount: { $sum: 1 }
+            }}
+        ]);
+
+        // Today's totals
+        const startOfDay = new Date();
+        startOfDay.setHours(0, 0, 0, 0);
+        const [today] = await Game.aggregate([
+            { $match: { status: 'finished', startTime: { $gte: startOfDay } } },
+            { $project: {
+                totalStake: 1,
+                payout: { $sum: '$winners.amount' }
+            }},
+            { $group: {
+                _id: null,
+                revenue: { $sum: '$totalStake' },
+                payout: { $sum: '$payout' },
+                gamesCount: { $sum: 1 }
+            }}
+        ]);
+
+        res.json({
+            games,
+            summary: {
+                totalRevenue: round2(summary?.totalRevenue || 0),
+                totalPayout: round2(summary?.totalPayout || 0),
+                totalProfit: round2((summary?.totalRevenue || 0) - (summary?.totalPayout || 0)),
+                gamesCount: summary?.gamesCount || 0
+            },
+            today: {
+                revenue: round2(today?.revenue || 0),
+                payout: round2(today?.payout || 0),
+                profit: round2((today?.revenue || 0) - (today?.payout || 0)),
+                gamesCount: today?.gamesCount || 0
+            }
+        });
+    } catch (err) {
+        res.status(500).json({ error: err.message });
+    }
+});
+
+// ============================================
 // BROADCAST - Async batched processing
 // ============================================
 router.post('/broadcast', async (req, res) => {

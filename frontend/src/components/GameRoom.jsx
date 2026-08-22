@@ -57,6 +57,10 @@ export default function GameRoom({ gameState, isPlay, myCards, onMarkNumber, onC
     if (res && !res.success) {
       setCancelMsg(`❌ ${res.message || 'ትክክለኛ BINGO አይደለም!'}`);
       setTimeout(() => setCancelMsg(''), 4000);
+    } else if (res && res.success) {
+      // Settlement window is open — final results arrive via 'gameEnded' shortly
+      setCancelMsg('✅ BINGO! ውጤቱ በመወሰን ላይ...');
+      setTimeout(() => setCancelMsg(''), 6000);
     }
   }, [onClaimBingo]);
 
@@ -184,7 +188,7 @@ export default function GameRoom({ gameState, isPlay, myCards, onMarkNumber, onC
             </div>
           )}
         </div>
-      )}
+      ) : null}
 
       {/* Cancel & Refund button — only during countdown with cards purchased and no other players */}
       {isPlay && isWaiting && hasCards && noOtherPlayers && (

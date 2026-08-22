@@ -14,6 +14,55 @@ const socket = io({
   }
 });
 
+// Parses "B15" → { letter: "B", num: "15" }
+function parseNumber(str) {
+  if (!str || str === 'FREE') return { letter: '', num: str };
+  const letter = str[0];
+  const num = str.substring(1);
+  return { letter, num };
+}
+
+// Renders the winner's bingo card with all their marks + highlighted winning line
+function WinnerCard({ winner }) {
+  const numbers = winner.cardNumbers || [];
+  const marked = winner.markedNumbers || [];
+  const pattern = new Set(winner.winningPattern || []);
+  if (numbers.length === 0) return null;
+
+  return (
+    <div style={{ margin: '14px auto', maxWidth: 320 }}>
+      <div style={{ fontSize: '0.85rem', color: 'var(--text-muted)', marginBottom: 6 }}>
+        የአሸናፊው ካርድ #{winner.cardId}
+      </div>
+      <div className="bingo-header-row">
+        {['B', 'I', 'N', 'G', 'O'].map(l => (
+          <div key={l} style={{ color: '#ffffff', textShadow: '0 0 10px rgba(255,255,255,0.5)' }}>{l}</div>
+        ))}
+      </div>
+      <div className="bingo-grid">
+        {numbers.map((num, i) => {
+          const isMarked = num === 'FREE' || marked.includes(num);
+          const isWinning = pattern.has(i);
+          const { num: numPart } = parseNumber(num);
+          return (
+            <div
+              key={i}
+              className={`grid-cell ${isMarked ? 'marked' : ''} ${num === 'FREE' ? 'free-cell' : ''}`}
+              style={isWinning ? {
+                background: 'linear-gradient(135deg, #ffd700, #ffa500)',
+                border: '2px solid #fff',
+                boxShadow: '0 0 12px rgba(255,215,0,0.9)'
+              } : undefined}
+            >
+              {num === 'FREE' ? 'FREE' : <span><span style={{ color: '#ffffff' }}>{numPart}</span></span>}
+            </div>
+          );
+        })}
+      </div>
+    </div>
+  );
+}
+
 function App() {
   const [user, setUser] = useState(null);
   const [gameState, setGameState] = useState(null);
@@ -94,14 +143,16 @@ function App() {
 
     const handleGameEnded = ({ winners }) => {
       if (winners && winners.length > 0) {
-        const w = winners[0];
-        setWinnerInfo(w);
-        // If the current user is the winner, sync their balance from the server
-        if (w.userId && w.userId === userRef.current?.telegramId && w.newBalance != null) {
-          setUser(prev => prev ? { ...prev, balance: w.newBalance } : prev);
+        // Show ALL winners — the pot is split equally among them
+        setWinnerInfo({ winners });
+        // If the current user is among the winners, sync their balance from the server
+        for (const w of winners) {
+          if (w.userId && w.userId === userRef.current?.telegramId && w.newBalance != null) {
+            setUser(prev => prev ? { ...prev, balance: w.newBalance } : prev);
+          }
         }
       } else {
-        setWinnerInfo({ name: 'ማንም', amount: 0, cardId: 'N/A' });
+        setWinnerInfo({ winners: [] });
       }
       setView('lobby');
       setMyCards([]);
@@ -232,12 +283,9 @@ function App() {
     })
     .then(res => res.json())
     .then(data => {
-      if (data.success) {
-        setUser(prev => prev ? { ...prev, balance: data.newBalance || prev.balance } : prev);
-        if (data.winner) {
-          setWinnerInfo(data.winner);
-        }
-      }
+      // On success the server opens a short settlement window for simultaneous
+      // bingos; the final result (with all winners + shared amounts) arrives
+      // via the 'gameEnded' socket event, so nothing is set here.
       return data;
     })
     .catch(err => {
@@ -329,25 +377,53 @@ function App() {
       )}
 
       {winnerInfo && (
-        <div style={{ 
-          position: 'fixed', 
-          top: 0, 
-          left: 0, 
-          right: 0, 
-          bottom: 0, 
-          background: 'rgba(0,0,0,0.85)', 
-          display: 'flex', 
-          alignItems: 'center', 
-          justifyContent: 'center', 
-          zIndex: 9999 
+        <div style={{
+          position: 'fixed',
+          top: 0,
+          left: 0,
+          right: 0,
+          bottom: 0,
+          background: 'rgba(0,0,0,0.85)',
+          display: 'flex',
+          alignItems: 'center',
+          justifyContent: 'center',
+          zIndex: 9999
         }}>
-          <div className="glass-panel" style={{ textAlign: 'center', maxWidth: 400, width: '90%', padding: '30px', border: '1px solid rgba(0,200,255,0.4)', boxShadow: '0 0 40px rgba(0,200,255,0.3)' }}>
+          <div className="glass-panel" style={{ textAlign: 'center', maxWidth: 400, width: '90%', padding: '30px', border: '1px solid rgba(0,200,255,0.4)', boxShadow: '0 0 40px rgba(0,200,255,0.3)', maxHeight: '92vh', overflowY: 'auto' }}>
             <div style={{ fontSize: '3rem', marginBottom: '8px', filter: 'drop-shadow(0 0 20px rgba(0,200,255,0.8))' }}>⚡</div>
             <h1 style={{ color: 'var(--primary-color)', fontSize: '3rem', margin: '0 0 10px 0', textShadow: '0 0 20px rgba(0,200,255,0.7)' }}>BINGO!</h1>
-            <h2 style={{ marginBottom: 20, color: '#cce8ff' }}>Light Bingo - ጨዋታው አልቋል</h2>
-            <div style={{ fontSize: '1.2rem', marginBottom: 10 }}><strong style={{ color: 'var(--primary-color)' }}>አሸናፊ:</strong> {winnerInfo.name}</div>
-            <div style={{ fontSize: '1.2rem', marginBottom: 10 }}><strong style={{ color: 'var(--primary-color)' }}>ያሸነፉት መጠን:</strong> {winnerInfo.amount} ብር</div>
-            <div style={{ fontSize: '1.2rem', marginBottom: 20 }}><strong style={{ color: 'var(--primary-color)' }}>ያሸነፈው ካርድ:</strong> #{winnerInfo.cardId}</div>
+            <h2 style={{ marginBottom: 16, color: '#cce8ff' }}>Light Bingo - ጨዋታው አልቋል</h2>
+            {winnerInfo.winners && winnerInfo.winners.length > 0 ? (
+              <>
+                {winnerInfo.winners.length > 1 && (
+                  <div style={{
+                    margin: '0 0 14px 0',
+                    padding: '10px 12px',
+                    borderRadius: '8px',
+                    background: 'linear-gradient(135deg, rgba(255,215,0,0.18), rgba(255,165,0,0.12))',
+                    border: '1px solid rgba(255,215,0,0.5)',
+                    color: '#ffd700',
+                    fontSize: '1.05rem',
+                    fontWeight: '800'
+                  }}>
+                    🏆 {winnerInfo.winners.length} አሸናፊዎች! ገንዘቡ በእኩልነት ተካፍሏል
+                  </div>
+                )}
+                {winnerInfo.winners.map((w, i) => (
+                  <div key={i} style={i < winnerInfo.winners.length - 1 ? {
+                    paddingBottom: 14,
+                    marginBottom: 14,
+                    borderBottom: '1px solid rgba(255,255,255,0.15)'
+                  } : undefined}>
+                    <div style={{ fontSize: '1.2rem', marginBottom: 8 }}><strong style={{ color: 'var(--primary-color)' }}>አሸናፊ:</strong> 🏆 {w.name}</div>
+                    <div style={{ fontSize: '1.2rem', marginBottom: 8 }}><strong style={{ color: 'var(--primary-color)' }}>{winnerInfo.winners.length > 1 ? 'የተካፈለው መጠን:' : 'ያሸነፉት መጠን:'}</strong> {w.amount} ብር</div>
+                    <WinnerCard winner={w} />
+                  </div>
+                ))}
+              </>
+            ) : (
+              <div style={{ fontSize: '1.2rem', marginBottom: 20, color: '#cce8ff' }}>ጨዋታው አልቋል — አሸናፊ የለም</div>
+            )}
             <button className="btn btn-primary" onClick={() => setWinnerInfo(null)} style={{ width: '100%' }}>አሪፍ!</button>
           </div>
         </div>
