@@ -332,23 +332,29 @@ router.get('/profit-report', async (req, res) => {
                 revenue: round2(revenue),
                 payout,
                 profit: round2(revenue - payout),
+                hasWinner: (g.winners || []).length > 0,
                 winners: (g.winners || []).map(w => ({ name: w.name || 'Unknown', amount: w.amount }))
             };
         });
 
         // All-time totals across every finished game
+        // commission = house cut (20%) from decided games
+        // unclaimedPots = full stakes of games that ended with no winner
         const [summary] = await Game.aggregate([
             { $match: { status: 'finished' } },
             { $project: {
                 totalStake: 1,
-                payout: { $sum: '$winners.amount' },
+                payout: { $sum: { $ifNull: ['$winners.amount', []] } },
+                hasWinner: { $gt: [ { $size: { $ifNull: ['$winners', []] } }, 0 ] },
                 startTime: 1
             }},
             { $group: {
                 _id: null,
                 totalRevenue: { $sum: '$totalStake' },
                 totalPayout: { $sum: '$payout' },
-                gamesCount: { $sum: 1 }
+                gamesCount: { $sum: 1 },
+                gamesWithWinner: { $sum: { $cond: ['$hasWinner', 1, 0] } },
+                decidedRevenue: { $sum: { $cond: ['$hasWinner', '$totalStake', 0] } }
             }}
         ]);
 
@@ -359,13 +365,15 @@ router.get('/profit-report', async (req, res) => {
             { $match: { status: 'finished', startTime: { $gte: startOfDay } } },
             { $project: {
                 totalStake: 1,
-                payout: { $sum: '$winners.amount' }
+                payout: { $sum: { $ifNull: ['$winners.amount', []] } },
+                hasWinner: { $gt: [ { $size: { $ifNull: ['$winners', []] } }, 0 ] }
             }},
             { $group: {
                 _id: null,
                 revenue: { $sum: '$totalStake' },
                 payout: { $sum: '$payout' },
-                gamesCount: { $sum: 1 }
+                gamesCount: { $sum: 1 },
+                decidedRevenue: { $sum: { $cond: ['$hasWinner', '$totalStake', 0] } }
             }}
         ]);
 
@@ -375,12 +383,17 @@ router.get('/profit-report', async (req, res) => {
                 totalRevenue: round2(summary?.totalRevenue || 0),
                 totalPayout: round2(summary?.totalPayout || 0),
                 totalProfit: round2((summary?.totalRevenue || 0) - (summary?.totalPayout || 0)),
-                gamesCount: summary?.gamesCount || 0
+                commission: round2((summary?.decidedRevenue || 0) - (summary?.totalPayout || 0)),
+                unclaimedPots: round2((summary?.totalRevenue || 0) - (summary?.decidedRevenue || 0)),
+                gamesCount: summary?.gamesCount || 0,
+                gamesWithWinner: summary?.gamesWithWinner || 0
             },
             today: {
                 revenue: round2(today?.revenue || 0),
                 payout: round2(today?.payout || 0),
                 profit: round2((today?.revenue || 0) - (today?.payout || 0)),
+                commission: round2((today?.decidedRevenue || 0) - (today?.payout || 0)),
+                unclaimedPots: round2((today?.revenue || 0) - (today?.decidedRevenue || 0)),
                 gamesCount: today?.gamesCount || 0
             }
         });

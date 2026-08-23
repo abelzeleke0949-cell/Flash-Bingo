@@ -546,7 +546,23 @@ export default function App() {
               <div className="glass-panel kpi-card">
                 <div className="kpi-label">Today's Net Profit</div>
                 <div className="kpi-value">{(profitData.today?.profit || 0).toLocaleString()} ETB</div>
-                <div className="kpi-subtext">{profitData.today?.gamesCount || 0} games finished today</div>
+                <div className="kpi-subtext">
+                  {(profitData.today?.gamesCount || 0)} games today • Commission: {profitData.today?.commission || 0} ETB
+                </div>
+              </div>
+              <div className="glass-panel kpi-card">
+                <div className="kpi-label">🎯 House Commission (All Time)</div>
+                <div className="kpi-value" style={{ color: 'var(--accent-primary)' }}>
+                  {(profitData.summary?.commission || 0).toLocaleString()} ETB
+                </div>
+                <div className="kpi-subtext">20% cut from {profitData.summary?.gamesWithWinner || 0} decided games</div>
+              </div>
+              <div className="glass-panel kpi-card">
+                <div className="kpi-label">🫙 Unclaimed Pots (All Time)</div>
+                <div className="kpi-value" style={{ color: 'var(--rose)' }}>
+                  {(profitData.summary?.unclaimedPots || 0).toLocaleString()} ETB
+                </div>
+                <div className="kpi-subtext">Stakes from rounds that ended with no winner</div>
               </div>
               <div className="glass-panel kpi-card">
                 <div className="kpi-label">Total Revenue Collected</div>
