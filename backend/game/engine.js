@@ -10,6 +10,27 @@ const SETTLEMENT_WINDOW_MS = 10000;
 // the pot (wallets are only credited after this grace expires).
 const LATE_CLAIM_GRACE_MS = 3000;
 
+const round2 = (n) => Math.round(n * 100) / 100;
+
+// Commission is fixed FIRST as exactly 20% of the collected stake; whatever
+// remains is the prize pool. This guarantees a consistent cut regardless of
+// how many winners later split the pool.
+function computeCommission(totalStake) {
+    const stake = round2(totalStake || 0);
+    const commission = round2(stake * 0.2);
+    return { commission, pool: round2(stake - commission) };
+}
+
+// Split pool into n cent-exact shares that sum to exactly `pool`
+// (any leftover cents go to the first winners)
+function splitEvenly(pool, n) {
+    const count = Math.max(1, n);
+    const cents = Math.round(pool * 100);
+    const base = Math.floor(cents / count);
+    const leftover = cents - base * count;
+    return Array.from({ length: count }, (_, i) => (i < leftover ? base + 1 : base) / 100);
+}
+
 const BINGO_NUMBERS = {
     B: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15],
     I: [16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30],
@@ -353,15 +374,17 @@ class GameEngine {
         const game = await Game.findById(gameId);
         if (!game || game.winners.length === 0) return 0;
 
-        const pot = Math.round((game.totalStake || 0) * 0.8 * 100) / 100;
-        const share = Math.round(pot / game.winners.length * 100) / 100;
+        const { commission, pool } = computeCommission(game.totalStake);
+        const shares = splitEvenly(pool, game.winners.length);
 
-        await Game.updateOne(
-            { _id: gameId },
-            { $set: { 'winners.$[].amount': share, status: 'finished' } }
-        );
-        console.log(`[SETTLEMENT] Late joiner admitted — ${game.winners.length} winners now share ${pot} (${share} each)`);
-        return share;
+        await Game.bulkWrite(shares.map((amt, i) => ({
+            updateOne: {
+                filter: { _id: gameId },
+                update: { $set: { [`winners.${i}.amount`]: amt, status: 'finished' } }
+            }
+        })));
+        console.log(`[SETTLEMENT] Late joiner admitted — ${game.winners.length} winners now share ${pool} birr (commission ${commission})`);
+        return shares[0];
     }
 
     // Build and broadcast the final results (all winners + their cards)
@@ -405,21 +428,33 @@ class GameEngine {
     async finalizeSettlement() {
         clearTimeout(this.settleTimer);
         this.settleTimer = null;
+
+        // Atomically close the settlement window exactly once; late stragglers
+        // from here on can only enter via the grace path (which re-splits)
+        const game = await Game.findOneAndUpdate(
+            { _id: this.currentGameId, status: { $in: ['active', 'settling'] } },
+            { $set: { status: 'finished' } },
+            { returnDocument: 'after' }
+        );
+        if (!game) return;
         this.state = 'IDLE';
 
-        const game = await Game.findById(this.currentGameId);
-        if (!game || game.status === 'finished') return;
-
-        const pot = Math.round((game.totalStake || 0) * 0.8 * 100) / 100;
+        // Commission is locked at exactly 20% of the stake; the rest is split
+        const { commission, pool } = computeCommission(game.totalStake);
         const winnerCount = Math.max(1, game.winners.length);
-        const share = Math.round(pot / winnerCount * 100) / 100;
+        const shares = splitEvenly(pool, winnerCount);
 
-        for (const w of game.winners) w.amount = share;
-        game.status = 'finished';
-        await game.save();
+        if (game.winners.length > 0) {
+            await Game.bulkWrite(shares.map((amt, i) => ({
+                updateOne: {
+                    filter: { _id: game._id },
+                    update: { $set: { [`winners.${i}.amount`]: amt } }
+                }
+            })));
+        }
         this.finalizedAt = Date.now();
 
-        console.log(`[SETTLEMENT] ${winnerCount} winner(s), ${share} birr each from pot ${pot}`);
+        console.log(`[SETTLEMENT] Stake ${round2(game.totalStake)} birr — commission ${commission} birr (20%), pool ${pool} birr split by ${winnerCount} winner(s): ${shares.join(', ')}`);
 
         await this.emitResults();
         this.scheduleWalletCredit();
@@ -550,7 +585,7 @@ class GameEngine {
             status: game.status,
             state: this.state,
             countdown: this.countdown,
-            totalStake: Math.round((game.totalStake || 0) * 0.8 * 100) / 100, // Display actual winning pot (80% after 20% commission)
+            totalStake: computeCommission(game.totalStake).pool, // Display actual winning pot (stake minus 20% commission)
             rawTotalStake: game.totalStake,
             playersCount: uniquePlayers,
             stakePerCard: game.stakePerCard,

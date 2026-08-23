@@ -494,7 +494,8 @@ app.post('/api/buy-cards', requireTelegramAuth, financialLimiter, async (req, re
     res.json({ success: true, cards: newCards, balance: user.balance });
 });
 
-// Mark Number on Card
+// Mark Number on Card — marks the number on EVERY card owned by the player
+// that contains it, so duplicate numbers across multiple cards sync at once
 app.post('/api/mark-number', requireTelegramAuth, gameLimiter, async (req, res) => {
     const telegramId = req.user.telegramId;
     const { cardId, number, stake } = req.body;
@@ -514,19 +515,32 @@ app.post('/api/mark-number', requireTelegramAuth, gameLimiter, async (req, res) 
         return res.status(400).json({ error: 'Number not drawn yet' });
     }
 
-    // Atomic update of marked numbers
+    // Validate ownership of the tapped card
+    const ownsCard = game.cards.some(c => c.cardId === String(cardId) && c.ownerId === telegramId && c.numbers.includes(number));
+    if (!ownsCard) {
+        return res.status(404).json({ error: 'Card not found or not owned by you' });
+    }
+
+    // Atomic multi-mark: add the number to every owned card that has it
     const updateResult = await Game.findOneAndUpdate(
-        { _id: game._id, cards: { $elemMatch: { cardId: String(cardId), ownerId: telegramId } } },
-        { $addToSet: { "cards.$.markedNumbers": number } },
-        { returnDocument: 'after' }
+        { _id: game._id },
+        { $addToSet: { "cards.$[c].markedNumbers": number } },
+        {
+            arrayFilters: [{ "c.ownerId": telegramId, "c.numbers": number }],
+            returnDocument: 'after'
+        }
     );
 
     if (!updateResult) {
         return res.status(404).json({ error: 'Card not found or not owned by you' });
     }
 
-    const updatedCard = updateResult.cards.find(c => c.cardId === String(cardId));
-    res.json({ success: true, markedNumbers: updatedCard.markedNumbers });
+    const cardsMarks = updateResult.cards
+        .filter(c => c.ownerId === telegramId && c.numbers.includes(number))
+        .map(c => ({ cardId: c.cardId, markedNumbers: c.markedNumbers }));
+
+    const tapped = cardsMarks.find(m => m.cardId === String(cardId));
+    res.json({ success: true, cardsMarks, markedNumbers: tapped ? tapped.markedNumbers : [] });
 });
 
 // Claim Bingo

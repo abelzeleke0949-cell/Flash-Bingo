@@ -289,6 +289,25 @@ router.get('/transactions', async (req, res) => {
     }
 });
 
+// Delete a deposit record. Claimed transactions are protected because the
+// money was already credited to a player — deleting them would erase the
+// audit trail while the balance stays.
+router.delete('/transactions/:id', async (req, res) => {
+    try {
+        const txn = await Transaction.findById(req.params.id);
+        if (!txn) {
+            return res.status(404).json({ error: 'Transaction not found' });
+        }
+        if (txn.status === 'claimed') {
+            return res.status(400).json({ error: 'Cannot delete a claimed deposit (money already credited). Adjust the user balance instead.' });
+        }
+        await Transaction.deleteOne({ _id: txn._id });
+        res.json({ success: true, deletedId: String(txn._id) });
+    } catch (err) {
+        res.status(500).json({ error: err.message });
+    }
+});
+
 router.get('/games', async (req, res) => {
     try {
         const activeRooms = await Game.find({ status: { $in: ['waiting', 'active'] } })
@@ -432,7 +451,7 @@ router.post('/broadcast', async (req, res) => {
             const batch = users.slice(i, i + BATCH_SIZE);
             
             await Promise.allSettled(batch.map(user => 
-                bot.telegram.sendMessage(user.telegramId, `📣 የፊኒክስ ቢንጎ ማሳሰቢያና መልዕክት:\n\n${message}`)
+                bot.telegram.sendMessage(user.telegramId, `\n\n${message}`)
                     .then(() => { successCount++; })
                     .catch(() => { failCount++; })
             ));

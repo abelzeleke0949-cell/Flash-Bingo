@@ -164,6 +164,16 @@ export default function App() {
     }
   };
 
+  const handleDeleteTransaction = async (id) => {
+    if (!window.confirm('Delete this deposit record permanently? This cannot be undone.')) return;
+    try {
+      await apiFetch(`/transactions/${id}`, { method: 'DELETE' });
+      loadTabData('deposits');
+    } catch (err) {
+      alert(`❌ Error deleting transaction: ${err.message}`);
+    }
+  };
+
   const handleBroadcast = async (e) => {
     e.preventDefault();
     if (!broadcastMsg.trim()) return;
@@ -447,6 +457,7 @@ export default function App() {
                   <th>Claim Status</th>
                   <th>Claimed By (Telegram ID)</th>
                   <th>Received Timestamp</th>
+                  <th>Action</th>
                 </tr>
               </thead>
               <tbody>
@@ -464,10 +475,21 @@ export default function App() {
                     </td>
                     <td><code>{t.claimedBy || '—'}</code></td>
                     <td style={{ color: 'var(--text-secondary)', fontSize: '0.85rem' }}>{new Date(t.receivedAt).toLocaleString()}</td>
+                    <td>
+                      {t.status === 'unclaimed' && (
+                        <button
+                          className="btn-ghost"
+                          style={{ border: '1px solid var(--rose)', color: 'var(--rose)', padding: '6px 12px', fontSize: '0.85rem' }}
+                          onClick={() => handleDeleteTransaction(t._id)}
+                        >
+                          🗑️ Delete
+                        </button>
+                      )}
+                    </td>
                   </tr>
                 ))}
                 {transactions.length === 0 && (
-                  <tr><td colSpan="6" style={{ textAlign: 'center', padding: '32px', color: 'var(--text-muted)' }}>No deposit transactions received yet.</td></tr>
+                  <tr><td colSpan="7" style={{ textAlign: 'center', padding: '32px', color: 'var(--text-muted)' }}>No deposit transactions received yet.</td></tr>
                 )}
               </tbody>
             </table>

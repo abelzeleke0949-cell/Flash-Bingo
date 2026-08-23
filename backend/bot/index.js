@@ -401,7 +401,7 @@ bot.hears(/^\/help|Help ❓/i, async (ctx) => {
     const helpText = `⚡ Light Bingo - የረዳት እና መረጃ ማዕከል (Help & Support):\n\n` +
         `💰 ገንዘብ ለማስገባት (/deposit):\n` +
         `   • ቴሌብር (Telebirr) አማራጭን ይምረጡ።\n` +
-        `   • በተሰጠው ስልክ ቁጥር (0980126415) በተመዘገቡበት ስልክዎ ገንዘቡን ይላኩ።\n` +
+        `   • በተሰጠው ስልክ ቁጥር (0703431313) በተመዘገቡበት ስልክዎ ገንዘቡን ይላኩ።\n` +
         `   • ሲስተሙ በራሱ ጊዜ ወዲያውኑ ገቢ ያደርግልዎታል!\n\n` +
         `💸 ገንዘብ ለማውጣት (/withdraw):\n` +
         `   • ያሸነፉትን ገንዘብ ወደ ሂሳብዎ ለማስገባት መጠየቂያ (ቴሌብር፣ CBE አካውንት፣ CBE Wallet)።\n\n` +
@@ -409,7 +409,7 @@ bot.hears(/^\/help|Help ❓/i, async (ctx) => {
         `   • ጨዋታውንና ማስገቢያውን እንዴት እንደሚጠቀሙ ለማየት።\n\n` +
         `📞 ለተጨማሪ እርዳታ እና ለጥያቄዎች የ Light Bingo ድጋፍ ያግኙ:\n` +
         `👉 ቴሌግራም (Telegram): @LightBingoSupport\n` +
-        `👉 ስልክ ቁጥር (Phone Support): 0980126415`;
+        `👉 ስልክ ቁጥር (Phone Support): 0703431313`;
     await ctx.reply(helpText);
 });
 

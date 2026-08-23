@@ -1,4 +1,4 @@
-import { useState, useEffect, useCallback, useRef } from 'react';
+import { useState, useEffect, useCallback, useRef, useMemo, memo } from 'react';
 import { io } from 'socket.io-client';
 import Lobby from './components/Lobby';
 import GameRoom from './components/GameRoom';
@@ -23,7 +23,7 @@ function parseNumber(str) {
 }
 
 // Renders the winner's bingo card with all their marks + highlighted winning line
-function WinnerCard({ winner }) {
+const WinnerCard = memo(function WinnerCard({ winner }) {
   const numbers = winner.cardNumbers || [];
   const marked = winner.markedNumbers || [];
   const pattern = new Set(winner.winningPattern || []);
@@ -61,7 +61,7 @@ function WinnerCard({ winner }) {
       </div>
     </div>
   );
-}
+});
 
 function App() {
   const [user, setUser] = useState(null);
@@ -77,6 +77,10 @@ function App() {
   const currentRoomRef = useRef(null);
   const isInitializedRef = useRef(false);
   const userRef = useRef(null);
+  const myCardsRef = useRef([]);
+  const winnerInfoRef = useRef(null);
+  const gameIdRef = useRef(null);
+  const gameStateRef = useRef(null);
 
   // ============================================
   // EFFECT 1: Run-once initialization (Telegram WebApp + User fetch)
@@ -135,6 +139,12 @@ function App() {
     console.log('🔌 Setting up socket listeners...');
 
     const handleGameState = (state) => {
+      // A brand-new game starting invalidates any winner cards still on screen
+      if (state?.id && gameIdRef.current && gameIdRef.current !== state.id) {
+        setBingoClaims([]);
+      }
+      if (state?.id) gameIdRef.current = state.id;
+      gameStateRef.current = state;
       setGameState(state);
     };
 
@@ -169,6 +179,9 @@ function App() {
     };
 
     const handleBingoClaimed = (claim) => {
+      // Once final results are on screen, ignore straggler claim broadcasts —
+      // the winner's card is already included in the results modal
+      if (winnerInfoRef.current) return;
       // Multiple players can bingo simultaneously — stack every claim so
       // all winners' cards stay visible until final results arrive
       setBingoClaims(prev => {
@@ -208,6 +221,14 @@ function App() {
   useEffect(() => {
     userRef.current = user;
   }, [user]);
+
+  useEffect(() => {
+    myCardsRef.current = myCards;
+  }, [myCards]);
+
+  useEffect(() => {
+    winnerInfoRef.current = winnerInfo;
+  }, [winnerInfo]);
 
   // ============================================
   // EFFECT 3: Room joining (only when roomStake changes)
@@ -259,9 +280,25 @@ function App() {
   const handleMarkNumber = useCallback((cardId, number) => {
     if (!user) return;
 
-    // Optimistic update: mark instantly in UI for zero lag
+    // Board is frozen once someone bingos — marking then would just
+    // flash the cell and snap back when the server rejects it
+    const status = gameStateRef.current?.status;
+    if (status && status !== 'active') return;
+
+    // The number may appear on several of this player's cards — mark them all
+    const targetIds = myCardsRef.current
+      .filter(c => c.numbers?.includes(number) && !c.markedNumbers?.includes(number))
+      .map(c => c.cardId);
+
+    const revert = () => setMyCards(cards => cards.map(c =>
+      targetIds.includes(c.cardId)
+        ? { ...c, markedNumbers: (c.markedNumbers || []).filter(n => n !== number) }
+        : c
+    ));
+
+    // Optimistic update: mark instantly on every matching card for zero lag
     setMyCards(cards => cards.map(c =>
-      c.cardId === cardId && !c.markedNumbers?.includes(number)
+      targetIds.includes(c.cardId)
         ? { ...c, markedNumbers: [...(c.markedNumbers || []), number] }
         : c
     ));
@@ -274,24 +311,17 @@ function App() {
     })
     .then(res => res.json())
     .then(data => {
-      if (data.success) {
-        // Sync with server truth
-        setMyCards(cards => cards.map(c =>
-          c.cardId === cardId ? { ...c, markedNumbers: data.markedNumbers } : c
-        ));
+      if (data.success && Array.isArray(data.cardsMarks)) {
+        // Sync every card with server truth
+        setMyCards(cards => cards.map(c => {
+          const m = data.cardsMarks.find(x => x.cardId === c.cardId);
+          return m ? { ...c, markedNumbers: m.markedNumbers } : c;
+        }));
       } else {
-        // Revert optimistic mark on failure
-        setMyCards(cards => cards.map(c =>
-          c.cardId === cardId ? { ...c, markedNumbers: (c.markedNumbers || []).filter(n => n !== number) } : c
-        ));
+        revert();
       }
     })
-    .catch(() => {
-      // Revert on network error
-      setMyCards(cards => cards.map(c =>
-        c.cardId === cardId ? { ...c, markedNumbers: (c.markedNumbers || []).filter(n => n !== number) } : c
-      ));
-    });
+    .catch(revert);
   }, [user, roomStake]);
 
   const claimBingo = useCallback((cardId) => {
@@ -398,19 +428,7 @@ function App() {
       )}
 
       {bingoClaims.length > 0 && (
-        <div style={{
-          position: 'fixed',
-          top: 12,
-          left: '50%',
-          transform: 'translateX(-50%)',
-          zIndex: 9000,
-          width: 'min(340px, 92vw)',
-          maxHeight: 'calc(100vh - 24px)',
-          overflowY: 'auto',
-          display: 'flex',
-          flexDirection: 'column',
-          gap: 10
-        }}>
+        <div className="claims-stack">
           <button
             onClick={() => setBingoClaims([])}
             style={{
@@ -428,13 +446,11 @@ function App() {
             ✖ ዝጋ
           </button>
           {bingoClaims.map((claim, i) => (
-            <div key={`${claim.userId}-${claim.cardId}-${i}`} className="glass-panel" style={{
-              textAlign: 'center',
-              padding: '14px 12px',
-              position: 'relative',
-              border: '1px solid rgba(255,215,0,0.6)',
-              boxShadow: '0 0 35px rgba(255,215,0,0.35)'
-            }}>
+            <div
+              key={`${claim.userId}-${claim.cardId}-${i}`}
+              className="glass-panel winner-card-panel"
+              style={{ animationDelay: `${i * 120}ms` }}
+            >
               <div style={{ fontSize: '1.5rem', fontWeight: 900, color: '#ffd700', textShadow: '0 0 15px rgba(255,215,0,0.7)' }}>
                 🏆 {claim.name} — BINGO!
               </div>
