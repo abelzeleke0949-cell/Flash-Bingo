@@ -12,10 +12,38 @@ async function authFetch(url, body = {}) {
   return res.json();
 }
 
+// Full 5x5 grid preview of a specific card (deterministic — same as server deal)
+function BingoPreview({ id }) {
+  return (
+    <div className="bingo-card">
+      <div className="card-header">
+        <span>ካርድ #{id}</span>
+      </div>
+      <div className="bingo-header-row">
+        {['B', 'I', 'N', 'G', 'O'].map(l => (
+          <div key={l}>{l}</div>
+        ))}
+      </div>
+      <div className="bingo-grid">
+        {generateCardNumbers(id).map((num, i) => (
+          <div
+            key={i}
+            className={`grid-cell ${num === 'FREE' ? 'free-cell' : ''}`}
+            style={{ cursor: 'default' }}
+          >
+            {num === 'FREE' ? 'FREE' : parseNumber(num).num}
+          </div>
+        ))}
+      </div>
+    </div>
+  );
+}
+
 export default function CardSelection({ gameState, user, roomStake, socket, onBuy, onCancel }) {
   const [selectedCards, setSelectedCards] = useState([]);
   const [buying, setBuying] = useState(false);
   const [error, setError] = useState(null);
+  const [hoveredCard, setHoveredCard] = useState(null);
 
   const takenCards = gameState?.takenCards || [];
 
@@ -108,27 +136,7 @@ export default function CardSelection({ gameState, user, roomStake, socket, onBu
           <div className="card-preview-hint">👀 የተመረጡ ካርዶዎች — ከማረጋገጫው በፊት ይመልከቱ</div>
           <div className={`cards-container ${selectedCards.length > 1 ? 'multi-cards' : ''}`}>
             {[...selectedCards].sort((a, b) => a - b).map(id => (
-              <div key={id} className="bingo-card">
-                <div className="card-header">
-                  <span>ካርድ #{id}</span>
-                </div>
-                <div className="bingo-header-row">
-                  {['B', 'I', 'N', 'G', 'O'].map(l => (
-                    <div key={l}>{l}</div>
-                  ))}
-                </div>
-                <div className="bingo-grid">
-                  {generateCardNumbers(id).map((num, i) => (
-                    <div
-                      key={i}
-                      className={`grid-cell ${num === 'FREE' ? 'free-cell' : ''}`}
-                      style={{ cursor: 'default' }}
-                    >
-                      {num === 'FREE' ? 'FREE' : parseNumber(num).num}
-                    </div>
-                  ))}
-                </div>
-              </div>
+              <BingoPreview key={id} id={id} />
             ))}
           </div>
         </div>
@@ -191,11 +199,13 @@ export default function CardSelection({ gameState, user, roomStake, socket, onBu
           }
           
           return (
-            <button 
+            <button
               key={num}
-              onClick={() => toggleCard(num)}
-              style={{ 
-                padding: '10px 5px', 
+              onClick={() => { setHoveredCard(null); toggleCard(num); }}
+              onMouseEnter={() => setHoveredCard(num)}
+              onMouseLeave={() => setHoveredCard(prev => (prev === num ? null : prev))}
+              style={{
+                padding: '10px 5px',
                 background: bg,
                 color: color,
                 border: '1px solid var(--glass-border)',
@@ -219,22 +229,29 @@ export default function CardSelection({ gameState, user, roomStake, socket, onBu
       </p>
       
       <div className="lobby-actions">
-        <button 
-          className="btn" 
-          style={{ background: '#333' }} 
+        <button
+          className="btn"
+          style={{ background: '#333' }}
           onClick={onCancel}
           disabled={buying}
         >
           ይቅር
         </button>
-        <button 
-          className="btn btn-primary" 
-          onClick={handleBuy} 
+        <button
+          className="btn btn-primary"
+          onClick={handleBuy}
           disabled={buying || selectedCards.length === 0 || !canAfford || !countdownActive}
         >
           {buying ? 'በመግዛት ላይ...' : 'ግዢውን ያረጋግጡ'}
         </button>
       </div>
+
+      {/* Hover popup — full grid of the card under the cursor (desktop) */}
+      {hoveredCard != null && (
+        <div className="card-hover-preview">
+          <BingoPreview id={hoveredCard} />
+        </div>
+      )}
     </div>
   );
 }

@@ -434,6 +434,36 @@ body {
   to { opacity: 1; transform: none; }
 }
 
+/* Hover popup — full grid of the card under the cursor */
+.card-hover-preview {
+  position: fixed;
+  top: 90px;
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 8000;
+  width: 250px;
+  background: rgba(5, 13, 26, 0.96);
+  border: 1px solid rgba(0, 200, 255, 0.45);
+  border-radius: 12px;
+  padding: 10px;
+  box-shadow: 0 10px 30px rgba(0, 0, 0, 0.65), 0 0 22px rgba(0, 200, 255, 0.25);
+  pointer-events: none;
+  animation: previewIn 0.15s ease;
+}
+
+.card-hover-preview .bingo-card {
+  margin-bottom: 0;
+  background: transparent;
+  box-shadow: none;
+}
+
+/* Touch devices have no hover — tap-select preview is used instead */
+@media (hover: none) {
+  .card-hover-preview {
+    display: none;
+  }
+}
+
 /* Live Numbers */
 .live-numbers-area {
   display: flex;

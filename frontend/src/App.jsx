@@ -323,7 +323,7 @@ function App() {
       <div className="app-header">
         <div className="header-left">
           <h1 className="title">⚡ Light Bingo</h1>
-          <span className="players-badge" title="የተመዘገቡ ተጫዋቾች">👥 {playerCount ?? '…'}</span>
+          <span className="players-badge" title="የተመዘገቡ ተጫዋቾች">👥 {playerCount ?? '—'} users</span>
         </div>
         <div className="balance-box">
           <span className="balance-amount">
