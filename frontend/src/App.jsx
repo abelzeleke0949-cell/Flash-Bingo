@@ -115,7 +115,12 @@ function App() {
     };
 
     const handleNumberCalled = ({ number, drawnNumbers }) => {
-      setGameState(prev => prev ? { ...prev, drawnNumbers } : prev);
+      setGameState(prev => {
+        if (!prev) return prev;
+        const next = { ...prev, drawnNumbers };
+        gameStateRef.current = next;
+        return next;
+      });
     };
 
     const handleGameEnded = ({ winners }) => {
@@ -228,9 +233,10 @@ function App() {
     if (!user) return;
 
     // Board is frozen once someone bingos — marking then would just
-    // flash the cell and snap back when the server rejects it
+    // flash the cell and snap back when the server rejects it.
+    // Only block on the frozen/ended states; the server validates everything else.
     const status = gameStateRef.current?.status;
-    if (status && status !== 'active') return;
+    if (status === 'settling' || status === 'finished') return;
 
     // The number may appear on several of this player's cards — mark them all
     const targetIds = myCardsRef.current

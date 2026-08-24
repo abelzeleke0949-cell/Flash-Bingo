@@ -179,8 +179,12 @@ class GameEngine {
         }
         // Shuffle
         this.availableNumbers = getRandom(this.availableNumbers, this.availableNumbers.length);
-        
+
         await game.save();
+
+        // Broadcast the transition to 'active' — clients gate marking on this status,
+        // and without this emit their cached state stays stuck on 'waiting'
+        this.io.to(`room-${this.stake}`).emit('gameState', await this.getGameState());
 
         this.timer = setInterval(async () => {
             await this.callNextNumber();
