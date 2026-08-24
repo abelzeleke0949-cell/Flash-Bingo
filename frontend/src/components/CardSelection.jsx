@@ -43,17 +43,21 @@ export default function CardSelection({ gameState, user, roomStake, socket, onBu
   const [selectedCards, setSelectedCards] = useState([]);
   const [buying, setBuying] = useState(false);
   const [error, setError] = useState(null);
-  const [hoveredCard, setHoveredCard] = useState(null);
+  const [previewCard, setPreviewCard] = useState(null);
 
   const takenCards = gameState?.takenCards || [];
 
   const toggleCard = (num) => {
     setError(null);
-    
+
     if (takenCards.includes(num) && !selectedCards.includes(num)) return;
 
     if (selectedCards.includes(num)) {
-      setSelectedCards(selectedCards.filter(c => c !== num));
+      const remaining = selectedCards.filter(c => c !== num);
+      setSelectedCards(remaining);
+      if (previewCard === num) {
+        setPreviewCard(remaining.length > 0 ? remaining[remaining.length - 1] : null);
+      }
       if (socket) {
         socket.emit('release-card', { cardNum: num, stake: roomStake, userId: user.telegramId });
       }
@@ -61,12 +65,13 @@ export default function CardSelection({ gameState, user, roomStake, socket, onBu
       const limit = roomStake === 10 ? 4 : 1;
       if (selectedCards.length < limit) {
         setSelectedCards([...selectedCards, num]);
+        setPreviewCard(num);
         if (socket) {
           socket.emit('reserve-card', { cardNum: num, stake: roomStake, userId: user.telegramId });
         }
       } else {
-        setError(roomStake === 10 
-          ? "ቢበዛ እስከ 4 ካርዶችን ብቻ መምረጥ ይችላሉ!" 
+        setError(roomStake === 10
+          ? "ቢበዛ እስከ 4 ካርዶችን ብቻ መምረጥ ይችላሉ!"
           : "ከ 10 ብር በላይ ለሆኑ ክፍሎች 1 ካርድ ብቻ መምረጥ ይችላሉ!");
       }
     }
@@ -81,14 +86,6 @@ export default function CardSelection({ gameState, user, roomStake, socket, onBu
       }
     };
   }, [socket, roomStake, user]);
-
-  // Drop the hover preview if the card under the cursor gets reserved by someone else
-  // (disabled buttons no longer fire mouse events, so the popup would otherwise stick)
-  useEffect(() => {
-    if (hoveredCard != null && takenCards.includes(hoveredCard) && !selectedCards.includes(hoveredCard)) {
-      setHoveredCard(null);
-    }
-  }, [takenCards, hoveredCard, selectedCards]);
 
   const handleBuy = async () => {
     if (selectedCards.length === 0) {
@@ -210,8 +207,6 @@ export default function CardSelection({ gameState, user, roomStake, socket, onBu
             <button
               key={num}
               onClick={() => toggleCard(num)}
-              onMouseEnter={() => setHoveredCard(num)}
-              onMouseLeave={() => setHoveredCard(prev => (prev === num ? null : prev))}
               style={{
                 padding: '10px 5px',
                 background: bg,
@@ -254,10 +249,11 @@ export default function CardSelection({ gameState, user, roomStake, socket, onBu
         </button>
       </div>
 
-      {/* Hover popup — full grid of the card under the cursor (desktop) */}
-      {hoveredCard != null && (
+      {/* Selection popup — little card with its numbers, visible on PC and mobile.
+          Appears when a card is selected, disappears when it's deselected. */}
+      {previewCard != null && (
         <div className="card-hover-preview">
-          <BingoPreview id={hoveredCard} />
+          <BingoPreview id={previewCard} />
         </div>
       )}
     </div>
