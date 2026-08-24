@@ -98,6 +98,13 @@ body {
   font-size: 11px;
 }
 
+/* Single column on narrow phones — two columns shrink cells below tap size */
+@media (max-width: 520px) {
+  .cards-container.multi-cards {
+    grid-template-columns: 1fr;
+  }
+}
+
 /* Glassmorphism Panel */
 .glass-panel {
   background: var(--surface-color);
@@ -309,6 +316,9 @@ body {
   transition: all 0.2s cubic-bezier(0.175, 0.885, 0.32, 1.275);
   box-shadow: 0 2px 6px rgba(0,0,0,0.3);
   user-select: none;
+  -webkit-user-select: none;
+  -webkit-tap-highlight-color: transparent;
+  touch-action: manipulation;
   color: #cce8ff;
 }
 
@@ -323,6 +333,24 @@ body {
   transform: scale(0.96);
   box-shadow: inset 0 2px 6px rgba(0,0,0,0.4), 0 0 10px rgba(0, 200, 255, 0.4);
   border-color: transparent;
+}
+
+/* Instant press feedback — confirms the tap registered before the mark paints */
+.grid-cell:active {
+  transform: scale(0.9);
+  filter: brightness(1.4);
+}
+
+@keyframes cellNotReady {
+  0%, 100% { transform: translateX(0); }
+  20% { transform: translateX(-5px); }
+  40% { transform: translateX(5px); }
+  60% { transform: translateX(-3px); }
+  80% { transform: translateX(3px); }
+}
+
+.grid-cell.invalid-tap {
+  animation: cellNotReady 0.3s ease;
 }
 
 .grid-cell.ready-to-mark {

@@ -5,6 +5,11 @@ import { parseNumber } from '../utils/bingoFormat';
 // Letter color map
 const LETTER_COLORS = { B: '#4fc3f7', I: '#81c784', N: '#ffb74d', G: '#ba68c8', O: '#e57373' };
 
+// Telegram haptic tick so players feel that a tap registered
+const hapticImpact = (style) => {
+  try { window.Telegram?.WebApp?.HapticFeedback?.impactOccurred(style); } catch { /* noop */ }
+};
+
 export default function GameRoom({ gameState, isPlay, myCards, onMarkNumber, onClaimBingo, onClose, user, roomStake, onRefund }) {
   // All 75 bingo numbers grouped by letter for the watch-mode reference display
   const allBingoColumns = useMemo(() => ({
@@ -259,12 +264,20 @@ export default function GameRoom({ gameState, isPlay, myCards, onMarkNumber, onC
                     <div
                       key={i}
                       className={`grid-cell ${isMarked ? 'marked' : ''} ${num === 'FREE' ? 'free-cell' : ''}`}
-                      onClick={() => {
+                      onClick={(e) => {
+                        if (num === 'FREE' || isMarked) return;
                         if (isReadyToMark) {
+                          hapticImpact('light');
                           onMarkNumber(card.cardId, num);
+                        } else {
+                          hapticImpact('rigid');
+                          const el = e.currentTarget;
+                          el.classList.remove('invalid-tap');
+                          void el.offsetWidth;
+                          el.classList.add('invalid-tap');
                         }
                       }}
-                      style={{ cursor: isReadyToMark ? 'pointer' : (isMarked ? 'default' : 'pointer') }}
+                      style={{ cursor: isReadyToMark ? 'pointer' : 'default', touchAction: 'manipulation' }}
                     >
                       {num === 'FREE' ? 'FREE' : <span><span style={{ color: '#ffffff' }}>{numPart}</span></span>}
                     </div>
