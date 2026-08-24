@@ -117,6 +117,25 @@ body {
   margin-bottom: 30px;
 }
 
+.header-left {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+}
+
+.players-badge {
+  background: rgba(0, 30, 80, 0.6);
+  border: 1px solid var(--glass-border);
+  color: #cce8ff;
+  font-size: 13px;
+  font-weight: 700;
+  padding: 6px 10px;
+  border-radius: 16px;
+  white-space: nowrap;
+  box-shadow: 0 0 10px rgba(0, 200, 255, 0.08);
+}
+
 .title {
   font-size: 24px;
   font-weight: 900;
@@ -321,6 +340,98 @@ body {
   background: rgba(0, 100, 255, 0.3);
   transform: translateY(-2px);
   border-color: rgba(0, 200, 255, 0.35);
+}
+
+/* ── Winner card (final results modal) — clean rebuild ── */
+.winner-card {
+  margin: 14px auto 4px auto;
+  max-width: 320px;
+  background: rgba(0, 30, 80, 0.55);
+  border: 1px solid rgba(255, 215, 0, 0.45);
+  border-radius: 14px;
+  padding: 12px;
+  box-shadow: 0 6px 24px rgba(255, 215, 0, 0.15);
+}
+
+.winner-card-label {
+  font-size: 1.05rem;
+  font-weight: 800;
+  color: #ffd700;
+  text-align: center;
+  margin-bottom: 10px;
+}
+
+.winner-card-letters,
+.winner-card-cells {
+  display: grid;
+  grid-template-columns: repeat(5, minmax(0, 1fr));
+  gap: 5px;
+}
+
+.winner-card-letters span {
+  text-align: center;
+  font-weight: 900;
+  font-size: 1.05rem;
+  color: #ffffff;
+  text-shadow: 0 0 10px rgba(255, 255, 255, 0.5);
+  padding-bottom: 4px;
+}
+
+.wc-cell {
+  aspect-ratio: 1;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: rgba(255, 255, 255, 0.06);
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  border-radius: 10px;
+  font-size: 1.1rem;
+  font-weight: 800;
+  color: #eaf6ff;
+}
+
+.wc-marked {
+  background: linear-gradient(135deg, #00c8ff, #0057ff);
+  color: #ffffff;
+  border-color: transparent;
+}
+
+.wc-free {
+  font-size: 0.72rem;
+  font-weight: 900;
+  letter-spacing: 0.5px;
+}
+
+.wc-winning {
+  background: linear-gradient(135deg, #ffd700, #ffa500);
+  color: #1a1200;
+  border: 2px solid #ffffff;
+  box-shadow: 0 0 12px rgba(255, 215, 0, 0.9);
+  font-weight: 900;
+}
+
+/* ── Card selection live preview ── */
+.card-preview-area {
+  margin: 4px 0 12px 0;
+  max-height: 38vh;
+  overflow-y: auto;
+  border: 1px dashed rgba(0, 200, 255, 0.35);
+  border-radius: 12px;
+  padding: 8px;
+  background: rgba(0, 20, 60, 0.35);
+  animation: previewIn 0.25s ease;
+}
+
+.card-preview-hint {
+  text-align: center;
+  font-size: 0.85rem;
+  color: var(--text-muted);
+  margin-bottom: 8px;
+}
+
+@keyframes previewIn {
+  from { opacity: 0; transform: translateY(-6px); }
+  to { opacity: 1; transform: none; }
 }
 
 /* Live Numbers */

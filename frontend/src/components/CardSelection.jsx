@@ -1,5 +1,7 @@
 import { useState, useEffect } from 'react';
 import { getAuthHeaders } from '../utils/auth';
+import { parseNumber } from '../utils/bingoFormat';
+import { generateCardNumbers } from '../utils/cardGenerator';
 
 async function authFetch(url, body = {}) {
   const res = await fetch(url, {
@@ -99,6 +101,39 @@ export default function CardSelection({ gameState, user, roomStake, socket, onBu
       <p style={{ textAlign: 'center', color: 'var(--text-muted)', marginBottom: 10 }}>
         የተመረጠው: {selectedCards.length}/{maxCards}
       </p>
+
+      {/* Live preview — appears when a card is selected, disappears on deselect */}
+      {selectedCards.length > 0 && (
+        <div className="card-preview-area">
+          <div className="card-preview-hint">👀 የተመረጡ ካርዶዎች — ከማረጋገጫው በፊት ይመልከቱ</div>
+          <div className={`cards-container ${selectedCards.length > 1 ? 'multi-cards' : ''}`}>
+            {[...selectedCards].sort((a, b) => a - b).map(id => (
+              <div key={id} className="bingo-card">
+                <div className="card-header">
+                  <span>ካርድ #{id}</span>
+                </div>
+                <div className="bingo-header-row">
+                  {['B', 'I', 'N', 'G', 'O'].map(l => (
+                    <div key={l}>{l}</div>
+                  ))}
+                </div>
+                <div className="bingo-grid">
+                  {generateCardNumbers(id).map((num, i) => (
+                    <div
+                      key={i}
+                      className={`grid-cell ${num === 'FREE' ? 'free-cell' : ''}`}
+                      style={{ cursor: 'default' }}
+                    >
+                      {num === 'FREE' ? 'FREE' : parseNumber(num).num}
+                    </div>
+                  ))}
+                </div>
+              </div>
+            ))}
+          </div>
+        </div>
+      )}
+      
       
       {/* Error display */}
       {error && (

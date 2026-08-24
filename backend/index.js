@@ -290,6 +290,16 @@ app.get('/api/health', (req, res) => {
     });
 });
 
+// Registered players count (mini-app header badge)
+app.get('/api/stats/players', async (req, res) => {
+    try {
+        const count = await User.countDocuments({});
+        res.json({ count });
+    } catch (err) {
+        res.status(500).json({ error: 'Failed to load player count' });
+    }
+});
+
 // Authenticate / Get User Info (requires Telegram auth)
 app.post('/api/user', requireTelegramAuth, async (req, res) => {
     const telegramId = req.user.telegramId;

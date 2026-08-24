@@ -224,6 +224,9 @@ router.post('/withdrawals/:id/approve', async (req, res) => {
             console.warn(`Failed notifying user ${withdrawal.telegramId}:`, botErr.message);
         }
 
+        // Confirm processing to admin's Telegram
+        bot.notifyAdmin(`✅ #WD-${withdrawal._id} ተፅድቋል (APPROVED) — ${withdrawal.amount} ብር → ${withdrawal.accountDetail}`);
+
         res.json({ success: true, withdrawal, userBalance: result.user.balance });
     } catch (err) {
         res.status(500).json({ error: err.message });
@@ -260,6 +263,9 @@ router.post('/withdrawals/:id/reject', async (req, res) => {
         } catch (botErr) {
             console.warn(`Failed notifying user ${withdrawal.telegramId}:`, botErr.message);
         }
+
+        // Confirm processing to admin's Telegram
+        bot.notifyAdmin(`❌ #WD-${withdrawal._id} ውድቅ ተደርጓል (REJECTED) — ${withdrawal.amount} ብር ወደ ${withdrawal.telegramId} ተመልሷል`);
 
         res.json({ success: true, withdrawal, userBalance: result.user?.balance });
     } catch (err) {

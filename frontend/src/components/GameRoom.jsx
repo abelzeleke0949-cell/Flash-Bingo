@@ -1,13 +1,6 @@
 import { useState, useEffect, useCallback, useMemo } from 'react';
 import { getAuthHeaders } from '../utils/auth';
-
-// Parses "B15" → { letter: "B", num: "15" }
-function parseNumber(str) {
-  if (!str || str === 'FREE') return { letter: '', num: str };
-  const letter = str[0];
-  const num = str.substring(1);
-  return { letter, num };
-}
+import { parseNumber } from '../utils/bingoFormat';
 
 // Letter color map
 const LETTER_COLORS = { B: '#4fc3f7', I: '#81c784', N: '#ffb74d', G: '#ba68c8', O: '#e57373' };
@@ -58,9 +51,9 @@ export default function GameRoom({ gameState, isPlay, myCards, onMarkNumber, onC
       setCancelMsg(`❌ ${res.message || 'ትክክለኛ BINGO አይደለም!'}`);
       setTimeout(() => setCancelMsg(''), 4000);
     } else if (res && res.success) {
-      // Settlement window is open — final results arrive via 'gameEnded' shortly
+      // Short settlement window — final results + instant payout arrive via 'gameEnded' in ~3s
       setCancelMsg('✅ BINGO! ውጤቱ በመወሰን ላይ...');
-      setTimeout(() => setCancelMsg(''), 6000);
+      setTimeout(() => setCancelMsg(''), 4000);
     }
   }, [onClaimBingo]);
 
@@ -108,7 +101,7 @@ export default function GameRoom({ gameState, isPlay, myCards, onMarkNumber, onC
       </div>
 
       {!isPlay && (
-        <div style={{ textAlign: 'center', marginBottom: 2, marginTop: -8, color: 'var(--accent-color)' }}>
+        <div style={{ textAlign: 'center', margin: '8px 0 10px 0', color: '#ffffff', fontWeight: 600 }}>
           <small>ተመልካች ሁነታ — ቁጥሮች ሲጠሩ ይከታተሉ</small>
         </div>
       )}
@@ -283,18 +276,18 @@ export default function GameRoom({ gameState, isPlay, myCards, onMarkNumber, onC
         </div>
       ) : (
         /* Watch mode: full 75-number reference board — 5 columns, all numbers listed */
-        <div style={{ display: 'flex', gap: '6px', padding: '0 8px', flex: 1, minHeight: 0 }}>
+        <div style={{ display: 'flex', gap: '10px', padding: '0 14px', flex: 1, minHeight: 0 }}>
           {['B', 'I', 'N', 'G', 'O'].map(letter => (
             <div key={letter} style={{ flex: 1, minWidth: 0, display: 'flex', flexDirection: 'column' }}>
               <div style={{
                 textAlign: 'center',
                 fontWeight: '900',
-                fontSize: '16px',
+                fontSize: '20px',
                 color: LETTER_COLORS[letter],
                 textShadow: `0 0 12px ${LETTER_COLORS[letter]}80`,
-                padding: '6px 0',
+                padding: '12px 0',
                 background: 'rgba(0,0,0,0.3)',
-                borderRadius: '8px 8px 0 0',
+                borderRadius: '10px 10px 0 0',
                 borderBottom: `2px solid ${LETTER_COLORS[letter]}60`
               }}>
                 {letter}
@@ -302,22 +295,22 @@ export default function GameRoom({ gameState, isPlay, myCards, onMarkNumber, onC
               <div style={{
                 display: 'flex',
                 flexDirection: 'column',
-                gap: '2px',
+                gap: '5px',
                 flex: 1,
                 overflowY: 'auto',
-                padding: '4px 2px',
+                padding: '8px 4px',
                 background: 'rgba(0,10,30,0.5)',
-                borderRadius: '0 0 8px 8px'
+                borderRadius: '0 0 10px 10px'
               }}>
                 {allBingoColumns[letter].map(num => {
                   const isDrawn = gameState.drawnNumbers?.includes(num);
                   return (
                     <div key={num} style={{
                       textAlign: 'center',
-                      padding: '5px 2px',
-                      borderRadius: '6px',
+                      padding: '8px 4px',
+                      borderRadius: '8px',
                       fontWeight: '700',
-                      fontSize: '13px',
+                      fontSize: '15px',
                       transition: 'all 0.3s',
                       background: isDrawn ? `${LETTER_COLORS[letter]}30` : 'rgba(255,255,255,0.04)',
                       border: isDrawn ? `1px solid ${LETTER_COLORS[letter]}90` : '1px solid transparent',

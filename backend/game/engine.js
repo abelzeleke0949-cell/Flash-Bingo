@@ -2,13 +2,10 @@ const Game = require('../models/Game');
 const User = require('../models/User');
 const { addBalance } = require('../services/walletService');
 
-// Grace period after the first valid bingo during which simultaneous
-// claims can still join; afterwards the pot is split equally among them.
-const SETTLEMENT_WINDOW_MS = 10000;
-// Extra window after results are announced during which a straggler claim
-// that was in flight when the window closed can still join and re-split
-// the pot (wallets are only credited after this grace expires).
-const LATE_CLAIM_GRACE_MS = 3000;
+// Short window after the first valid bingo during which simultaneous
+// claims can still join; afterwards the pot is split equally among them
+// and every winner is paid out immediately.
+const SETTLEMENT_WINDOW_MS = 3000;
 
 const round2 = (n) => Math.round(n * 100) / 100;
 
@@ -121,12 +118,10 @@ class GameEngine {
         this.currentGameId = null;
         this.timer = null;
         this.settleTimer = null;
-        this.creditTimer = null;
         this.countdown = 0;
         this.state = 'IDLE'; // IDLE, COUNTDOWN, PLAYING
         this.availableNumbers = [];
         this.softLocks = new Map();
-        this.finalizedAt = 0;          // when the current game's results were announced
         this.creditedUsers = new Set(); // winner userIds already credited this game
         this.setup();
     }
@@ -136,10 +131,7 @@ class GameEngine {
         this.currentGameId = game._id;
         clearTimeout(this.settleTimer);
         this.settleTimer = null;
-        clearTimeout(this.creditTimer);
-        this.creditTimer = null;
         this.creditedUsers.clear();
-        this.finalizedAt = 0;
         for (const [_, lock] of this.softLocks) clearTimeout(lock.timeout);
         this.softLocks.clear();
         this.startCountdown();
@@ -288,15 +280,7 @@ class GameEngine {
         const game = await Game.findById(gameId);
         if (!game) return { success: false, message: 'Game not found' };
 
-        // A claim that was in flight when the settlement window closed can
-        // still join during a short post-finalization grace period, because
-        // drawnNumbers are frozen at first claim so validity is unchanged.
-        const withinLateGrace = game.status === 'finished'
-            && game.winners.length > 0
-            && this.finalizedAt > 0
-            && (Date.now() - this.finalizedAt) <= LATE_CLAIM_GRACE_MS;
-
-        if (!withinLateGrace && game.status !== 'active' && game.status !== 'settling') {
+        if (game.status !== 'active' && game.status !== 'settling') {
             return { success: false, message: 'Game not active' };
         }
 
@@ -313,7 +297,7 @@ class GameEngine {
 
         // Valid bingo. Atomically either open the settlement window (first winner)
         // or join as an additional simultaneous winner. One win entry per user.
-        const filter = { _id: gameId, status: withinLateGrace ? 'finished' : { $in: ['active', 'settling'] }, 'winners.userId': { $ne: userId } };
+        const filter = { _id: gameId, status: { $in: ['active', 'settling'] }, 'winners.userId': { $ne: userId } };
         const update = {
             $push: {
                 winners: {
@@ -324,7 +308,7 @@ class GameEngine {
                 }
             }
         };
-        if (!withinLateGrace) update.$set = { status: 'settling' };
+        if (game.status === 'active') update.$set = { status: 'settling' };
 
         const updatedGame = await Game.findOneAndUpdate(filter, update, { returnDocument: 'after' });
 
@@ -336,24 +320,16 @@ class GameEngine {
             return { success: false, message: 'Another player won first — game over!' };
         }
 
-        if (withinLateGrace) {
-            // Results were already announced with fewer winners: re-split the
-            // pot (wallets not yet credited) and push refreshed results.
-            await this.resplitPot(gameId);
-            await this.emitResults();
-            this.scheduleWalletCredit();
-        } else {
-            // Freeze the board on the first valid claim: stop calling numbers
-            if (this.state === 'PLAYING') {
-                this.state = 'SETTLING';
-                clearInterval(this.timer);
-                this.timer = null;
-            }
-
-            // (Re)start the settlement window so near-simultaneous claims can join
-            clearTimeout(this.settleTimer);
-            this.settleTimer = setTimeout(() => this.finalizeSettlement(), SETTLEMENT_WINDOW_MS);
+        // Freeze the board on the first valid claim: stop calling numbers
+        if (this.state === 'PLAYING') {
+            this.state = 'SETTLING';
+            clearInterval(this.timer);
+            this.timer = null;
         }
+
+        // (Re)start the short settlement window so near-simultaneous claims can join
+        clearTimeout(this.settleTimer);
+        this.settleTimer = setTimeout(() => this.finalizeSettlement(), SETTLEMENT_WINDOW_MS);
 
         // Instantly broadcast the winner's card to the whole room so every
         // player can see exactly how the bingo was made (marks + winning line)
@@ -369,24 +345,6 @@ class GameEngine {
         return { success: true, message: 'BINGO!', pendingSettlement: true };
     }
 
-    // Re-equalize every winner's share after a late join; keeps pot math exact
-    async resplitPot(gameId) {
-        const game = await Game.findById(gameId);
-        if (!game || game.winners.length === 0) return 0;
-
-        const { commission, pool } = computeCommission(game.totalStake);
-        const shares = splitEvenly(pool, game.winners.length);
-
-        await Game.bulkWrite(shares.map((amt, i) => ({
-            updateOne: {
-                filter: { _id: gameId },
-                update: { $set: { [`winners.${i}.amount`]: amt, status: 'finished' } }
-            }
-        })));
-        console.log(`[SETTLEMENT] Late joiner admitted — ${game.winners.length} winners now share ${pool} birr (commission ${commission})`);
-        return shares[0];
-    }
-
     // Build and broadcast the final results (all winners + their cards)
     async emitResults() {
         const game = await Game.findById(this.currentGameId);
@@ -398,13 +356,6 @@ class GameEngine {
             w.newBalance = u ? u.balance : w.amount;
         }
         this.io.to(`room-${this.stake}`).emit('gameEnded', { winners: winnersData });
-    }
-
-    scheduleWalletCredit() {
-        clearTimeout(this.creditTimer);
-        // Credit only after the late-claim grace expires so a straggler can
-        // still be added without ever having to claw money back
-        this.creditTimer = setTimeout(() => this.creditWinners(), LATE_CLAIM_GRACE_MS + 250);
     }
 
     async creditWinners() {
@@ -452,12 +403,13 @@ class GameEngine {
                 }
             })));
         }
-        this.finalizedAt = Date.now();
 
         console.log(`[SETTLEMENT] Stake ${round2(game.totalStake)} birr — commission ${commission} birr (20%), pool ${pool} birr split by ${winnerCount} winner(s): ${shares.join(', ')}`);
 
+        // Credit wallets FIRST so the results payload already carries each
+        // winner's true post-payout balance — money arrives instantly.
+        await this.creditWinners();
         await this.emitResults();
-        this.scheduleWalletCredit();
 
         // Wait a few seconds, then start a new game
         setTimeout(() => {

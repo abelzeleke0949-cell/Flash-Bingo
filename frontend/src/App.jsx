@@ -1,9 +1,10 @@
-import { useState, useEffect, useCallback, useRef, useMemo, memo } from 'react';
+import { useState, useEffect, useCallback, useRef } from 'react';
 import { io } from 'socket.io-client';
 import Lobby from './components/Lobby';
 import GameRoom from './components/GameRoom';
 import CardSelection from './components/CardSelection';
 import RoomSelection from './components/RoomSelection';
+import WinnerCard from './components/WinnerCard';
 import { getAuthHeaders } from './utils/auth';
 
 // Initialize socket outside component to prevent re-creation
@@ -14,55 +15,6 @@ const socket = io({
   }
 });
 
-// Parses "B15" → { letter: "B", num: "15" }
-function parseNumber(str) {
-  if (!str || str === 'FREE') return { letter: '', num: str };
-  const letter = str[0];
-  const num = str.substring(1);
-  return { letter, num };
-}
-
-// Renders the winner's bingo card with all their marks + highlighted winning line
-const WinnerCard = memo(function WinnerCard({ winner }) {
-  const numbers = winner.cardNumbers || [];
-  const marked = winner.markedNumbers || [];
-  const pattern = new Set(winner.winningPattern || []);
-  if (numbers.length === 0) return null;
-
-  return (
-    <div style={{ margin: '14px auto', maxWidth: 320 }}>
-      <div style={{ fontSize: '0.85rem', color: 'var(--text-muted)', marginBottom: 6 }}>
-        የአሸናፊው ካርድ #{winner.cardId}
-      </div>
-      <div className="bingo-header-row">
-        {['B', 'I', 'N', 'G', 'O'].map(l => (
-          <div key={l} style={{ color: '#ffffff', textShadow: '0 0 10px rgba(255,255,255,0.5)' }}>{l}</div>
-        ))}
-      </div>
-      <div className="bingo-grid">
-        {numbers.map((num, i) => {
-          const isMarked = num === 'FREE' || marked.includes(num);
-          const isWinning = pattern.has(i);
-          const { num: numPart } = parseNumber(num);
-          return (
-            <div
-              key={i}
-              className={`grid-cell ${isMarked ? 'marked' : ''} ${num === 'FREE' ? 'free-cell' : ''}`}
-              style={isWinning ? {
-                background: 'linear-gradient(135deg, #ffd700, #ffa500)',
-                border: '2px solid #fff',
-                boxShadow: '0 0 12px rgba(255,215,0,0.9)'
-              } : undefined}
-            >
-              {num === 'FREE' ? 'FREE' : <span><span style={{ color: '#ffffff' }}>{numPart}</span></span>}
-            </div>
-          );
-        })}
-      </div>
-    </div>
-  );
-});
-
 function App() {
   const [user, setUser] = useState(null);
   const [gameState, setGameState] = useState(null);
@@ -71,6 +23,7 @@ function App() {
   const [myCards, setMyCards] = useState([]);
   const [hideBalance, setHideBalance] = useState(false);
   const [winnerInfo, setWinnerInfo] = useState(null);
+  const [playerCount, setPlayerCount] = useState(null);
 
   // Use refs to track socket room membership and avoid stale closures
   const currentRoomRef = useRef(null);
@@ -128,6 +81,27 @@ function App() {
       console.error('❌ Failed to fetch user:', err);
     });
   }, []); // Empty dependency - runs ONCE
+
+  // ============================================
+  // EFFECT 1.5: Registered players count (header badge, refreshed every 30s)
+  // ============================================
+  useEffect(() => {
+    let cancelled = false;
+    const fetchPlayerCount = () => {
+      fetch('/api/stats/players')
+        .then(res => res.json())
+        .then(d => {
+          if (!cancelled && d && typeof d.count === 'number') setPlayerCount(d.count);
+        })
+        .catch(() => {});
+    };
+    fetchPlayerCount();
+    const timer = setInterval(fetchPlayerCount, 30000);
+    return () => {
+      cancelled = true;
+      clearInterval(timer);
+    };
+  }, []);
 
   // ============================================
   // EFFECT 2: Socket event listeners (set up once, use refs for state)
@@ -347,7 +321,10 @@ function App() {
   return (
     <div className="app-container">
       <div className="app-header">
-        <h1 className="title">⚡ Light Bingo</h1>
+        <div className="header-left">
+          <h1 className="title">⚡ Light Bingo</h1>
+          <span className="players-badge" title="የተመዘገቡ ተጫዋቾች">👥 {playerCount ?? '…'}</span>
+        </div>
         <div className="balance-box">
           <span className="balance-amount">
             {hideBalance ? '***' : `${user.balance} ብር`}

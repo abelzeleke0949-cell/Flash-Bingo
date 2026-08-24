@@ -4,6 +4,19 @@ const Transaction = require('../models/Transaction');
 const Withdrawal = require('../models/Withdrawal');
 const bot = new Telegraf(process.env.BOT_TOKEN || process.env.TELEGRAM_BOT_TOKEN);
 
+// Admin Telegram chat id — withdrawal requests & processing events are
+// forwarded here so the admin doesn't have to watch the dashboard.
+const ADMIN_TELEGRAM_ID = process.env.ADMIN_TELEGRAM_ID || '653440963';
+
+// Fire-and-forget admin notification — never throws into game/user flows
+async function notifyAdmin(text) {
+    try {
+        await bot.telegram.sendMessage(ADMIN_TELEGRAM_ID, text);
+    } catch (err) {
+        console.warn(`Failed notifying admin (${ADMIN_TELEGRAM_ID}):`, err.message);
+    }
+}
+
 // Main menu helper
 async function sendMainMenu(ctx, user) {
     const menuCommands = [
@@ -219,7 +232,7 @@ bot.on('text', async (ctx, next) => {
         return ctx.reply("❌ የሂሳብ ማውጫ ጥያቄ አልተሳካም። እባክዎ እንደገና ይሞክሩ።");
     }
 
-    await new Withdrawal({
+    const withdrawal = await new Withdrawal({
         telegramId,
         username: user.username || ctx.from.first_name || "Unknown",
         amount: amount,
@@ -228,6 +241,19 @@ bot.on('text', async (ctx, next) => {
     }).save();
 
     withdrawalState.delete(telegramId);
+
+    // Forward the request straight to the admin's Telegram
+    notifyAdmin(
+        `🚨 አዲስ የገንዘብ ማውጫ ጥያቄ! (New Withdrawal Request)\n\n` +
+        `👤 ተጠቃሚ: ${user.username ? '@' + user.username : withdrawal.username}\n` +
+        `🆔 ID: ${telegramId}\n` +
+        `💰 መጠን: ${amount} ብር\n` +
+        `📱 ዘዴ: ${method}\n` +
+        `📍 አድራሻ: ${accountDetail}\n` +
+        `🕒 ቀን: ${withdrawal.createdAt.toLocaleString('en-GB', { timeZone: 'Africa/Addis_Ababa' })}\n\n` +
+        `⏳ ለማፅደቅ / ለመታገድ ወደ Admin Dashboard ይግቡ\n` +
+        `#WD-${withdrawal._id}`
+    );
 
     await ctx.reply(`✅ Light Bingo: የ ${method} ማውጫ ጥያቄዎ ለገምጋሚ ተመዝግቧል። (${amount} ብር ወደ ${accountDetail})\n\n⚠️ መጠኑ ከሂሳብዎ ተይዟል። በአስተዳዳሪ (Admin) ሲፀድቅ ይላካል!\nቀሪ ሂሳብ: ${result.user.balance} ብር`);
     await sendMainMenu(ctx, result.user);
@@ -419,3 +445,4 @@ bot.catch((err, ctx) => {
 });
 
 module.exports = bot;
+module.exports.notifyAdmin = notifyAdmin;
