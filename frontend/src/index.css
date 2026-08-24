@@ -98,13 +98,6 @@ body {
   font-size: 11px;
 }
 
-/* Single column on narrow phones — two columns shrink cells below tap size */
-@media (max-width: 520px) {
-  .cards-container.multi-cards {
-    grid-template-columns: 1fr;
-  }
-}
-
 /* Glassmorphism Panel */
 .glass-panel {
   background: var(--surface-color);
