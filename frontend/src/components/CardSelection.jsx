@@ -82,6 +82,14 @@ export default function CardSelection({ gameState, user, roomStake, socket, onBu
     };
   }, [socket, roomStake, user]);
 
+  // Drop the hover preview if the card under the cursor gets reserved by someone else
+  // (disabled buttons no longer fire mouse events, so the popup would otherwise stick)
+  useEffect(() => {
+    if (hoveredCard != null && takenCards.includes(hoveredCard) && !selectedCards.includes(hoveredCard)) {
+      setHoveredCard(null);
+    }
+  }, [takenCards, hoveredCard, selectedCards]);
+
   const handleBuy = async () => {
     if (selectedCards.length === 0) {
       setError("እባክዎ ቢያንስ አንድ ካርድ ይምረጡ!");
@@ -201,7 +209,7 @@ export default function CardSelection({ gameState, user, roomStake, socket, onBu
           return (
             <button
               key={num}
-              onClick={() => { setHoveredCard(null); toggleCard(num); }}
+              onClick={() => toggleCard(num)}
               onMouseEnter={() => setHoveredCard(num)}
               onMouseLeave={() => setHoveredCard(prev => (prev === num ? null : prev))}
               style={{
