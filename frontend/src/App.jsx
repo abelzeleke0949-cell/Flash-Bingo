@@ -71,15 +71,12 @@ function App() {
   const [myCards, setMyCards] = useState([]);
   const [hideBalance, setHideBalance] = useState(false);
   const [winnerInfo, setWinnerInfo] = useState(null);
-  const [bingoClaims, setBingoClaims] = useState([]);
-  
+
   // Use refs to track socket room membership and avoid stale closures
   const currentRoomRef = useRef(null);
   const isInitializedRef = useRef(false);
   const userRef = useRef(null);
   const myCardsRef = useRef([]);
-  const winnerInfoRef = useRef(null);
-  const gameIdRef = useRef(null);
   const gameStateRef = useRef(null);
 
   // ============================================
@@ -139,11 +136,6 @@ function App() {
     console.log('🔌 Setting up socket listeners...');
 
     const handleGameState = (state) => {
-      // A brand-new game starting invalidates any winner cards still on screen
-      if (state?.id && gameIdRef.current && gameIdRef.current !== state.id) {
-        setBingoClaims([]);
-      }
-      if (state?.id) gameIdRef.current = state.id;
       gameStateRef.current = state;
       setGameState(state);
     };
@@ -153,7 +145,6 @@ function App() {
     };
 
     const handleGameEnded = ({ winners }) => {
-      setBingoClaims([]);
       if (winners && winners.length > 0) {
         // Show ALL winners — the pot is split equally among them
         setWinnerInfo({ winners });
@@ -178,18 +169,6 @@ function App() {
       }
     };
 
-    const handleBingoClaimed = (claim) => {
-      // Once final results are on screen, ignore straggler claim broadcasts —
-      // the winner's card is already included in the results modal
-      if (winnerInfoRef.current) return;
-      // Multiple players can bingo simultaneously — stack every claim so
-      // all winners' cards stay visible until final results arrive
-      setBingoClaims(prev => {
-        if (prev.some(c => c.userId === claim.userId && c.cardId === claim.cardId)) return prev;
-        return [...prev, claim];
-      });
-    };
-
     const handleBalanceUpdate = ({ userId, balance }) => {
       if (userId && userId === userRef.current?.telegramId) {
         setUser(prev => prev ? { ...prev, balance } : prev);
@@ -201,7 +180,6 @@ function App() {
     socket.on('gameState', handleGameState);
     socket.on('numberCalled', handleNumberCalled);
     socket.on('gameEnded', handleGameEnded);
-    socket.on('bingoClaimed', handleBingoClaimed);
     socket.on('balanceUpdate', handleBalanceUpdate);
 
     return () => {
@@ -210,7 +188,6 @@ function App() {
       socket.off('gameState', handleGameState);
       socket.off('numberCalled', handleNumberCalled);
       socket.off('gameEnded', handleGameEnded);
-      socket.off('bingoClaimed', handleBingoClaimed);
       socket.off('balanceUpdate', handleBalanceUpdate);
     };
   }, []); // Empty dependency - runs ONCE
@@ -225,10 +202,6 @@ function App() {
   useEffect(() => {
     myCardsRef.current = myCards;
   }, [myCards]);
-
-  useEffect(() => {
-    winnerInfoRef.current = winnerInfo;
-  }, [winnerInfo]);
 
   // ============================================
   // EFFECT 3: Room joining (only when roomStake changes)
@@ -425,42 +398,6 @@ function App() {
           user={user}
           roomStake={roomStake}
         />
-      )}
-
-      {bingoClaims.length > 0 && (
-        <div className="claims-stack">
-          <button
-            onClick={() => setBingoClaims([])}
-            style={{
-              alignSelf: 'flex-end',
-              background: 'rgba(255,215,0,0.15)',
-              border: '1px solid rgba(255,215,0,0.5)',
-              color: '#ffd700',
-              cursor: 'pointer',
-              fontSize: 13,
-              fontWeight: 700,
-              borderRadius: '8px',
-              padding: '4px 10px'
-            }}
-          >
-            ✖ ዝጋ
-          </button>
-          {bingoClaims.map((claim, i) => (
-            <div
-              key={`${claim.userId}-${claim.cardId}-${i}`}
-              className="glass-panel winner-card-panel"
-              style={{ animationDelay: `${i * 120}ms` }}
-            >
-              <div style={{ fontSize: '1.5rem', fontWeight: 900, color: '#ffd700', textShadow: '0 0 15px rgba(255,215,0,0.7)' }}>
-                🏆 {claim.name} — BINGO!
-              </div>
-              <div style={{ fontSize: '0.85rem', color: 'var(--text-muted)', margin: '4px 0 2px' }}>
-                እንዴት እንዳሸነፈ የአሸናፊውን ካርድ ይመልከቱ 👇
-              </div>
-              <WinnerCard winner={claim} />
-            </div>
-          ))}
-        </div>
       )}
 
       {winnerInfo && (
