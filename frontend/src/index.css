@@ -462,11 +462,11 @@ body {
   left: 50%;
   transform: translateX(-50%);
   z-index: 8000;
-  width: min(240px, 76vw);
+  width: min(150px, 46vw);
   background: rgba(5, 13, 26, 0.96);
   border: 1px solid rgba(0, 200, 255, 0.45);
-  border-radius: 12px;
-  padding: 10px;
+  border-radius: 10px;
+  padding: 6px;
   box-shadow: 0 10px 30px rgba(0, 0, 0, 0.65), 0 0 22px rgba(0, 200, 255, 0.25);
   pointer-events: none;
   animation: previewIn 0.15s ease;
@@ -476,6 +476,31 @@ body {
   margin-bottom: 0;
   background: transparent;
   box-shadow: none;
+  max-width: none;
+}
+
+.card-hover-preview .card-header {
+  padding: 4px 6px;
+  font-size: 11px;
+}
+
+.card-hover-preview .bingo-header-row {
+  padding: 3px 3px 1px 3px;
+  font-size: 10px;
+}
+
+.card-hover-preview .bingo-grid {
+  gap: 2px;
+  padding: 3px;
+}
+
+.card-hover-preview .grid-cell {
+  border-radius: 5px;
+  font-size: 9px;
+}
+
+.card-hover-preview .free-cell {
+  font-size: 7px;
 }
 
 /* Live Numbers */

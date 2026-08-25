@@ -5,7 +5,7 @@ const { addBalance } = require('../services/walletService');
 // Short window after the first valid bingo during which simultaneous
 // claims can still join; afterwards the pot is split equally among them
 // and every winner is paid out immediately.
-const SETTLEMENT_WINDOW_MS = 3000;
+const SETTLEMENT_WINDOW_MS = 1200;
 
 const round2 = (n) => Math.round(n * 100) / 100;
 
@@ -188,7 +188,7 @@ class GameEngine {
 
         this.timer = setInterval(async () => {
             await this.callNextNumber();
-        }, 4000); // Call number every 4 seconds
+        }, 3000); // Call number every 3 seconds (standard bingo calling pace)
     }
 
     async callNextNumber() {
