@@ -1,6 +1,7 @@
 const express = require('express');
 const router = express.Router();
 const crypto = require('crypto');
+const { Markup } = require('telegraf');
 const User = require('../models/User');
 const Transaction = require('../models/Transaction');
 const Withdrawal = require('../models/Withdrawal');
@@ -437,37 +438,47 @@ router.post('/broadcast', async (req, res) => {
             return res.status(400).json({ error: 'Message text cannot be empty' });
         }
 
-        const users = await User.find({ telegramId: { $exists: true, $ne: null } }, 'telegramId');
-        
+        const users = await User.find({ telegramId: { $exists: true, $ne: null } }, 'telegramId username phoneNumber');
+
         // Respond immediately - process in background
-        res.json({ 
-            success: true, 
+        res.json({
+            success: true,
             message: `Broadcast started for ${users.length} users`,
             totalTargeted: users.length
         });
-        
+
+        // Same WebApp URL the bot's own /play command uses
+        const webAppUrl = process.env.FRONTEND_URL && process.env.FRONTEND_URL.startsWith('https://')
+            ? process.env.FRONTEND_URL
+            : 'https://lightb.tech';
+        const playKeyboard = Markup.inlineKeyboard([
+            Markup.button.webApp('🎮 Light Bingo ይጫወቱ', webAppUrl)
+        ]);
+
         // Process in background with rate limiting (25 messages/second)
         const BATCH_SIZE = 25;
         const BATCH_DELAY = 1000; // 1 second between batches
-        
+
         let successCount = 0;
         let failCount = 0;
-        
+
         for (let i = 0; i < users.length; i += BATCH_SIZE) {
             const batch = users.slice(i, i + BATCH_SIZE);
-            
-            await Promise.allSettled(batch.map(user => 
-                bot.telegram.sendMessage(user.telegramId, `\n\n${message}`)
+
+            await Promise.allSettled(batch.map(user => {
+                const name = user.username || user.phoneNumber || `Player-${String(user.telegramId).slice(-4)}`;
+                const personalized = `👋 ሰላም ${name}፣\n\n${message}`;
+                return bot.telegram.sendMessage(user.telegramId, personalized, playKeyboard)
                     .then(() => { successCount++; })
-                    .catch(() => { failCount++; })
-            ));
-            
+                    .catch(() => { failCount++; });
+            }));
+
             // Wait between batches to respect Telegram rate limits
             if (i + BATCH_SIZE < users.length) {
                 await new Promise(resolve => setTimeout(resolve, BATCH_DELAY));
             }
         }
-        
+
         console.log(`📢 Broadcast complete: ${successCount} sent, ${failCount} failed`);
         
     } catch (err) {
