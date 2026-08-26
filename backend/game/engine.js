@@ -140,19 +140,33 @@ class GameEngine {
     startCountdown() {
         this.state = 'COUNTDOWN';
         this.countdown = 45; // 45 seconds to buy cards (standardized for all rooms)
-        
+
         console.log(`Starting countdown for game ${this.currentGameId}`);
-        
-        this.timer = setInterval(async () => {
+
+        clearTimeout(this.timer);
+
+        // Self-scheduling timeout instead of setInterval: each tick waits for the
+        // previous tick's DB/emit work to finish before scheduling the next one.
+        // A plain setInterval(async () => ...) would fire again after 1s even if
+        // the DB call from the prior tick was still pending (e.g. slow/laggy Mongo
+        // connection), letting ticks overlap — this raced multiple concurrent
+        // reads of `this.countdown`, could trip the <=0 branch more than once,
+        // and fired startGame() several times for the same game (seen in prod
+        // logs as "Starting game <id>" repeated back-to-back), which reset the
+        // shuffled number pool and leaked duplicate call-number timers — the
+        // root cause of drawn numbers failing to show up reliably for players.
+        const tick = async () => {
             this.countdown--;
-            this.io.to(`room-${this.stake}`).emit('gameState', await this.getGameState());
-            
+            try {
+                this.io.to(`room-${this.stake}`).emit('gameState', await this.getGameState());
+            } catch (err) {
+                console.error('[Countdown] Failed to emit gameState:', err.message);
+            }
+
             if (this.countdown <= 0) {
-                clearInterval(this.timer);
-                
                 const game = await Game.findById(this.currentGameId);
                 const uniquePlayers = new Set(game.cards.map(c => c.ownerId)).size;
-                
+
                 // Require at least 2 unique players to start a multiplayer competition
                 if (uniquePlayers >= 2) {
                     await this.startGame();
@@ -161,17 +175,26 @@ class GameEngine {
                     // Reset countdown so players have more time to join
                     this.startCountdown();
                 }
+                return; // startGame()/startCountdown() now owns this.timer
             }
-        }, 1000);
+
+            this.timer = setTimeout(tick, 1000);
+        };
+        this.timer = setTimeout(tick, 1000);
     }
 
     async startGame() {
+        // Idempotency guard: if startCountdown ever manages to invoke this twice
+        // for the same game (e.g. a slow DB round-trip during the transition),
+        // only the first call should actually start play.
+        if (this.state === 'PLAYING' || this.state === 'SETTLING') return;
+
         console.log(`Starting game ${this.currentGameId}`);
         this.state = 'PLAYING';
         const game = await Game.findById(this.currentGameId);
         game.status = 'active';
         game.startTime = new Date();
-        
+
         // Populate available numbers
         this.availableNumbers = [];
         for (const letter in BINGO_NUMBERS) {
@@ -186,9 +209,17 @@ class GameEngine {
         // and without this emit their cached state stays stuck on 'waiting'
         this.io.to(`room-${this.stake}`).emit('gameState', await this.getGameState());
 
-        this.timer = setInterval(async () => {
+        clearTimeout(this.timer);
+        // Same self-scheduling pattern as the countdown — waits for each
+        // callNextNumber() DB round-trip to finish before queuing the next one,
+        // so slow-DB ticks can never overlap and race on `this.availableNumbers`.
+        const callLoop = async () => {
             await this.callNextNumber();
-        }, 3000); // Call number every 3 seconds (standard bingo calling pace)
+            if (this.state === 'PLAYING') {
+                this.timer = setTimeout(callLoop, 3000); // 3 seconds — standard bingo calling pace
+            }
+        };
+        this.timer = setTimeout(callLoop, 3000);
     }
 
     async callNextNumber() {
@@ -327,7 +358,7 @@ class GameEngine {
         // Freeze the board on the first valid claim: stop calling numbers
         if (this.state === 'PLAYING') {
             this.state = 'SETTLING';
-            clearInterval(this.timer);
+            clearTimeout(this.timer);
             this.timer = null;
         }
 
@@ -456,7 +487,7 @@ class GameEngine {
     }
 
     async endGame() {
-        clearInterval(this.timer);
+        clearTimeout(this.timer);
         clearTimeout(this.settleTimer);
         this.timer = null;
         this.settleTimer = null;
