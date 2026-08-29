@@ -679,3 +679,45 @@ body {
   box-shadow: 0 2px 8px rgba(0, 87, 255, 0.18);
   border: 1px solid rgba(0, 87, 255, 0.2);
 }
+
+/* Network-lost banner — pinned to the top of the screen over whatever view
+   the player is on (lobby, card selection, or mid-game) so a dropped
+   connection is never silent. */
+.network-banner {
+  position: fixed;
+  top: 0;
+  left: 0;
+  right: 0;
+  z-index: 9500;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  padding: 10px 16px;
+  background: linear-gradient(135deg, #c0392b, #922b21);
+  color: #ffffff;
+  font-size: 13px;
+  font-weight: 700;
+  text-align: center;
+  box-shadow: 0 4px 16px rgba(0, 0, 0, 0.35);
+  animation: networkBannerIn 0.25s ease;
+}
+
+.network-banner-spinner {
+  width: 14px;
+  height: 14px;
+  flex-shrink: 0;
+  border: 2px solid rgba(255, 255, 255, 0.4);
+  border-top-color: #ffffff;
+  border-radius: 50%;
+  animation: networkSpin 0.8s linear infinite;
+}
+
+@keyframes networkSpin {
+  to { transform: rotate(360deg); }
+}
+
+@keyframes networkBannerIn {
+  from { transform: translateY(-100%); }
+  to { transform: translateY(0); }
+}

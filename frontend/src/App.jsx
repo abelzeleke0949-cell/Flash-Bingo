@@ -24,6 +24,7 @@ function App() {
   const [hideBalance, setHideBalance] = useState(false);
   const [winnerInfo, setWinnerInfo] = useState(null);
   const [playerCount, setPlayerCount] = useState(null);
+  const [isDisconnected, setIsDisconnected] = useState(false);
   const [theme, setTheme] = useState(() => {
     try { return localStorage.getItem('lightBingoTheme') || 'dark'; } catch { return 'dark'; }
   });
@@ -156,10 +157,20 @@ function App() {
 
     const handleConnect = () => {
       console.log('🔌 Socket connected');
+      setIsDisconnected(false);
       // Re-join room if we were in one
       if (currentRoomRef.current) {
         socket.emit('joinRoom', currentRoomRef.current);
       }
+    };
+
+    // Fires when the connection actually drops (network loss, server restart,
+    // Telegram WebView backgrounding, etc). socket.io keeps retrying on its
+    // own in the background — we just surface that to the player so a silent
+    // stall doesn't look like the app froze mid-game.
+    const handleDisconnect = (reason) => {
+      console.log('🔌 Socket disconnected:', reason);
+      setIsDisconnected(true);
     };
 
     const handleBalanceUpdate = ({ userId, balance }) => {
@@ -170,6 +181,7 @@ function App() {
 
     // Register listeners
     socket.on('connect', handleConnect);
+    socket.on('disconnect', handleDisconnect);
     socket.on('gameState', handleGameState);
     socket.on('numberCalled', handleNumberCalled);
     socket.on('gameEnded', handleGameEnded);
@@ -178,6 +190,7 @@ function App() {
     return () => {
       console.log('🔌 Cleaning up socket listeners...');
       socket.off('connect', handleConnect);
+      socket.off('disconnect', handleDisconnect);
       socket.off('gameState', handleGameState);
       socket.off('numberCalled', handleNumberCalled);
       socket.off('gameEnded', handleGameEnded);
@@ -340,6 +353,13 @@ function App() {
 
   return (
     <div className="app-container">
+      {isDisconnected && (
+        <div className="network-banner">
+          <span className="network-banner-spinner" />
+          ግንኙነት ተቋርጧል... እንደገና በመገናኘት ላይ (Connection lost — reconnecting...)
+        </div>
+      )}
+
       <div className="app-header">
         <div className="header-left">
           <h1 className="title">⚡ Light Bingo</h1>
