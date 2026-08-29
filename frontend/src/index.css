@@ -296,6 +296,11 @@ body {
 
 .card-header {
   background: rgba(0, 20, 60, 0.7);
+  /* Fixed light text — this chip's background stays dark navy in both themes
+     (it doesn't use the theme variables), so its text must not follow
+     var(--text-color), which turns dark in light mode and would otherwise
+     go dark-on-dark and disappear. */
+  color: #eaf6ff;
   display: flex;
   justify-content: space-between;
   align-items: center;
