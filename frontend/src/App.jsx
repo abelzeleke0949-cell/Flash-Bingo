@@ -356,7 +356,7 @@ function App() {
       {isDisconnected && (
         <div className="network-banner">
           <span className="network-banner-spinner" />
-          ግንኙነት ተቋርጧል... እንደገና በመገናኘት ላይ (Connection lost — reconnecting...)
+          ግንኙነት ተቋርጧል (Connection lost)
         </div>
       )}
 
