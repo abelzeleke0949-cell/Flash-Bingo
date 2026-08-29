@@ -13,6 +13,16 @@
   --success-color: #4cd137;
   --chip-bg: rgba(255, 255, 255, 0.1);
   --font-main: 'Inter', -apple-system, sans-serif;
+
+  /* Bingo card family (card body, header strip, cells, popup preview) —
+     dark navy chip with light text by default. */
+  --card-bg: rgba(0, 30, 80, 0.5);
+  --card-header-bg: rgba(0, 20, 60, 0.7);
+  --card-cell-bg: rgba(0, 60, 150, 0.25);
+  --card-text: #eaf6ff;
+  --card-glow: 0 0 10px rgba(255, 255, 255, 0.5);
+  --card-shadow: 0 8px 24px rgba(0, 80, 200, 0.25);
+  --popup-bg: rgba(5, 13, 26, 0.96);
 }
 
 /* Light mode — for players in bright rooms/outdoors where the default
@@ -29,6 +39,17 @@
   --accent-color: #0057ff;
   --success-color: #1f9d3f;
   --chip-bg: rgba(0, 60, 150, 0.08);
+
+  /* White card, blue text — the bingo cards (selection preview, mini popup,
+     and in-play cards) switch to a bright card in light mode instead of
+     staying the dark chip used in dark mode. */
+  --card-bg: #ffffff;
+  --card-header-bg: #eaf3ff;
+  --card-cell-bg: rgba(0, 87, 255, 0.06);
+  --card-text: #0057ff;
+  --card-glow: none;
+  --card-shadow: 0 8px 24px rgba(0, 87, 255, 0.12);
+  --popup-bg: #ffffff;
 }
 
 body {
@@ -182,6 +203,13 @@ body {
   border-radius: 20px;
   border: 1px solid var(--glass-border);
   box-shadow: 0 0 10px rgba(0, 200, 255, 0.1);
+  transition: background 0.3s;
+}
+
+/* Amount/balance card — white card, blue text in light mode */
+[data-theme="light"] .balance-box {
+  background: #ffffff;
+  box-shadow: 0 0 10px rgba(0, 87, 255, 0.1);
 }
 
 .balance-amount {
@@ -255,6 +283,21 @@ body {
   opacity: 0.7;
 }
 
+/* "Back" button — a faint outline chip rather than the solid .btn gradient,
+   so it needs its own background/text pairing per theme instead of .btn's
+   fixed white-on-blue-gradient (which went invisible: white text over a
+   near-transparent chip sitting on the light theme's white panel). */
+.btn.back-btn {
+  background: rgba(255, 255, 255, 0.1);
+  color: var(--text-color);
+  box-shadow: none;
+}
+
+[data-theme="light"] .btn.back-btn {
+  background: rgba(0, 87, 255, 0.08);
+  color: var(--primary-color);
+}
+
 .btn-primary {
   background: linear-gradient(135deg, #00c8ff, #0080ff);
   box-shadow: 0 4px 15px rgba(0, 200, 255, 0.4);
@@ -282,25 +325,23 @@ body {
   justify-content: center;
 }
 
-/* Card Grid */
+/* Card Grid — uses the --card-* variables so the whole bingo card (body,
+   header, cells) switches from a dark chip to a white card with blue text
+   together in light mode, instead of staying permanently dark. */
 .bingo-card {
-  background: rgba(0, 30, 80, 0.5);
+  background: var(--card-bg);
   border: 1px solid var(--glass-border);
   border-radius: 16px;
   overflow: hidden;
   margin: 0 auto 20px auto;
-  box-shadow: 0 8px 24px rgba(0, 80, 200, 0.25);
+  box-shadow: var(--card-shadow);
   width: 100%;
   max-width: 300px; /* Prevent card from growing too massive */
 }
 
 .card-header {
-  background: rgba(0, 20, 60, 0.7);
-  /* Fixed light text — this chip's background stays dark navy in both themes
-     (it doesn't use the theme variables), so its text must not follow
-     var(--text-color), which turns dark in light mode and would otherwise
-     go dark-on-dark and disappear. */
-  color: #eaf6ff;
+  background: var(--card-header-bg);
+  color: var(--card-text);
   display: flex;
   justify-content: space-between;
   align-items: center;
@@ -348,11 +389,11 @@ body {
   grid-template-columns: repeat(5, minmax(0, 1fr));
   text-align: center;
   font-weight: 900;
-  color: var(--primary-color);
+  color: var(--card-text);
   padding: 6px 6px 2px 6px;
   font-size: 16px;
   letter-spacing: 1px;
-  text-shadow: 0 0 10px var(--primary-glow);
+  text-shadow: var(--card-glow);
 }
 
 .grid-cell {
@@ -360,8 +401,8 @@ body {
   display: flex;
   align-items: center;
   justify-content: center;
-  background: rgba(0, 60, 150, 0.25);
-  border: 1px solid rgba(0, 180, 255, 0.15);
+  background: var(--card-cell-bg);
+  border: 1px solid var(--glass-border);
   border-radius: 10px;
   font-weight: 800;
   font-size: 16px;
@@ -372,7 +413,7 @@ body {
   -webkit-user-select: none;
   -webkit-tap-highlight-color: transparent;
   touch-action: manipulation;
-  color: #cce8ff;
+  color: var(--card-text);
 }
 
 .free-cell {
@@ -523,11 +564,11 @@ body {
   transform: translateX(-50%);
   z-index: 8000;
   width: min(150px, 46vw);
-  background: rgba(5, 13, 26, 0.96);
-  border: 1px solid rgba(0, 200, 255, 0.45);
+  background: var(--popup-bg);
+  border: 1px solid var(--glass-border);
   border-radius: 10px;
   padding: 6px;
-  box-shadow: 0 10px 30px rgba(0, 0, 0, 0.65), 0 0 22px rgba(0, 200, 255, 0.25);
+  box-shadow: 0 10px 30px rgba(0, 0, 0, 0.35), 0 0 22px rgba(0, 200, 255, 0.25);
   pointer-events: none;
   animation: previewIn 0.15s ease;
 }
@@ -613,4 +654,28 @@ body {
   margin-bottom: 15px;
   font-size: 14px;
   color: var(--text-muted);
+}
+
+/* Exit ("✖") button on the game room top bar */
+.exit-btn {
+  background: none;
+  border: none;
+  color: var(--text-color);
+  cursor: pointer;
+  font-size: 18px;
+  padding: 4px;
+  transition: background 0.2s, color 0.2s;
+}
+
+[data-theme="light"] .exit-btn {
+  background: #ffffff;
+  color: #0057ff;
+  width: 30px;
+  height: 30px;
+  border-radius: 50%;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  box-shadow: 0 2px 8px rgba(0, 87, 255, 0.18);
+  border: 1px solid rgba(0, 87, 255, 0.2);
 }

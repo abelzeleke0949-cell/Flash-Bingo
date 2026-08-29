@@ -102,7 +102,7 @@ export default function GameRoom({ gameState, isPlay, myCards, onMarkNumber, onC
             </span>
           </span>
         )}
-        <button onClick={onClose} style={{ background: 'none', border: 'none', color: 'var(--text-color)', cursor: 'pointer', fontSize: 18, marginLeft: 'auto' }}>✖</button>
+        <button onClick={onClose} className="exit-btn" style={{ marginLeft: 'auto' }}>✖</button>
       </div>
 
       {!isPlay && (
@@ -249,7 +249,7 @@ export default function GameRoom({ gameState, isPlay, myCards, onMarkNumber, onC
 
               <div className="bingo-header-row">
                 {['B', 'I', 'N', 'G', 'O'].map(l => (
-                  <div key={l} style={{ color: '#ffffff', textShadow: '0 0 10px rgba(255,255,255,0.5)' }}>{l}</div>
+                  <div key={l}>{l}</div>
                 ))}
               </div>
 
@@ -279,7 +279,7 @@ export default function GameRoom({ gameState, isPlay, myCards, onMarkNumber, onC
                       }}
                       style={{ cursor: isReadyToMark ? 'pointer' : 'default', touchAction: 'manipulation' }}
                     >
-                      {num === 'FREE' ? 'FREE' : <span><span style={{ color: '#ffffff' }}>{numPart}</span></span>}
+                      {num === 'FREE' ? 'FREE' : numPart}
                     </div>
                   );
                 })}

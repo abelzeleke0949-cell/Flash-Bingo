@@ -5,7 +5,7 @@ export default function Lobby({ gameState, roomStake, onWatch, onPlay, onBack })
     <div className="glass-panel">
       <div className="lobby-status">
       <div style={{ display: 'flex', justifyContent: 'flex-start', marginBottom: '10px' }}>
-        <button onClick={onBack} className="btn" style={{ background: 'rgba(255,255,255,0.1)', border: '1px solid var(--glass-border)', padding: '8px 16px', fontSize: '14px' }}>
+        <button onClick={onBack} className="btn back-btn" style={{ border: '1px solid var(--glass-border)', padding: '8px 16px', fontSize: '14px' }}>
           &#8592; ወደ ኋላ ተመለስ (Back)
         </button>
       </div>
