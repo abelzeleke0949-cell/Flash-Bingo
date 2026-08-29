@@ -440,8 +440,11 @@ function App() {
         }}>
           {/* This celebration screen keeps its dark styling in both themes — its
               light-on-dark text (e.g. #cce8ff) is only readable against a dark
-              panel, and a full-bleed dark backdrop already covers the page. */}
-          <div className="glass-panel" style={{ textAlign: 'center', maxWidth: 400, width: '90%', padding: '30px', background: 'rgba(6, 16, 36, 0.94)', border: '1px solid rgba(0,200,255,0.4)', boxShadow: '0 0 40px rgba(0,200,255,0.3)', maxHeight: '92vh', overflowY: 'auto' }}>
+              panel, and a full-bleed dark backdrop already covers the page.
+              color is pinned here too so plain text (winner name/amount below,
+              which sets no color of its own) doesn't inherit var(--text-color)
+              and go dark-on-dark in light mode. */}
+          <div className="glass-panel" style={{ textAlign: 'center', maxWidth: 400, width: '90%', padding: '30px', background: 'rgba(6, 16, 36, 0.94)', color: '#eaf6ff', border: '1px solid rgba(0,200,255,0.4)', boxShadow: '0 0 40px rgba(0,200,255,0.3)', maxHeight: '92vh', overflowY: 'auto' }}>
             <div style={{ fontSize: '3rem', marginBottom: '8px', filter: 'drop-shadow(0 0 20px rgba(0,200,255,0.8))' }}>⚡</div>
             <h1 style={{ color: 'var(--primary-color)', fontSize: '3rem', margin: '0 0 10px 0', textShadow: '0 0 20px rgba(0,200,255,0.7)' }}>BINGO!</h1>
             <h2 style={{ marginBottom: 16, color: '#cce8ff' }}>Light Bingo - ጨዋታው አልቋል</h2>
