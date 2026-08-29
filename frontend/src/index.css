@@ -11,7 +11,24 @@
   --text-muted: #7ab8d4;
   --accent-color: #0057ff;
   --success-color: #4cd137;
+  --chip-bg: rgba(255, 255, 255, 0.1);
   --font-main: 'Inter', -apple-system, sans-serif;
+}
+
+/* Light mode — for players in bright rooms/outdoors where the default
+   dark theme is hard to read on a glare-y screen. */
+[data-theme="light"] {
+  --primary-color: #0072d6;
+  --primary-glow: rgba(0, 114, 214, 0.35);
+  --primary-dim: rgba(0, 114, 214, 0.12);
+  --bg-color: #eef5fc;
+  --surface-color: rgba(255, 255, 255, 0.78);
+  --glass-border: rgba(0, 90, 180, 0.2);
+  --text-color: #0b1f33;
+  --text-muted: #4d6a86;
+  --accent-color: #0057ff;
+  --success-color: #1f9d3f;
+  --chip-bg: rgba(0, 60, 150, 0.08);
 }
 
 body {
@@ -26,6 +43,14 @@ body {
     radial-gradient(circle at 50% 50%, rgba(0, 30, 80, 0.9) 0%, var(--bg-color) 100%);
   min-height: 100vh;
   overflow-x: hidden;
+  transition: background-color 0.3s ease, color 0.3s ease;
+}
+
+[data-theme="light"] body {
+  background-image:
+    radial-gradient(ellipse at top left, rgba(0, 130, 255, 0.14) 0%, transparent 55%),
+    radial-gradient(ellipse at bottom right, rgba(0, 160, 255, 0.12) 0%, transparent 55%),
+    radial-gradient(circle at 50% 50%, rgba(255, 255, 255, 0.6) 0%, var(--bg-color) 100%);
 }
 
 * {
@@ -173,6 +198,36 @@ body {
 
 .eye-toggle:hover {
   opacity: 1;
+}
+
+/* Light/Dark mode toggle */
+.theme-toggle-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 34px;
+  height: 34px;
+  flex-shrink: 0;
+  background: rgba(0, 30, 80, 0.6);
+  border: 1px solid var(--glass-border);
+  border-radius: 50%;
+  font-size: 16px;
+  cursor: pointer;
+  box-shadow: 0 0 10px rgba(0, 200, 255, 0.08);
+  transition: transform 0.2s, box-shadow 0.2s, background 0.3s;
+}
+
+[data-theme="light"] .theme-toggle-btn {
+  background: rgba(255, 255, 255, 0.7);
+}
+
+.theme-toggle-btn:hover {
+  transform: scale(1.08);
+  box-shadow: 0 0 14px rgba(0, 200, 255, 0.25);
+}
+
+.theme-toggle-btn:active {
+  transform: scale(0.92);
 }
 
 /* Buttons */

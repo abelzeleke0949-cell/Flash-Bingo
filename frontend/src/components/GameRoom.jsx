@@ -94,7 +94,7 @@ export default function GameRoom({ gameState, isPlay, myCards, onMarkNumber, onC
         <span>ደራሽ: {gameState.totalStake} ብር</span>
         {!isPlay && currentNumber && (
           <span style={{ display: 'inline-flex', alignItems: 'baseline', gap: '2px', marginLeft: 8 }}>
-            <span style={{ color: '#ffffff', fontWeight: 900, fontSize: 22 }}>
+            <span style={{ color: 'var(--text-color)', fontWeight: 900, fontSize: 22 }}>
               {parseNumber(currentNumber).letter}
             </span>
             <span style={{ color: '#ff3b3b', fontWeight: 900, fontSize: 22, textShadow: '0 0 10px rgba(255,60,60,0.5)' }}>
@@ -102,11 +102,11 @@ export default function GameRoom({ gameState, isPlay, myCards, onMarkNumber, onC
             </span>
           </span>
         )}
-        <button onClick={onClose} style={{ background: 'none', border: 'none', color: 'white', cursor: 'pointer', fontSize: 18, marginLeft: 'auto' }}>✖</button>
+        <button onClick={onClose} style={{ background: 'none', border: 'none', color: 'var(--text-color)', cursor: 'pointer', fontSize: 18, marginLeft: 'auto' }}>✖</button>
       </div>
 
       {!isPlay && (
-        <div style={{ textAlign: 'center', margin: '8px 0 10px 0', color: '#ffffff', fontWeight: 600 }}>
+        <div style={{ textAlign: 'center', margin: '8px 0 10px 0', color: 'var(--text-color)', fontWeight: 600 }}>
           <small>ተመልካች ሁነታ — ቁጥሮች ሲጠሩ ይከታተሉ</small>
         </div>
       )}
@@ -124,7 +124,7 @@ export default function GameRoom({ gameState, isPlay, myCards, onMarkNumber, onC
                 <span style={{
                   fontSize: isPlay ? '72px' : '36px',
                   fontWeight: '900',
-                  color: '#ffffff',
+                  color: 'var(--text-color)',
                   textShadow: '0 0 20px rgba(255,255,255,0.6)',
                   letterSpacing: '-2px'
                 }}>

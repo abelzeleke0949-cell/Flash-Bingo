@@ -425,6 +425,12 @@ class GameEngine {
         if (!game) return;
         this.state = 'IDLE';
 
+        // Immediately tell clients the round is over — otherwise their gameState
+        // stays stale at state:'PLAYING' until the next countdown tick, which made
+        // the Lobby keep showing the "Watch" button (and hid the "preparing next
+        // round" message) for the whole gap between rounds.
+        this.io.to(`room-${this.stake}`).emit('gameState', await this.getGameState());
+
         // Commission is locked at exactly 20% of the stake; the rest is split
         const { commission, pool } = computeCommission(game.totalStake);
         const winnerCount = Math.max(1, game.winners.length);
@@ -446,10 +452,10 @@ class GameEngine {
         await this.creditWinners();
         await this.emitResults();
 
-        // Wait a few seconds, then start a new game
+        // Brief pause so the winner announcement is visible, then start the next round
         setTimeout(() => {
             this.setup();
-        }, 10000);
+        }, 3000);
     }
 
     async cancelAndRefund(gameId, userId, stake) {
@@ -497,6 +503,10 @@ class GameEngine {
         game.status = 'finished';
         await game.save();
 
+        // Immediately tell clients the round is over — see the matching comment
+        // in finalizeSettlement() for why this can't wait for the next tick.
+        this.io.to(`room-${this.stake}`).emit('gameState', await this.getGameState());
+
         // Emit winner info (with the winning card + marked numbers) and updated balance for the frontend
         const winnersData = game.winners.map(w => this.buildWinnerPayload(w, game));
         // Attach each winner's fresh balance from DB
@@ -507,10 +517,10 @@ class GameEngine {
 
         this.io.to(`room-${this.stake}`).emit('gameEnded', { winners: winnersData });
 
-        // Wait a few seconds, then start a new game
+        // Brief pause so the winner announcement is visible, then start the next round
         setTimeout(() => {
             this.setup();
-        }, 10000);
+        }, 3000);
     }
 
     async reserveCard(cardId, userId) {

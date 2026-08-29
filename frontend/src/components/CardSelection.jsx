@@ -192,8 +192,8 @@ export default function CardSelection({ gameState, user, roomStake, socket, onBu
           // It's truly 'taken' (unavailable) only if the server says it's taken AND we haven't selected it ourselves locally
           const isUnavailable = takenCards.includes(num) && !isSelected;
           
-          let bg = 'rgba(255,255,255,0.1)';
-          let color = 'white';
+          let bg = 'var(--chip-bg)';
+          let color = 'var(--text-color)';
           
           if (isUnavailable) {
             bg = '#ff3b3b';
