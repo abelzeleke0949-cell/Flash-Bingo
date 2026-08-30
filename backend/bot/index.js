@@ -294,12 +294,20 @@ bot.hears(/^\/balance|Balance 💳/i, async (ctx) => {
     }
 
     const { realWallet, bonusBalance } = await walletService.getWithdrawableAmount(telegramId);
-    let msg = `⚡ Light Bingo - የእርስዎ ቀሪ ሂሳብ: ${user.balance} ብር ነው`;
+
+    // Always show the three numbers separately (real / bonus / total) so
+    // players never see one confusing lump sum — they can always see exactly
+    // what's cashable now vs. what needs a deposit to unlock.
+    let msg = `⚡ Light Bingo - የሂሳብ ዝርዝር (Balance)\n\n` +
+        `💵 እውነተኛ ገንዘብ (ማውጣት የሚችሉት): ${round2(realWallet)} ብር\n` +
+        `🎁 የቦነስ ገንዘብ (ገና ማውጣት የማይቻል): ${round2(bonusBalance)} ብር\n` +
+        `━━━━━━━━━━━━━\n` +
+        `💰 ጠቅላላ ሂሳብ (Total): ${round2(user.balance)} ብር`;
+
     if (bonusBalance > 0) {
-        msg += `\n\n💵 ማውጣት የሚችሉት (እውነተኛ ገቢ): ${round2(realWallet)} ብር` +
-               `\n🎁 የቦነስ/የጨዋታ ትርፍ ገቢ (ገና ማውጣት አይቻልም): ${round2(bonusBalance)} ብር` +
-               `\n\nይህን ገንዘብ ለማውጣት እባክዎ መጀመሪያ ገንዘብ ያስገቡ (/deposit)።`;
+        msg += `\n\nየቦነስ ገንዘብን ለማውጣት እባክዎ መጀመሪያ ገንዘብ ያስገቡ (/deposit)።`;
     }
+
     await ctx.reply(msg);
 });
 
