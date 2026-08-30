@@ -158,8 +158,6 @@ export default function GameRoom({ gameState, isPlay, myCards, onMarkNumber, onC
                 flexWrap: 'wrap',
                 gap: '6px',
                 justifyContent: 'center',
-                height: '80px',
-                overflowY: 'auto',
                 padding: '4px'
               }}>
                 {allCalledReversed.map((n, i) => {
@@ -299,7 +297,7 @@ export default function GameRoom({ gameState, isPlay, myCards, onMarkNumber, onC
                 color: LETTER_COLORS[letter],
                 textShadow: `0 0 12px ${LETTER_COLORS[letter]}80`,
                 padding: '12px 0',
-                background: 'rgba(0,0,0,0.3)',
+                background: 'var(--card-header-bg)',
                 borderRadius: '10px 10px 0 0',
                 borderBottom: `2px solid ${LETTER_COLORS[letter]}60`
               }}>
@@ -312,7 +310,7 @@ export default function GameRoom({ gameState, isPlay, myCards, onMarkNumber, onC
                 flex: 1,
                 overflowY: 'auto',
                 padding: '8px 4px',
-                background: 'rgba(0,10,30,0.5)',
+                background: 'var(--card-bg)',
                 borderRadius: '0 0 10px 10px'
               }}>
                 {allBingoColumns[letter].map(num => {
@@ -325,9 +323,9 @@ export default function GameRoom({ gameState, isPlay, myCards, onMarkNumber, onC
                       fontWeight: '700',
                       fontSize: '15px',
                       transition: 'all 0.3s',
-                      background: isDrawn ? `${LETTER_COLORS[letter]}30` : 'rgba(255,255,255,0.04)',
+                      background: isDrawn ? `${LETTER_COLORS[letter]}30` : 'var(--card-cell-bg)',
                       border: isDrawn ? `1px solid ${LETTER_COLORS[letter]}90` : '1px solid transparent',
-                      color: isDrawn ? '#fff' : 'rgba(255,255,255,0.5)',
+                      color: isDrawn ? 'var(--text-color)' : 'var(--text-muted)',
                       textShadow: isDrawn ? `0 0 8px ${LETTER_COLORS[letter]}` : 'none',
                       flexShrink: 0
                     }}>

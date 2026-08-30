@@ -21,7 +21,6 @@
   --card-cell-bg: rgba(0, 60, 150, 0.25);
   --card-text: #eaf6ff;
   --card-glow: 0 0 10px rgba(255, 255, 255, 0.5);
-  --card-shadow: 0 8px 24px rgba(0, 80, 200, 0.25);
   --popup-bg: rgba(5, 13, 26, 0.96);
 }
 
@@ -48,7 +47,6 @@
   --card-cell-bg: rgba(0, 87, 255, 0.06);
   --card-text: #0057ff;
   --card-glow: none;
-  --card-shadow: 0 8px 24px rgba(0, 87, 255, 0.12);
   --popup-bg: #ffffff;
 }
 
@@ -334,7 +332,6 @@ body {
   border-radius: 16px;
   overflow: hidden;
   margin: 0 auto 20px auto;
-  box-shadow: var(--card-shadow);
   width: 100%;
   max-width: 300px; /* Prevent card from growing too massive */
 }
@@ -408,7 +405,6 @@ body {
   font-size: 16px;
   cursor: pointer;
   transition: all 0.2s cubic-bezier(0.175, 0.885, 0.32, 1.275);
-  box-shadow: 0 2px 6px rgba(0,0,0,0.3);
   user-select: none;
   -webkit-user-select: none;
   -webkit-tap-highlight-color: transparent;
@@ -425,7 +421,6 @@ body {
   background: linear-gradient(135deg, #00c8ff, #0057ff);
   color: white;
   transform: scale(0.96);
-  box-shadow: inset 0 2px 6px rgba(0,0,0,0.4), 0 0 10px rgba(0, 200, 255, 0.4);
   border-color: transparent;
 }
 
