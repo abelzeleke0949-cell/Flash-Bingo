@@ -148,6 +148,31 @@ export default function App() {
     }
   };
 
+  // For historical adjustments made before real deposits were tracked
+  // separately — raises totalDeposited (their withdrawal cap) without
+  // touching balance, since balance was already credited back then.
+  const handleMarkDeposited = async (user) => {
+    const amount = prompt(
+      `How much of ${user.username || user.telegramId}'s current balance (${user.balance} ETB) should count as a real, withdrawable deposit?\n\nThis does NOT change their balance — it only raises how much they're allowed to withdraw.`
+    );
+    if (amount === null) return; // cancelled
+    const num = Number(amount);
+    if (!amount || isNaN(num) || num <= 0) {
+      alert('❌ Enter a valid positive amount.');
+      return;
+    }
+    try {
+      await apiFetch('/user/mark-deposited', {
+        method: 'POST',
+        body: JSON.stringify({ telegramId: user.telegramId, amount: num })
+      });
+      loadTabData('players');
+      alert(`✅ Marked ${num} ETB as a real deposit for ${user.username || user.telegramId}.`);
+    } catch (err) {
+      alert(`❌ Error: ${err.message}`);
+    }
+  };
+
   const handleWithdrawalAction = async (id, action) => {
     const reason = action === 'reject' ? prompt('Enter rejection reason for user:') : null;
     if (action === 'reject' && reason === null) return; // cancelled
@@ -365,6 +390,7 @@ export default function App() {
                     <th>Username / Name</th>
                     <th>Phone Number</th>
                     <th>Current Balance</th>
+                    <th>Total Deposited (Real)</th>
                     <th>Referred Users</th>
                     <th>Actions</th>
                   </tr>
@@ -376,20 +402,29 @@ export default function App() {
                       <td style={{ fontWeight: 600 }}>{u.username || 'Unknown'}</td>
                       <td>{u.phoneNumber || <span style={{ color: 'var(--text-muted)' }}>Not shared</span>}</td>
                       <td><span className="badge badge-success" style={{ fontSize: '0.9rem' }}>{u.balance} ETB</span></td>
+                      <td><span className="badge badge-info" style={{ fontSize: '0.9rem' }}>{u.totalDeposited || 0} ETB</span></td>
                       <td>{u.referralCount || 0} users</td>
-                      <td>
-                        <button 
-                          className="btn-ghost" 
+                      <td style={{ display: 'flex', gap: '8px', flexWrap: 'wrap' }}>
+                        <button
+                          className="btn-ghost"
                           style={{ border: '1px solid var(--accent-primary)', color: 'var(--accent-primary)' }}
                           onClick={() => { setSelectedUser(u); setModalOpen(true); }}
                         >
                           ⚖️ Adjust Balance (+/-)
                         </button>
+                        <button
+                          className="btn-ghost"
+                          style={{ border: '1px solid var(--emerald)', color: 'var(--emerald)' }}
+                          onClick={() => handleMarkDeposited(u)}
+                          title="Retroactively count part of their existing balance as a real, withdrawable deposit — for adjustments made before this was tracked automatically"
+                        >
+                          ✅ Mark as Real Deposit
+                        </button>
                       </td>
                     </tr>
                   ))}
                   {users.length === 0 && (
-                    <tr><td colSpan="6" style={{ textAlign: 'center', padding: '32px', color: 'var(--text-muted)' }}>No players found matching your search.</td></tr>
+                    <tr><td colSpan="7" style={{ textAlign: 'center', padding: '32px', color: 'var(--text-muted)' }}>No players found matching your search.</td></tr>
                   )}
                 </tbody>
               </table>
@@ -423,6 +458,7 @@ export default function App() {
                       {w.status === 'pending' && <span className="badge badge-pending">⏳ Pending Review</span>}
                       {w.status === 'approved' && <span className="badge badge-success">✅ Approved</span>}
                       {w.status === 'rejected' && <span className="badge badge-danger">❌ Rejected</span>}
+                      {w.status === 'cancelled' && <span className="badge" style={{ background: 'rgba(255,255,255,0.1)', color: 'var(--text-secondary)' }}>↩️ Cancelled by Player</span>}
                     </td>
                     <td style={{ fontSize: '0.85rem', color: 'var(--text-secondary)' }}>{new Date(w.createdAt).toLocaleString()}</td>
                     <td>
@@ -431,6 +467,8 @@ export default function App() {
                           <button className="btn-success" onClick={() => handleWithdrawalAction(w._id, 'approve')}>✅ Approve & Send</button>
                           <button className="btn-danger" onClick={() => handleWithdrawalAction(w._id, 'reject')}>❌ Reject</button>
                         </div>
+                      ) : w.status === 'cancelled' ? (
+                        <span style={{ color: 'var(--text-muted)', fontSize: '0.85rem' }}>Player cancelled it themselves — no action needed</span>
                       ) : (
                         <span style={{ color: 'var(--text-muted)', fontSize: '0.85rem' }}>Processed on {new Date(w.processedAt || w.createdAt).toLocaleDateString()}</span>
                       )}

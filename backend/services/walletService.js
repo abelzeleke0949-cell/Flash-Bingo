@@ -117,6 +117,34 @@ async function getWithdrawableAmount(telegramId) {
 }
 
 /**
+ * Retroactively mark part of a user's EXISTING balance as a real deposit,
+ * without changing balance itself. For historical admin balance adjustments
+ * made before creditDeposit() existed — there's no Transaction record to
+ * backfill those from, so this lets an admin manually correct a specific
+ * customer's withdrawal cap after the fact.
+ * @param {string} telegramId - User's Telegram ID
+ * @param {number} amount - Amount to retroactively count as deposited
+ * @returns {Promise<{success: boolean, user?: object, error?: string}>}
+ */
+async function markAsDeposited(telegramId, amount) {
+    if (amount <= 0) {
+        return { success: false, error: 'Invalid amount' };
+    }
+
+    const user = await User.findOneAndUpdate(
+        { telegramId: String(telegramId) },
+        { $inc: { totalDeposited: amount } },
+        { returnDocument: 'after', upsert: false }
+    );
+
+    if (!user) {
+        return { success: false, error: 'User not found' };
+    }
+
+    return { success: true, user };
+}
+
+/**
  * Freeze balance for withdrawal (move from balance to frozenBalance)
  * @param {string} telegramId - User's Telegram ID
  * @param {number} amount - Amount to freeze
@@ -236,6 +264,7 @@ module.exports = {
     deductBalance,
     addBalance,
     creditDeposit,
+    markAsDeposited,
     getWithdrawableAmount,
     freezeBalance,
     unfreezeBalance,

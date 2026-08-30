@@ -271,8 +271,45 @@ bot.on('text', async (ctx, next) => {
         `#WD-${withdrawal._id}`
     );
 
-    await ctx.reply(`✅ Light Bingo: የ ${method} ማውጫ ጥያቄዎ ለገምጋሚ ተመዝግቧል። (${amount} ብር ወደ ${accountDetail})\n\n⚠️ መጠኑ ከሂሳብዎ ተይዟል። በአስተዳዳሪ (Admin) ሲፀድቅ ይላካል!\nቀሪ ሂሳብ: ${result.user.balance} ብር`);
+    await ctx.reply(
+        `✅ Light Bingo: የ ${method} ማውጫ ጥያቄዎ ለገምጋሚ ተመዝግቧል። (${amount} ብር ወደ ${accountDetail})\n\n⚠️ መጠኑ ከሂሳብዎ ተይዟል። በአስተዳዳሪ (Admin) ሲፀድቅ ይላካል!\nቀሪ ሂሳብ: ${result.user.balance} ብር`,
+        Markup.inlineKeyboard([
+            Markup.button.callback("❌ ጥያቄውን ሰርዝ (Cancel Request)", `cancel_wd_${withdrawal._id}`)
+        ])
+    );
     await sendMainMenu(ctx, result.user);
+});
+
+// Player-initiated cancellation of their own still-pending withdrawal —
+// unfreezes the held funds back to balance. Only works while status is
+// still 'pending'; once an admin approves/rejects it, this becomes a no-op
+// so a stale cancel button can't undo an already-processed request.
+bot.action(/^cancel_wd_(.+)$/, async (ctx) => {
+    const withdrawalId = ctx.match[1];
+    const telegramId = ctx.from.id.toString();
+
+    const withdrawal = await Withdrawal.findOne({ _id: withdrawalId, telegramId });
+    if (!withdrawal) {
+        return ctx.answerCbQuery("ጥያቄው አልተገኘም።", { show_alert: true });
+    }
+    if (withdrawal.status !== 'pending') {
+        return ctx.answerCbQuery("ይህ ጥያቄ ቀደም ብሎ ተስተናግዷል፣ መሰረዝ አይቻልም።", { show_alert: true });
+    }
+
+    const walletResult = await walletService.unfreezeBalance(telegramId, withdrawal.amount);
+    if (!walletResult.success) {
+        return ctx.answerCbQuery("መሰረዝ አልተቻለም። እባክዎ ደጋግመው ይሞክሩ ወይም ድጋፍ ያግኙ።", { show_alert: true });
+    }
+
+    withdrawal.status = 'cancelled';
+    withdrawal.adminComment = 'Cancelled by player';
+    withdrawal.processedAt = new Date();
+    await withdrawal.save();
+
+    notifyAdmin(`↩️ #WD-${withdrawal._id} በተጠቃሚው ተሰርዟል (CANCELLED BY PLAYER) — ${withdrawal.amount} ብር ወደ ${withdrawal.telegramId} ተመልሷል`);
+
+    await ctx.answerCbQuery("✅ ጥያቄው ተሰርዟል!");
+    await ctx.editMessageText(`↩️ ጥያቄው ተሰርዟል። ${withdrawal.amount} ብር ወደ ሂሳብዎ ተመልሷል።\nቀሪ ሂሳብ: ${walletResult.user.balance} ብር`);
 });
 
 // Play and Balance commands
@@ -334,12 +371,27 @@ bot.hears(/^\/history|History 📜/i, async (ctx) => {
     if (withdrawals.length > 0) {
         report += "💸 የቅርብ ጊዜ የማውጣት ጥያቄዎች (Recent Withdrawals):\n";
         withdrawals.forEach((w, i) => {
-            const statusAm = w.status === 'approved' ? 'የፀደቀ' : (w.status === 'rejected' ? 'ውድቅ የሆነ' : 'በሂደት ላይ (Pending)');
+            const statusAm = w.status === 'approved' ? 'የፀደቀ'
+                : w.status === 'rejected' ? 'ውድቅ የሆነ'
+                : w.status === 'cancelled' ? 'በተጠቃሚው የተሰረዘ'
+                : 'በሂደት ላይ (Pending)';
             report += `${i + 1}. -${w.amount} ብር | ${w.method} (${w.accountDetail}) - [${statusAm}]\n`;
         });
     }
 
     await ctx.reply(report);
+
+    // Offer a cancel button for any still-pending withdrawal, in case the
+    // player navigated away from the original confirmation message.
+    const pendingWithdrawals = withdrawals.filter(w => w.status === 'pending');
+    for (const w of pendingWithdrawals) {
+        await ctx.reply(
+            `⏳ በሂደት ላይ: ${w.amount} ብር (${w.method})`,
+            Markup.inlineKeyboard([
+                Markup.button.callback("❌ ጥያቄውን ሰርዝ (Cancel Request)", `cancel_wd_${w._id}`)
+            ])
+        );
+    }
 });
 
 // Invite / Referral Command

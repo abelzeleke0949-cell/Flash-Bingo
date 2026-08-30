@@ -168,6 +168,30 @@ router.post('/user/balance', async (req, res) => {
     }
 });
 
+// Retroactively mark part of a user's EXISTING balance as a real deposit —
+// does NOT change their balance, only raises totalDeposited (their
+// withdrawal cap). For historical admin adjustments made before creditDeposit
+// existed, where there's no Transaction record to backfill from.
+router.post('/user/mark-deposited', async (req, res) => {
+    try {
+        const { telegramId, amount } = req.body;
+
+        if (!telegramId || amount === undefined || isNaN(amount) || Number(amount) <= 0) {
+            return res.status(400).json({ error: 'Invalid telegramId or amount' });
+        }
+
+        const result = await walletService.markAsDeposited(telegramId, Number(amount));
+
+        if (!result.success) {
+            return res.status(400).json({ error: result.error });
+        }
+
+        res.json({ success: true, user: result.user });
+    } catch (err) {
+        res.status(500).json({ error: err.message });
+    }
+});
+
 // ============================================
 // WITHDRAWAL MANAGEMENT
 // ============================================
