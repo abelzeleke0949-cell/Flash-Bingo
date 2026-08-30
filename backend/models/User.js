@@ -6,6 +6,10 @@ const userSchema = new mongoose.Schema({
     phoneNumber: { type: String },
     balance: { type: Number, default: 0 },
     frozenBalance: { type: Number, default: 0 }, // Amount locked for pending withdrawals
+    // Lifetime sum of real money deposited (SMS auto-claims + admin top-ups).
+    // Never decreases — used only to cap how much of `balance` (which also
+    // mixes in bonuses/winnings) is actually withdrawable. See walletService.creditDeposit().
+    totalDeposited: { type: Number, default: 0 },
     referredBy: { type: String }, // Telegram ID of referrer
     referralCount: { type: Number, default: 0 },
     rewardsClaimedCount: { type: Number, default: 0 },

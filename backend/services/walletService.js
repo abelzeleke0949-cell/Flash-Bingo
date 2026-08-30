@@ -4,7 +4,14 @@
  */
 
 const User = require('../models/User');
+const Withdrawal = require('../models/Withdrawal');
 const mongoose = require('mongoose');
+
+// Max a player can withdraw purely from bonus/referral winnings before
+// making a real deposit — blocks the "10 birr welcome bonus farmed into
+// 150+ birr via wins, then withdrawn" abuse case while still letting small
+// genuine wins be cashed out.
+const BONUS_WITHDRAWAL_ALLOWANCE = 30;
 
 /**
  * Atomically deduct balance from user account
@@ -53,6 +60,60 @@ async function addBalance(telegramId, amount) {
     }
 
     return { success: true, user };
+}
+
+/**
+ * Atomically add balance from a REAL deposit (SMS auto-claim or an admin
+ * top-up covering a verified deposit). Unlike addBalance(), this also bumps
+ * totalDeposited, which raises how much the player can withdraw. Never use
+ * this for game winnings, welcome bonuses, or referral rewards — those must
+ * NOT count as deposits, or the withdrawal cap becomes meaningless.
+ * @param {string} telegramId - User's Telegram ID
+ * @param {number} amount - Amount deposited
+ * @returns {Promise<{success: boolean, user?: object, error?: string}>}
+ */
+async function creditDeposit(telegramId, amount) {
+    if (amount <= 0) {
+        return { success: false, error: 'Invalid amount' };
+    }
+
+    const user = await User.findOneAndUpdate(
+        { telegramId: String(telegramId) },
+        { $inc: { balance: amount, totalDeposited: amount } },
+        { returnDocument: 'after', upsert: false }
+    );
+
+    if (!user) {
+        return { success: false, error: 'User not found' };
+    }
+
+    return { success: true, user };
+}
+
+/**
+ * How much of a user's current balance is actually withdrawable right now:
+ * capped at their lifetime real deposits plus a small bonus allowance, minus
+ * whatever they already have pending/approved in the withdrawal queue.
+ * The rest of their balance is "bonus balance" — real spendable game money,
+ * just not cashable out until they deposit more.
+ * @param {string} telegramId - User's Telegram ID
+ * @returns {Promise<{balance: number, realWallet: number, bonusBalance: number}>}
+ */
+async function getWithdrawableAmount(telegramId) {
+    const user = await User.findOne({ telegramId: String(telegramId) });
+    if (!user) return { balance: 0, realWallet: 0, bonusBalance: 0 };
+
+    const [activeWithdrawals] = await Withdrawal.aggregate([
+        { $match: { telegramId: String(telegramId), status: { $in: ['pending', 'approved'] } } },
+        { $group: { _id: null, total: { $sum: '$amount' } } }
+    ]);
+    const alreadyWithdrawn = activeWithdrawals ? activeWithdrawals.total : 0;
+
+    const cap = Math.max(0, (user.totalDeposited || 0) + BONUS_WITHDRAWAL_ALLOWANCE - alreadyWithdrawn);
+    const realWallet = Math.min(user.balance || 0, cap);
+    const bonusBalance = Math.max(0, (user.balance || 0) - realWallet);
+
+    return { balance: user.balance || 0, realWallet, bonusBalance };
 }
 
 /**
@@ -174,8 +235,11 @@ async function adjustBalance(telegramId, delta) {
 module.exports = {
     deductBalance,
     addBalance,
+    creditDeposit,
+    getWithdrawableAmount,
     freezeBalance,
     unfreezeBalance,
     deductFrozenBalance,
-    adjustBalance
+    adjustBalance,
+    BONUS_WITHDRAWAL_ALLOWANCE
 };

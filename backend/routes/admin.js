@@ -135,9 +135,14 @@ router.post('/user/balance', async (req, res) => {
         }
 
         const delta = Number(adjustmentAmount);
-        
-        // Use atomic wallet service
-        const result = await walletService.adjustBalance(telegramId, delta);
+
+        // A positive adjustment is treated as a verified real deposit (e.g. the
+        // SMS auto-claim missed it and you confirmed it manually), so it raises
+        // the user's withdrawal cap the same way an auto-claimed deposit does.
+        // Negative adjustments (corrections/penalties) just go through adjustBalance.
+        const result = delta > 0
+            ? await walletService.creditDeposit(telegramId, delta)
+            : await walletService.adjustBalance(telegramId, delta);
         
         if (!result.success) {
             return res.status(400).json({ error: result.error });

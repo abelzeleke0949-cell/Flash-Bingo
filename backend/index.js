@@ -403,7 +403,9 @@ app.post('/api/sms-webhook', webhookLimiter, requireWebhookAuth, async (req, res
                 throw err;
             }
 
-            const result = await walletService.addBalance(autoClaimedUser.telegramId, amount);
+            // Real money received via SMS — must count as a deposit, not just a balance bump,
+            // so it raises how much this user can later withdraw (see walletService.creditDeposit).
+            const result = await walletService.creditDeposit(autoClaimedUser.telegramId, amount);
 
             console.log(`✅ AUTO-CLAIMED transaction: ${txnId} for ${amount} ETB by ${autoClaimedUser.telegramId}`);
             

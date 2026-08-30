@@ -2,11 +2,14 @@ const { Telegraf, Markup } = require('telegraf');
 const User = require('../models/User');
 const Transaction = require('../models/Transaction');
 const Withdrawal = require('../models/Withdrawal');
+const walletService = require('../services/walletService');
 const bot = new Telegraf(process.env.BOT_TOKEN || process.env.TELEGRAM_BOT_TOKEN);
 
 // Admin Telegram chat id — withdrawal requests & processing events are
 // forwarded here so the admin doesn't have to watch the dashboard.
 const ADMIN_TELEGRAM_ID = process.env.ADMIN_TELEGRAM_ID || '653440963';
+
+const round2 = (n) => Math.round(n * 100) / 100;
 
 // Fire-and-forget admin notification — never throws into game/user flows
 async function notifyAdmin(text) {
@@ -225,7 +228,20 @@ bot.on('text', async (ctx, next) => {
         return ctx.reply(`❌ ለማውጣት በቂ ቀሪ ሂሳብ የለዎትም። (ቀሪ ሂሳብዎ: ${user.balance} ብር ነው)`);
     }
 
-    const walletService = require('../services/walletService');
+    // Cap withdrawals to real deposits (+ a small bonus allowance) so bonus/
+    // referral winnings can be played but not cashed straight out — see
+    // walletService.getWithdrawableAmount() for how this is computed.
+    const { realWallet } = await walletService.getWithdrawableAmount(telegramId);
+    if (amount > realWallet) {
+        // Leave withdrawalState intact, same as the other validation failures
+        // above, so they can just retype a smaller amount without restarting.
+        return ctx.reply(
+            `❌ በአሁኑ ጊዜ ${realWallet} ብር ብቻ ማውጣት ይችላሉ።\n\n` +
+            `የተቀረው ${round2(user.balance - realWallet)} ብር ከቦነስ/ከጨዋታ ያሸነፉት ገንዘብ ሲሆን ገንዘብ ካስገቡ (deposit) በኋላ ሙሉ በሙሉ ማውጣት ይችላሉ።\n\n` +
+            `💰 ገንዘብ ለማስገባት: /deposit`
+        );
+    }
+
     const result = await walletService.freezeBalance(telegramId, amount);
     
     if (!result.success) {
@@ -271,12 +287,20 @@ bot.hears(/^\/play|Play 🎮/i, async (ctx) => {
 });
 
 bot.hears(/^\/balance|Balance 💳/i, async (ctx) => {
-    const user = await User.findOne({ telegramId: ctx.from.id.toString() });
-    if (user) {
-        await ctx.reply(`⚡ Light Bingo - የእርስዎ ቀሪ ሂሳብ: ${user.balance} ብር ነው`);
-    } else {
-        await ctx.reply("ተጠቃሚው አልተገኘም። እባክዎ እንደገና /start ይበሉ።");
+    const telegramId = ctx.from.id.toString();
+    const user = await User.findOne({ telegramId });
+    if (!user) {
+        return ctx.reply("ተጠቃሚው አልተገኘም። እባክዎ እንደገና /start ይበሉ።");
     }
+
+    const { realWallet, bonusBalance } = await walletService.getWithdrawableAmount(telegramId);
+    let msg = `⚡ Light Bingo - የእርስዎ ቀሪ ሂሳብ: ${user.balance} ብር ነው`;
+    if (bonusBalance > 0) {
+        msg += `\n\n💵 ማውጣት የሚችሉት (እውነተኛ ገቢ): ${round2(realWallet)} ብር` +
+               `\n🎁 የቦነስ/የጨዋታ ትርፍ ገቢ (ገና ማውጣት አይቻልም): ${round2(bonusBalance)} ብር` +
+               `\n\nይህን ገንዘብ ለማውጣት እባክዎ መጀመሪያ ገንዘብ ያስገቡ (/deposit)።`;
+    }
+    await ctx.reply(msg);
 });
 
 // History Command
