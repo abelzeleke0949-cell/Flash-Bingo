@@ -115,11 +115,27 @@ router.get('/users', async (req, res) => {
         const users = await User.find(query)
             .sort({ balance: -1, registeredAt: -1 })
             .skip(skip)
-            .limit(parseInt(limit));
-            
+            .limit(parseInt(limit))
+            .lean();
+
+        // Batch-compute each user's real wallet vs bonus balance split in one
+        // query instead of N+1 — see walletService.computeWithdrawSplit for
+        // the shared formula (same one the bot's own /balance command uses).
+        const telegramIds = users.map(u => u.telegramId);
+        const withdrawalSums = await Withdrawal.aggregate([
+            { $match: { telegramId: { $in: telegramIds }, status: { $in: ['pending', 'approved'] } } },
+            { $group: { _id: '$telegramId', total: { $sum: '$amount' } } }
+        ]);
+        const alreadyWithdrawnByUser = new Map(withdrawalSums.map(w => [w._id, w.total]));
+
+        const usersWithSplit = users.map(u => ({
+            ...u,
+            ...walletService.computeWithdrawSplit(u, alreadyWithdrawnByUser.get(u.telegramId) || 0)
+        }));
+
         const total = await User.countDocuments(query);
-        
-        res.json({ users, total, page: parseInt(page), limit: parseInt(limit) });
+
+        res.json({ users: usersWithSplit, total, page: parseInt(page), limit: parseInt(limit) });
     } catch (err) {
         res.status(500).json({ error: err.message });
     }

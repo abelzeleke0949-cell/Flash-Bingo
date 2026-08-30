@@ -91,6 +91,24 @@ async function creditDeposit(telegramId, amount) {
 }
 
 /**
+ * Pure split of a user's balance into "real wallet" (withdrawable now) vs
+ * "bonus balance" (locked until a deposit), given how much they already have
+ * tied up in pending/approved withdrawals. Extracted so both the single-user
+ * lookup (getWithdrawableAmount) and the admin Players list (which needs this
+ * for many users at once, without N+1 queries) compute it identically.
+ * @param {{balance?: number, totalDeposited?: number}} user
+ * @param {number} alreadyWithdrawn
+ * @returns {{balance: number, realWallet: number, bonusBalance: number}}
+ */
+function computeWithdrawSplit(user, alreadyWithdrawn) {
+    const balance = user.balance || 0;
+    const cap = Math.max(0, (user.totalDeposited || 0) + BONUS_WITHDRAWAL_ALLOWANCE - (alreadyWithdrawn || 0));
+    const realWallet = Math.min(balance, cap);
+    const bonusBalance = Math.max(0, balance - realWallet);
+    return { balance, realWallet, bonusBalance };
+}
+
+/**
  * How much of a user's current balance is actually withdrawable right now:
  * capped at their lifetime real deposits plus a small bonus allowance, minus
  * whatever they already have pending/approved in the withdrawal queue.
@@ -109,11 +127,7 @@ async function getWithdrawableAmount(telegramId) {
     ]);
     const alreadyWithdrawn = activeWithdrawals ? activeWithdrawals.total : 0;
 
-    const cap = Math.max(0, (user.totalDeposited || 0) + BONUS_WITHDRAWAL_ALLOWANCE - alreadyWithdrawn);
-    const realWallet = Math.min(user.balance || 0, cap);
-    const bonusBalance = Math.max(0, (user.balance || 0) - realWallet);
-
-    return { balance: user.balance || 0, realWallet, bonusBalance };
+    return computeWithdrawSplit(user, alreadyWithdrawn);
 }
 
 /**
@@ -266,6 +280,7 @@ module.exports = {
     creditDeposit,
     markAsDeposited,
     getWithdrawableAmount,
+    computeWithdrawSplit,
     freezeBalance,
     unfreezeBalance,
     deductFrozenBalance,
