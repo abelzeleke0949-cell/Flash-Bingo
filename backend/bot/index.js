@@ -170,17 +170,17 @@ const withdrawalState = new Map();
 
 bot.action('withdraw_telebirr', async (ctx) => {
     withdrawalState.set(ctx.from.id.toString(), 'Telebirr');
-    await ctx.reply("ስንት ብር ማውጣት ይፈልጋሉ? እባክዎ ማውጣት የሚፈልጉትን የብር መጠን ብቻ ይፃፉ (ምሳሌ: 50)");
+    await ctx.reply("ስንት ብር ማውጣት ይፈልጋሉ?\n\n⚠️ ዝቅተኛ (Minimum) ማውጣት: 30 ብር\n\nእባክዎ ማውጣት የሚፈልጉትን የብር መጠን ብቻ ይፃፉ (ምሳሌ: 50)");
 });
 
 bot.action('withdraw_cbe_wallet', async (ctx) => {
     withdrawalState.set(ctx.from.id.toString(), 'CBE Wallet');
-    await ctx.reply("ስንት ብር ማውጣት ይፈልጋሉ? እባክዎ ማውጣት የሚፈልጉትን የብር መጠን ብቻ ይፃፉ (ምሳሌ: 50)");
+    await ctx.reply("ስንት ብር ማውጣት ይፈልጋሉ?\n\n⚠️ ዝቅተኛ (Minimum) ማውጣት: 30 ብር\n\nእባክዎ ማውጣት የሚፈልጉትን የብር መጠን ብቻ ይፃፉ (ምሳሌ: 50)");
 });
 
 bot.action('withdraw_cbe_acc', async (ctx) => {
     withdrawalState.set(ctx.from.id.toString(), 'CBE Account');
-    await ctx.reply("ስንት ብር ማውጣት ይፈልጋሉ? እና የCBE አካውንት ቁጥርዎን ይፃፉ\n\nምሳሌ: 50 1000123456789");
+    await ctx.reply("ስንት ብር ማውጣት ይፈልጋሉ? እና የCBE አካውንት ቁጥርዎን ይፃፉ\n\n⚠️ ዝቅተኛ (Minimum) ማውጣት: 30 ብር\n\nምሳሌ: 50 1000123456789");
 });
 
 bot.on('text', async (ctx, next) => {
@@ -222,6 +222,13 @@ bot.on('text', async (ctx, next) => {
 
     if (isNaN(amount) || amount <= 0) {
         return ctx.reply("እባክዎ ትክክለኛ የብር መጠን ያስገቡ! (ምሳሌ: 50)");
+    }
+
+    // Enforce a 30 birr minimum withdrawal. Leave withdrawalState intact so the
+    // player can just retype a valid amount without restarting the flow.
+    const MIN_WITHDRAW = 30;
+    if (amount < MIN_WITHDRAW) {
+        return ctx.reply(`❌ ቢያንስ ${MIN_WITHDRAW} ብር ማውጣት ይችላሉ። ከ${MIN_WITHDRAW} ብር በታች ማውጣት አይቻልም።`);
     }
 
     if (user.balance < amount) {
