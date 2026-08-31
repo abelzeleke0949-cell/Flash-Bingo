@@ -475,6 +475,14 @@ app.post('/api/buy-cards', requireTelegramAuth, financialLimiter, async (req, re
     
     const user = result.user;
 
+    // realFraction: proportion of this purchase funded by real (deposited) money.
+    // Stored on every card now so creditWin() can enforce the correct payout rule:
+    //   real-money card → 100 % of win is withdrawable
+    //   bonus-money card → only 5 % is withdrawable, 95 % stays locked
+    const realFraction = totalCost > 0
+        ? Math.min(1, (result.deductFromReal || 0) / totalCost)
+        : 0;
+
     // Check if any requested cardIds are already taken by other players
     const takenByOthers = game.cards.filter(c => cardIds.includes(c.cardId) && c.ownerId !== telegramId);
     if (takenByOthers.length > 0) {
@@ -496,6 +504,7 @@ app.post('/api/buy-cards', requireTelegramAuth, financialLimiter, async (req, re
     for (const cardId of cardIds) {
         const ownerName = user.username ? `@${user.username}` : (user.phoneNumber || `Player-${user.telegramId.slice(-4)}`);
         const c = generateCard(user.telegramId, ownerName, cardId);
+        c.realFraction = realFraction; // stamp funding source for payout calculation
         newCards.push(c);
         game.cards.push(c);
     }

@@ -400,7 +400,15 @@ class GameEngine {
         for (const w of game.winners) {
             if (this.creditedUsers.has(String(w.userId))) continue;
             this.creditedUsers.add(String(w.userId));
-            const result = await creditWin(w.userId, w.amount);
+
+            // Find the winning card to get the realFraction stamped at purchase
+            // time (how much of the card cost was real money vs bonus money).
+            // Default to 0 (treat as bonus) if not present — safe for old games
+            // created before this field existed.
+            const winningCard = game.cards.find(c => c.cardId === w.cardId && c.ownerId === w.userId);
+            const realFraction = winningCard?.realFraction ?? 0;
+
+            const result = await creditWin(w.userId, w.amount, realFraction);
             if (result.success) {
                 this.io.to(`room-${this.stake}`).emit('balanceUpdate', {
                     userId: w.userId,

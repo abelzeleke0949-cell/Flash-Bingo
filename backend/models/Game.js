@@ -19,7 +19,11 @@ const gameSchema = new mongoose.Schema({
         ownerName: { type: String },
         numbers: [{ type: String }],
         markedNumbers: [{ type: String }],
-        isWinner: { type: Boolean, default: false }
+        isWinner: { type: Boolean, default: false },
+        // Fraction of the card purchase funded by REAL (deposited) money (0.0–1.0).
+        // Real money is spent first by deductBalance; this is stamped at buy time
+        // and used by creditWin() to decide how much of the payout is withdrawable.
+        realFraction: { type: Number, default: 0 }
     }]
 });
 

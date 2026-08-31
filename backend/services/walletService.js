@@ -83,7 +83,7 @@ async function deductBalance(telegramId, amount) {
         return { success: false, error: 'Insufficient balance' };
     }
 
-    return { success: true, user: updated };
+    return { success: true, user: updated, deductFromReal, deductFromBonus };
 }
 
 /**
@@ -139,26 +139,43 @@ async function creditDeposit(telegramId, amount) {
 }
 
 /**
- * Credit a game win. Unlike addBalance(), this also raises
- * user.withdrawableWinnings by a fixed percentage of the payout
- * (WIN_WITHDRAWABLE_PERCENT), so a share of every win becomes real,
- * cashable money on top of real deposits. The rest of the payout stays
- * as normal bonus balance — spendable in-game but still locked until the
- * player deposits real money or wins more.
- * @param {string} telegramId - User's Telegram ID
- * @param {number} amount - Payout amount won
+ * Credit a game win.
+ *
+ * The withdrawable share of the payout depends on how the winning card was
+ * purchased:
+ *   - Portion bought with REAL money  → 100 % of that portion is withdrawable
+ *   - Portion bought with BONUS money → only WIN_WITHDRAWABLE_PERCENT (5 %) is
+ *     withdrawable; the remaining 95 % is added back to bonusBalance so it
+ *     stays locked until the player deposits real money.
+ *
+ * realFraction (0.0 – 1.0) is stored on the card at purchase time and
+ * reflects how much of the card cost came from the real wallet vs the bonus
+ * wallet (real money is spent first by deductBalance).
+ *
+ * @param {string} telegramId  - User's Telegram ID
+ * @param {number} amount      - Payout amount won
+ * @param {number} realFraction - Fraction of card purchase paid with real money
  * @returns {Promise<{success: boolean, user?: object, error?: string}>}
  */
-async function creditWin(telegramId, amount) {
+async function creditWin(telegramId, amount, realFraction = 0) {
     if (amount <= 0) {
         return { success: false, error: 'Invalid amount' };
     }
 
-    const withdrawable = round2(amount * (WIN_WITHDRAWABLE_PERCENT / 100));
+    // Clamp realFraction to [0, 1] defensively
+    const rf = Math.min(1, Math.max(0, realFraction || 0));
+
+    // Real-money portion: 100 % goes to the real (withdrawable) wallet.
+    // Bonus portion     :   5 % becomes withdrawable, 95 % stays locked.
+    const bonusFraction     = round2(1 - rf);
+    const bonusWinAmount    = round2(amount * bonusFraction);
+    const newWithdrawable   = round2(bonusWinAmount * (WIN_WITHDRAWABLE_PERCENT / 100));
+    // 95 % of the bonus-funded win is added to bonusBalance to keep it locked
+    const newBonusLocked    = round2(bonusWinAmount * (1 - WIN_WITHDRAWABLE_PERCENT / 100));
 
     const user = await User.findOneAndUpdate(
         { telegramId: String(telegramId) },
-        { $inc: { balance: amount, withdrawableWinnings: withdrawable } },
+        { $inc: { balance: amount, withdrawableWinnings: newWithdrawable, bonusBalance: newBonusLocked } },
         { returnDocument: 'after', upsert: false }
     );
 
