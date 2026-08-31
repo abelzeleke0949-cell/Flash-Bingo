@@ -24,7 +24,11 @@ const WIN_WITHDRAWABLE_PERCENT = 5;
 const round2 = (n) => Math.round(n * 100) / 100;
 
 /**
- * Atomically deduct balance from user account
+ * Atomically deduct balance from user account.
+ * Priority: real money first, bonus money only after real runs out.
+ * This ensures cards purchased with real money generate fully withdrawable
+ * winnings, while bonus-funded cards only kick in when the real balance is
+ * exhausted.
  * @param {string} telegramId - User's Telegram ID
  * @param {number} amount - Amount to deduct
  * @returns {Promise<{success: boolean, user?: object, error?: string}>}
@@ -34,18 +38,36 @@ async function deductBalance(telegramId, amount) {
         return { success: false, error: 'Invalid amount' };
     }
 
-    // Atomic update: only succeed if balance >= amount
-    const user = await User.findOneAndUpdate(
-        { telegramId: String(telegramId), balance: { $gte: amount } },
-        { $inc: { balance: -amount } },
+    // Read current state to calculate real/bonus split
+    const user = await User.findOne({ telegramId: String(telegramId) });
+    if (!user) {
+        return { success: false, error: 'User not found' };
+    }
+    if ((user.balance || 0) < amount) {
+        return { success: false, error: 'Insufficient balance' };
+    }
+
+    // Priority: real money first, then bonus
+    const realMoney = Math.max(0, (user.balance || 0) - (user.bonusBalance || 0));
+    const deductFromReal = Math.min(amount, realMoney);
+    const deductFromBonus = amount - deductFromReal;
+
+    // Atomic update: deduct total balance + bonus portion
+    const updated = await User.findOneAndUpdate(
+        {
+            telegramId: String(telegramId),
+            balance: { $gte: amount },
+            bonusBalance: { $gte: deductFromBonus }
+        },
+        { $inc: { balance: -amount, bonusBalance: -deductFromBonus } },
         { returnDocument: 'after' }
     );
 
-    if (!user) {
+    if (!updated) {
         return { success: false, error: 'Insufficient balance or user not found' };
     }
 
-    return { success: true, user };
+    return { success: true, user: updated };
 }
 
 /**
@@ -134,18 +156,16 @@ async function creditWin(telegramId, amount) {
 /**
  * Pure split of a user's balance into "real wallet" (withdrawable now) vs
  * "bonus balance" (locked until a deposit), given how much they already have
- * tied up in pending/approved withdrawals. Extracted so both the single-user
- * lookup (getWithdrawableAmount) and the admin Players list (which needs this
- * for many users at once, without N+1 queries) compute it identically.
- * @param {{balance?: number, totalDeposited?: number}} user
+ * tied up in pending/approved withdrawals. Uses the stored bonusBalance field
+ * for an accurate real-time split instead of computing from lifetime totals.
+ * @param {{balance?: number, bonusBalance?: number}} user
  * @param {number} alreadyWithdrawn
  * @returns {{balance: number, realWallet: number, bonusBalance: number}}
  */
 function computeWithdrawSplit(user, alreadyWithdrawn) {
     const balance = user.balance || 0;
-    const cap = Math.max(0, (user.totalDeposited || 0) + (user.withdrawableWinnings || 0) + BONUS_WITHDRAWAL_ALLOWANCE - (alreadyWithdrawn || 0));
-    const realWallet = Math.min(balance, cap);
-    const bonusBalance = Math.max(0, balance - realWallet);
+    const bonusBalance = user.bonusBalance || 0;
+    const realWallet = Math.max(0, balance - bonusBalance);
     return { balance, realWallet, bonusBalance };
 }
 
@@ -200,7 +220,8 @@ async function markAsDeposited(telegramId, amount) {
 }
 
 /**
- * Freeze balance for withdrawal (move from balance to frozenBalance)
+ * Freeze balance for withdrawal (move from balance to frozenBalance).
+ * Priority: freeze real money first, bonus only after real runs out.
  * @param {string} telegramId - User's Telegram ID
  * @param {number} amount - Amount to freeze
  * @returns {Promise<{success: boolean, user?: object, error?: string}>}
@@ -210,22 +231,38 @@ async function freezeBalance(telegramId, amount) {
         return { success: false, error: 'Invalid amount' };
     }
 
-    const user = await User.findOneAndUpdate(
-        { telegramId: String(telegramId), balance: { $gte: amount } },
-        { 
-            $inc: { 
-                balance: -amount, 
-                frozenBalance: amount 
-            } 
+    // Read current state to calculate real/bonus split
+    const user = await User.findOne({ telegramId: String(telegramId) });
+    if (!user || (user.balance || 0) < amount) {
+        return { success: false, error: 'Insufficient balance or user not found' };
+    }
+
+    // Priority: freeze real money first, then bonus
+    const realMoney = Math.max(0, (user.balance || 0) - (user.bonusBalance || 0));
+    const freezeFromReal = Math.min(amount, realMoney);
+    const freezeFromBonus = amount - freezeFromReal;
+
+    const updated = await User.findOneAndUpdate(
+        {
+            telegramId: String(telegramId),
+            balance: { $gte: amount },
+            bonusBalance: { $gte: freezeFromBonus }
+        },
+        {
+            $inc: {
+                balance: -amount,
+                frozenBalance: amount,
+                bonusBalance: -freezeFromBonus
+            }
         },
         { returnDocument: 'after' }
     );
 
-    if (!user) {
+    if (!updated) {
         return { success: false, error: 'Insufficient balance or user not found' };
     }
 
-    return { success: true, user };
+    return { success: true, user: updated };
 }
 
 /**
@@ -282,26 +319,43 @@ async function deductFrozenBalance(telegramId, amount) {
 }
 
 /**
- * Adjust user balance (admin operation)
+ * Adjust user balance (admin operation).
+ * For deductions: prefers real money first, then bonus.
+ * For additions: adds to real balance (admin top-ups are real money).
  * @param {string} telegramId - User's Telegram ID
  * @param {number} delta - Amount to add (positive) or subtract (negative)
  * @returns {Promise<{success: boolean, user?: object}>}
  */
 async function adjustBalance(telegramId, delta) {
     if (delta < 0) {
-        // For deductions, use atomic conditional update to prevent negative balance
-        const user = await User.findOneAndUpdate(
-            { telegramId: String(telegramId), balance: { $gte: Math.abs(delta) } },
-            { $inc: { balance: delta } },
-            { returnDocument: 'after' }
-        );
-        if (!user) {
+        const absDelta = Math.abs(delta);
+
+        // Read current state to calculate real/bonus split for deductions
+        const user = await User.findOne({ telegramId: String(telegramId) });
+        if (!user || (user.balance || 0) < absDelta) {
             return { success: false, error: 'Insufficient balance or user not found' };
         }
-        return { success: true, user };
+
+        const realMoney = Math.max(0, (user.balance || 0) - (user.bonusBalance || 0));
+        const deductFromReal = Math.min(absDelta, realMoney);
+        const deductFromBonus = absDelta - deductFromReal;
+
+        const updated = await User.findOneAndUpdate(
+            {
+                telegramId: String(telegramId),
+                balance: { $gte: absDelta },
+                bonusBalance: { $gte: deductFromBonus }
+            },
+            { $inc: { balance: delta, bonusBalance: -deductFromBonus } },
+            { returnDocument: 'after' }
+        );
+        if (!updated) {
+            return { success: false, error: 'Insufficient balance or user not found' };
+        }
+        return { success: true, user: updated };
     }
 
-    // For additions, simple atomic increment
+    // For additions, simple atomic increment (admin top-ups are real money)
     const user = await User.findOneAndUpdate(
         { telegramId: String(telegramId) },
         { $inc: { balance: delta } },

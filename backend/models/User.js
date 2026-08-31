@@ -5,6 +5,7 @@ const userSchema = new mongoose.Schema({
     username: { type: String },
     phoneNumber: { type: String },
     balance: { type: Number, default: 0 },
+    bonusBalance: { type: Number, default: 0 }, // Portion of balance that is bonus (non-withdrawable until deposit)
     frozenBalance: { type: Number, default: 0 }, // Amount locked for pending withdrawals
     // Lifetime sum of real money deposited (SMS auto-claims + admin top-ups).
     // Never decreases — used only to cap how much of `balance` (which also

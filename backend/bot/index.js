@@ -79,12 +79,14 @@ bot.on('contact', async (ctx) => {
             telegramId,
             username: ctx.from.username || ctx.from.first_name || "Unknown",
             phoneNumber,
-            balance: 10
+            balance: 10,
+            bonusBalance: 10
         });
     } else {
         user.phoneNumber = phoneNumber;
         if (isNewRegistration) {
             user.balance = (user.balance || 0) + 10;
+            user.bonusBalance = (user.bonusBalance || 0) + 10;
             if (user.referredBy) {
                 const referrer = await User.findOne({ telegramId: user.referredBy });
                 if (referrer) {
@@ -452,7 +454,7 @@ bot.action('claim_referral', async (ctx) => {
     const updated = await User.findOneAndUpdate(
         { _id: user._id, rewardsClaimedCount: claimedBlocks },
         {
-            $inc: { balance: rewardToClaim, rewardsClaimedCount: unclaimedBlocks }
+            $inc: { balance: rewardToClaim, bonusBalance: rewardToClaim, rewardsClaimedCount: unclaimedBlocks }
         },
         { returnDocument: 'after' }
     );
