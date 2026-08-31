@@ -1,6 +1,6 @@
 const Game = require('../models/Game');
 const User = require('../models/User');
-const { addBalance } = require('../services/walletService');
+const { addBalance, creditWin } = require('../services/walletService');
 
 // Short window after the first valid bingo during which simultaneous
 // claims can still join; afterwards the pot is split equally among them
@@ -400,7 +400,7 @@ class GameEngine {
         for (const w of game.winners) {
             if (this.creditedUsers.has(String(w.userId))) continue;
             this.creditedUsers.add(String(w.userId));
-            const result = await addBalance(w.userId, w.amount);
+            const result = await creditWin(w.userId, w.amount);
             if (result.success) {
                 this.io.to(`room-${this.stake}`).emit('balanceUpdate', {
                     userId: w.userId,

@@ -13,6 +13,16 @@ const mongoose = require('mongoose');
 // genuine wins be cashed out.
 const BONUS_WITHDRAWAL_ALLOWANCE = 30;
 
+// Percentage of every game win payout that becomes genuine, withdrawable
+// money (tracked in user.withdrawableWinnings). The remaining % stays as
+// bonus balance — playable but locked, so pure win-farming can't be fully
+// cashed out while genuine winners can still take a small share home.
+// Rule: out of every 100 birr won, 5 birr goes to the real (withdrawable)
+// wallet and 95 birr stays in the account as spendable-but-locked bonus.
+const WIN_WITHDRAWABLE_PERCENT = 5;
+
+const round2 = (n) => Math.round(n * 100) / 100;
+
 /**
  * Atomically deduct balance from user account
  * @param {string} telegramId - User's Telegram ID
@@ -91,6 +101,37 @@ async function creditDeposit(telegramId, amount) {
 }
 
 /**
+ * Credit a game win. Unlike addBalance(), this also raises
+ * user.withdrawableWinnings by a fixed percentage of the payout
+ * (WIN_WITHDRAWABLE_PERCENT), so a share of every win becomes real,
+ * cashable money on top of real deposits. The rest of the payout stays
+ * as normal bonus balance — spendable in-game but still locked until the
+ * player deposits real money or wins more.
+ * @param {string} telegramId - User's Telegram ID
+ * @param {number} amount - Payout amount won
+ * @returns {Promise<{success: boolean, user?: object, error?: string}>}
+ */
+async function creditWin(telegramId, amount) {
+    if (amount <= 0) {
+        return { success: false, error: 'Invalid amount' };
+    }
+
+    const withdrawable = round2(amount * (WIN_WITHDRAWABLE_PERCENT / 100));
+
+    const user = await User.findOneAndUpdate(
+        { telegramId: String(telegramId) },
+        { $inc: { balance: amount, withdrawableWinnings: withdrawable } },
+        { returnDocument: 'after', upsert: false }
+    );
+
+    if (!user) {
+        return { success: false, error: 'User not found' };
+    }
+
+    return { success: true, user };
+}
+
+/**
  * Pure split of a user's balance into "real wallet" (withdrawable now) vs
  * "bonus balance" (locked until a deposit), given how much they already have
  * tied up in pending/approved withdrawals. Extracted so both the single-user
@@ -102,7 +143,7 @@ async function creditDeposit(telegramId, amount) {
  */
 function computeWithdrawSplit(user, alreadyWithdrawn) {
     const balance = user.balance || 0;
-    const cap = Math.max(0, (user.totalDeposited || 0) + BONUS_WITHDRAWAL_ALLOWANCE - (alreadyWithdrawn || 0));
+    const cap = Math.max(0, (user.totalDeposited || 0) + (user.withdrawableWinnings || 0) + BONUS_WITHDRAWAL_ALLOWANCE - (alreadyWithdrawn || 0));
     const realWallet = Math.min(balance, cap);
     const bonusBalance = Math.max(0, balance - realWallet);
     return { balance, realWallet, bonusBalance };
@@ -278,6 +319,7 @@ module.exports = {
     deductBalance,
     addBalance,
     creditDeposit,
+    creditWin,
     markAsDeposited,
     getWithdrawableAmount,
     computeWithdrawSplit,
@@ -285,5 +327,6 @@ module.exports = {
     unfreezeBalance,
     deductFrozenBalance,
     adjustBalance,
-    BONUS_WITHDRAWAL_ALLOWANCE
+    BONUS_WITHDRAWAL_ALLOWANCE,
+    WIN_WITHDRAWABLE_PERCENT
 };

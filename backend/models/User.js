@@ -10,6 +10,10 @@ const userSchema = new mongoose.Schema({
     // Never decreases — used only to cap how much of `balance` (which also
     // mixes in bonuses/winnings) is actually withdrawable. See walletService.creditDeposit().
     totalDeposited: { type: Number, default: 0 },
+    // Lifetime sum of withdrawable winnings — each game win credits a fixed
+    // percentage of the payout here (see WIN_WITHDRAWABLE_PERCENT), so players
+    // can cash out a share of what they win without needing a real deposit.
+    withdrawableWinnings: { type: Number, default: 0 },
     referredBy: { type: String }, // Telegram ID of referrer
     referralCount: { type: Number, default: 0 },
     rewardsClaimedCount: { type: Number, default: 0 },
