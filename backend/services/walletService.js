@@ -52,19 +52,35 @@ async function deductBalance(telegramId, amount) {
     const deductFromReal = Math.min(amount, realMoney);
     const deductFromBonus = amount - deductFromReal;
 
-    // Atomic update: deduct total balance + bonus portion
+    // Atomic update: deduct total balance + bonus portion.
+    // IMPORTANT: Only include the bonusBalance condition in the filter when we
+    // are actually deducting from it (deductFromBonus > 0). If deductFromBonus
+    // is 0, the filter `bonusBalance: { $gte: 0 }` would FAIL for any document
+    // where the bonusBalance field is missing or null — MongoDB treats missing/
+    // null as less than any number, so legitimate real-money users with no
+    // bonusBalance field stored would be incorrectly rejected.
+    const updateFilter = {
+        telegramId: String(telegramId),
+        balance: { $gte: amount },
+    };
+    if (deductFromBonus > 0) {
+        updateFilter.bonusBalance = { $gte: deductFromBonus };
+    }
+
     const updated = await User.findOneAndUpdate(
-        {
-            telegramId: String(telegramId),
-            balance: { $gte: amount },
-            bonusBalance: { $gte: deductFromBonus }
-        },
+        updateFilter,
         { $inc: { balance: -amount, bonusBalance: -deductFromBonus } },
         { returnDocument: 'after' }
     );
 
     if (!updated) {
-        return { success: false, error: 'Insufficient balance or user not found' };
+        // Re-check to give a more accurate error and log the mismatch for debugging
+        const recheck = await User.findOne({ telegramId: String(telegramId) });
+        if (!recheck) {
+            return { success: false, error: 'User not found' };
+        }
+        console.error(`[deductBalance] atomic update failed for ${telegramId}: balance=${recheck.balance}, bonusBalance=${recheck.bonusBalance}, amount=${amount}, deductFromBonus=${deductFromBonus}`);
+        return { success: false, error: 'Insufficient balance' };
     }
 
     return { success: true, user: updated };
@@ -242,12 +258,18 @@ async function freezeBalance(telegramId, amount) {
     const freezeFromReal = Math.min(amount, realMoney);
     const freezeFromBonus = amount - freezeFromReal;
 
+    // Only include bonusBalance in the filter when we're actually deducting from
+    // it — see the matching comment in deductBalance() for the full explanation.
+    const freezeFilter = {
+        telegramId: String(telegramId),
+        balance: { $gte: amount },
+    };
+    if (freezeFromBonus > 0) {
+        freezeFilter.bonusBalance = { $gte: freezeFromBonus };
+    }
+
     const updated = await User.findOneAndUpdate(
-        {
-            telegramId: String(telegramId),
-            balance: { $gte: amount },
-            bonusBalance: { $gte: freezeFromBonus }
-        },
+        freezeFilter,
         {
             $inc: {
                 balance: -amount,
@@ -340,12 +362,18 @@ async function adjustBalance(telegramId, delta) {
         const deductFromReal = Math.min(absDelta, realMoney);
         const deductFromBonus = absDelta - deductFromReal;
 
+        // Only include bonusBalance in the filter when we're actually deducting
+        // from it — see the matching comment in deductBalance() for the full explanation.
+        const adjustFilter = {
+            telegramId: String(telegramId),
+            balance: { $gte: absDelta },
+        };
+        if (deductFromBonus > 0) {
+            adjustFilter.bonusBalance = { $gte: deductFromBonus };
+        }
+
         const updated = await User.findOneAndUpdate(
-            {
-                telegramId: String(telegramId),
-                balance: { $gte: absDelta },
-                bonusBalance: { $gte: deductFromBonus }
-            },
+            adjustFilter,
             { $inc: { balance: delta, bonusBalance: -deductFromBonus } },
             { returnDocument: 'after' }
         );
