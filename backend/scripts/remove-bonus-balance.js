@@ -77,7 +77,8 @@ async function main() {
                         bonusBalance: 0
                     }
                 }
-            ]
+            ],
+            { updatePipeline: true }
         );
         console.log(`\n✅ Matched ${result.matchedCount}, modified ${result.modifiedCount}.`);
     } else {
