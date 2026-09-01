@@ -78,15 +78,11 @@ bot.on('contact', async (ctx) => {
         user = new User({
             telegramId,
             username: ctx.from.username || ctx.from.first_name || "Unknown",
-            phoneNumber,
-            balance: 10,
-            bonusBalance: 10
+            phoneNumber
         });
     } else {
         user.phoneNumber = phoneNumber;
         if (isNewRegistration) {
-            user.balance = (user.balance || 0) + 10;
-            user.bonusBalance = (user.bonusBalance || 0) + 10;
             if (user.referredBy) {
                 const referrer = await User.findOne({ telegramId: user.referredBy });
                 if (referrer) {
@@ -95,7 +91,7 @@ bot.on('contact', async (ctx) => {
                     try {
                         await bot.telegram.sendMessage(
                             referrer.telegramId,
-                            `⚡ Light Bingo: የተጋበዘ ጓደኛዎ ተመዝግቧል! አጠቃላይ የተጋበዙ ሰዎች ብዛት: ${referrer.referralCount} ሆነዋል።\n\nበየ 10 ሰው 5 ብር የቦነስ ሽልማት ያገኛሉ! ለመመልከት /invite ይበሉ።`
+                            `⚡ Light Bingo: የተጋበዘ ጓደኛዎ ተመዝግቧል! አጠቃላይ የተጋበዙ ሰዎች ብዛት: ${referrer.referralCount} ሆነዋል።\n\nበየ 10 ሰው 10 ብር ሽልማት ያገኛሉ! ለመመልከት /invite ይበሉ።`
                         );
                     } catch (err) {}
                 }
@@ -105,24 +101,10 @@ bot.on('contact', async (ctx) => {
     await user.save();
 
     if (isNewRegistration) {
-        await ctx.reply(
-            `⚡ Light Bingo ምዝገባው ተጠናቋል! 🎉 10 ብር የእንኳን ደህና መጡ ሽልማት አግኝተዋል።`,
-            Markup.inlineKeyboard([
-                Markup.button.callback("ሽልማትዎን ይውሰዱ 🎁", "claim_reward")
-            ])
-        );
+        await ctx.reply(`⚡ Light Bingo ምዝገባው ተጠናቋል! 🎉`);
+        await sendMainMenu(ctx, user);
     } else {
         await ctx.reply("ስልክ ቁጥርዎ ተሻሽሏል!");
-        await sendMainMenu(ctx, user);
-    }
-});
-
-bot.action('claim_reward', async (ctx) => {
-    const telegramId = ctx.from.id.toString();
-    const user = await User.findOne({ telegramId });
-    
-    if (user) {
-        await ctx.editMessageText(`✅ የእንኳን ደህና መጡ 10 ብር ሽልማት ሂሳብዎ ላይ ገቢ ሆኗል! አጠቃላይ ሂሳብ: ${user.balance} ብር።`);
         await sendMainMenu(ctx, user);
     }
 });
@@ -237,20 +219,6 @@ bot.on('text', async (ctx, next) => {
         return ctx.reply(`❌ ለማውጣት በቂ ቀሪ ሂሳብ የለዎትም። (ቀሪ ሂሳብዎ: ${user.balance} ብር ነው)`);
     }
 
-    // Cap withdrawals to real deposits (+ a small bonus allowance) so bonus/
-    // referral winnings can be played but not cashed straight out — see
-    // walletService.getWithdrawableAmount() for how this is computed.
-    const { realWallet } = await walletService.getWithdrawableAmount(telegramId);
-    if (amount > realWallet) {
-        // Leave withdrawalState intact, same as the other validation failures
-        // above, so they can just retype a smaller amount without restarting.
-        return ctx.reply(
-            `❌ በአሁኑ ጊዜ ${realWallet} ብር ብቻ ማውጣት ይችላሉ።\n\n` +
-            `የተቀረው ${round2(user.balance - realWallet)} ብር ከቦነስ/ከጨዋታ ያሸነፉት ገንዘብ ሲሆን ገንዘብ ካስገቡ (deposit) በኋላ ሙሉ በሙሉ ማውጣት ይችላሉ።\n\n` +
-            `💰 ገንዘብ ለማስገባት: /deposit`
-        );
-    }
-
     const result = await walletService.freezeBalance(telegramId, amount);
     
     if (!result.success) {
@@ -339,22 +307,7 @@ bot.hears(/^\/balance|Balance 💳/i, async (ctx) => {
         return ctx.reply("ተጠቃሚው አልተገኘም። እባክዎ እንደገና /start ይበሉ።");
     }
 
-    const { realWallet, bonusBalance } = await walletService.getWithdrawableAmount(telegramId);
-
-    // Always show the three numbers separately (real / bonus / total) so
-    // players never see one confusing lump sum — they can always see exactly
-    // what's cashable now vs. what needs a deposit to unlock.
-    let msg = `⚡ Light Bingo - የሂሳብ ዝርዝር (Balance)\n\n` +
-        `💵 እውነተኛ ገንዘብ (ማውጣት የሚችሉት): ${round2(realWallet)} ብር\n` +
-        `🎁 የቦነስ ገንዘብ (ገና ማውጣት የማይቻል): ${round2(bonusBalance)} ብር\n` +
-        `━━━━━━━━━━━━━\n` +
-        `💰 ጠቅላላ ሂሳብ (Total): ${round2(user.balance)} ብር`;
-
-    if (bonusBalance > 0) {
-        msg += `\n\nየቦነስ ገንዘብን ለማውጣት እባክዎ መጀመሪያ ገንዘብ ያስገቡ (/deposit)።`;
-    }
-
-    await ctx.reply(msg);
+    await ctx.reply(`⚡ Light Bingo - የሂሳብ ዝርዝር (Balance)\n\n💰 ቀሪ ሂሳብ (Balance): ${round2(user.balance)} ብር`);
 });
 
 // History Command
@@ -413,12 +366,12 @@ const handleInvite = async (ctx) => {
     const inviteLink = `https://t.me/${botUsername}?start=${telegramId}`;
 
     const totalInvited = user.referralCount || 0;
-    const earnedBlocks = Math.floor(totalInvited / 4);
+    const earnedBlocks = Math.floor(totalInvited / 10);
     const claimedBlocks = user.rewardsClaimedCount || 0;
     const unclaimedBlocks = Math.max(0, earnedBlocks - claimedBlocks);
     const rewardToClaim = unclaimedBlocks * 10;
 
-    const msg = `⚡ Light Bingo - ጓደኛ በመጋበዝ ይሸለሙ (Refer & Earn)!\n\nየእርስዎ መጋበዣ ሊንክ (Your Invite Link):\n${inviteLink}\n\n👥 የተጋበዙ ሰዎች ብዛት: ${totalInvited} ሰው(ዎች)\n🎯 የሽልማት ህግ: በየ 4 ግብዣ 10 ብር የቦነስ ሽልማት ያገኛሉ!\n\n🎁 ለመውሰድ የሚችሉት ሽልማት: ${rewardToClaim} ብር`;
+    const msg = `⚡ Light Bingo - ጓደኛ በመጋበዝ ይሸለሙ (Refer & Earn)!\n\nየእርስዎ መጋበዣ ሊንክ (Your Invite Link):\n${inviteLink}\n\n👥 የተጋበዙ ሰዎች ብዛት: ${totalInvited} ሰው(ዎች)\n🎯 የሽልማት ህግ: በየ 10 ግብዣ 10 ብር ሽልማት ያገኛሉ!\n\n🎁 ለመውሰድ የሚችሉት ሽልማት: ${rewardToClaim} ብር`;
 
     if (rewardToClaim > 0) {
         await ctx.reply(msg, {
@@ -441,20 +394,20 @@ bot.action('claim_referral', async (ctx) => {
     if (!user) return;
 
     const totalInvited = user.referralCount || 0;
-    const earnedBlocks = Math.floor(totalInvited / 4);
+    const earnedBlocks = Math.floor(totalInvited / 10);
     const claimedBlocks = user.rewardsClaimedCount || 0;
     const unclaimedBlocks = Math.max(0, earnedBlocks - claimedBlocks);
     const rewardToClaim = unclaimedBlocks * 10;
 
     if (rewardToClaim <= 0) {
-        return ctx.reply("ለጊዜው የሚወሰድ የግብዣ ሽልማት የለም። 4 ሰው እስኪሞላ ድረስ መጋበዝዎን ይቀጥሉ!");
+        return ctx.reply("ለጊዜው የሚወሰድ የግብዣ ሽልማት የለም። 10 ሰው እስኪሞላ ድረስ መጋበዝዎን ይቀጥሉ!");
     }
 
     // Atomic update: only claim if rewardsClaimedCount hasn't changed since our read
     const updated = await User.findOneAndUpdate(
         { _id: user._id, rewardsClaimedCount: claimedBlocks },
         {
-            $inc: { balance: rewardToClaim, bonusBalance: rewardToClaim, rewardsClaimedCount: unclaimedBlocks }
+            $inc: { balance: rewardToClaim, rewardsClaimedCount: unclaimedBlocks }
         },
         { returnDocument: 'after' }
     );

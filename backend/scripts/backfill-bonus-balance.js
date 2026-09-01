@@ -31,6 +31,14 @@ const isDryRun = process.argv.includes('--dry-run');
 const round2 = (n) => Math.round(n * 100) / 100;
 
 async function main() {
+    // DEPRECATED — the bonus wallet system was removed (see
+    // scripts/remove-bonus-balance.js). Running this script would recompute
+    // and RESTORE a nonzero bonusBalance from totalDeposited/withdrawableWinnings
+    // history for old users, undoing that removal. Left in place for historical
+    // reference only — do not run.
+    console.error('❌ DEPRECATED: the bonus wallet system has been removed. This script would re-introduce bonusBalance and undo that change — refusing to run.');
+    process.exit(1);
+
     if (!process.env.MONGO_URI) {
         console.error('❌ MONGO_URI not set in environment.');
         process.exit(1);

@@ -148,31 +148,6 @@ export default function App() {
     }
   };
 
-  const handleClearBonus = async (user) => {
-    const bonus = user.bonusBalance ?? 0;
-    if (bonus <= 0) {
-      alert(`${user.username || user.telegramId} has no bonus balance to clear.`);
-      return;
-    }
-    if (!window.confirm(
-      `Delete bonus wallet for ${user.username || user.telegramId}?\n\n` +
-      `This will remove ${bonus} ETB from their balance.\n` +
-      `Their balance will drop from ${user.balance} ETB → ${user.balance - bonus} ETB.\n\n` +
-      `This cannot be undone.`
-    )) return;
-
-    try {
-      const res = await apiFetch('/user/clear-bonus', {
-        method: 'POST',
-        body: JSON.stringify({ telegramId: user.telegramId })
-      });
-      loadTabData('players');
-      alert(`✅ Cleared ${res.clearedAmount} ETB bonus for ${user.username || user.telegramId}. Player notified on Telegram.`);
-    } catch (err) {
-      alert(`❌ Error: ${err.message}`);
-    }
-  };
-
   // For historical adjustments made before real deposits were tracked
   // separately — raises totalDeposited (their withdrawal cap) without
   // touching balance, since balance was already credited back then.
@@ -415,8 +390,6 @@ export default function App() {
                     <th>Username / Name</th>
                     <th>Phone Number</th>
                     <th>Total Balance</th>
-                    <th>💵 Real Wallet</th>
-                    <th>🎁 Bonus Balance</th>
                     <th>Referred Users</th>
                     <th>Actions</th>
                   </tr>
@@ -428,20 +401,6 @@ export default function App() {
                       <td style={{ fontWeight: 600 }}>{u.username || 'Unknown'}</td>
                       <td>{u.phoneNumber || <span style={{ color: 'var(--text-muted)' }}>Not shared</span>}</td>
                       <td><span className="badge badge-success" style={{ fontSize: '0.9rem' }}>{u.balance} ETB</span></td>
-                      <td>
-                        <span className="badge badge-info" style={{ fontSize: '0.9rem' }} title="Withdrawable right now — backed by real deposits">
-                          {(u.realWallet ?? 0)} ETB
-                        </span>
-                      </td>
-                      <td>
-                        {(u.bonusBalance ?? 0) > 0 ? (
-                          <span className="badge badge-pending" style={{ fontSize: '0.9rem' }} title="Real spendable game money, but not withdrawable until they deposit more">
-                            {u.bonusBalance} ETB
-                          </span>
-                        ) : (
-                          <span style={{ color: 'var(--text-muted)' }}>0 ETB</span>
-                        )}
-                      </td>
                       <td>{u.referralCount || 0} users</td>
                       <td style={{ display: 'flex', gap: '8px', flexWrap: 'wrap' }}>
                         <button
@@ -459,21 +418,11 @@ export default function App() {
                         >
                           ✅ Mark as Real Deposit
                         </button>
-                        {(u.bonusBalance ?? 0) > 0 && (
-                          <button
-                            className="btn-ghost"
-                            style={{ border: '1px solid var(--rose)', color: 'var(--rose)' }}
-                            onClick={() => handleClearBonus(u)}
-                            title="Remove bonus balance — deducts it from their total balance"
-                          >
-                            🗑️ Delete Bonus
-                          </button>
-                        )}
                       </td>
                     </tr>
                   ))}
                   {users.length === 0 && (
-                    <tr><td colSpan="8" style={{ textAlign: 'center', padding: '32px', color: 'var(--text-muted)' }}>No players found matching your search.</td></tr>
+                    <tr><td colSpan="6" style={{ textAlign: 'center', padding: '32px', color: 'var(--text-muted)' }}>No players found matching your search.</td></tr>
                   )}
                 </tbody>
               </table>
