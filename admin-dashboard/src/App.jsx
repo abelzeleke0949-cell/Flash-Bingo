@@ -148,6 +148,31 @@ export default function App() {
     }
   };
 
+  const handleClearBonus = async (user) => {
+    const bonus = user.bonusBalance ?? 0;
+    if (bonus <= 0) {
+      alert(`${user.username || user.telegramId} has no bonus balance to clear.`);
+      return;
+    }
+    if (!window.confirm(
+      `Delete bonus wallet for ${user.username || user.telegramId}?\n\n` +
+      `This will remove ${bonus} ETB from their balance.\n` +
+      `Their balance will drop from ${user.balance} ETB → ${user.balance - bonus} ETB.\n\n` +
+      `This cannot be undone.`
+    )) return;
+
+    try {
+      const res = await apiFetch('/user/clear-bonus', {
+        method: 'POST',
+        body: JSON.stringify({ telegramId: user.telegramId })
+      });
+      loadTabData('players');
+      alert(`✅ Cleared ${res.clearedAmount} ETB bonus for ${user.username || user.telegramId}. Player notified on Telegram.`);
+    } catch (err) {
+      alert(`❌ Error: ${err.message}`);
+    }
+  };
+
   // For historical adjustments made before real deposits were tracked
   // separately — raises totalDeposited (their withdrawal cap) without
   // touching balance, since balance was already credited back then.
@@ -434,6 +459,16 @@ export default function App() {
                         >
                           ✅ Mark as Real Deposit
                         </button>
+                        {(u.bonusBalance ?? 0) > 0 && (
+                          <button
+                            className="btn-ghost"
+                            style={{ border: '1px solid var(--rose)', color: 'var(--rose)' }}
+                            onClick={() => handleClearBonus(u)}
+                            title="Remove bonus balance — deducts it from their total balance"
+                          >
+                            🗑️ Delete Bonus
+                          </button>
+                        )}
                       </td>
                     </tr>
                   ))}

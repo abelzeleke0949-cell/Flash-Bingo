@@ -208,6 +208,54 @@ router.post('/user/mark-deposited', async (req, res) => {
     }
 });
 
+// Delete a player's bonus wallet:
+// Sets bonusBalance → 0 and deducts that same amount from balance,
+// so the player loses the unspent bonus and only keeps their real money.
+router.post('/user/clear-bonus', async (req, res) => {
+    try {
+        const { telegramId } = req.body;
+
+        if (!telegramId) {
+            return res.status(400).json({ error: 'telegramId is required' });
+        }
+
+        const user = await User.findOne({ telegramId: String(telegramId) });
+        if (!user) {
+            return res.status(404).json({ error: 'User not found' });
+        }
+
+        const bonus = user.bonusBalance || 0;
+        if (bonus <= 0) {
+            return res.json({ success: true, message: 'No bonus balance to clear', user });
+        }
+
+        // Deduct the bonus from total balance and zero out bonusBalance atomically
+        const updated = await User.findOneAndUpdate(
+            { telegramId: String(telegramId), bonusBalance: { $gte: bonus } },
+            { $inc: { balance: -bonus }, $set: { bonusBalance: 0 } },
+            { returnDocument: 'after' }
+        );
+
+        if (!updated) {
+            return res.status(500).json({ error: 'Failed to clear bonus — balance may have changed, try again' });
+        }
+
+        // Notify the player
+        try {
+            await bot.telegram.sendMessage(
+                telegramId,
+                `ℹ️ የቦነስ ሂሳብዎ (${bonus} ብር) በአስተዳዳሪው ተሰርዟል።\nአዲሱ ቀሪ ሂሳብዎ: ${updated.balance} ብር።`
+            );
+        } catch (botErr) {
+            console.warn(`Could not notify user ${telegramId} of bonus clear:`, botErr.message);
+        }
+
+        res.json({ success: true, clearedAmount: bonus, user: updated });
+    } catch (err) {
+        res.status(500).json({ error: err.message });
+    }
+});
+
 // ============================================
 // WITHDRAWAL MANAGEMENT
 // ============================================
