@@ -1,7 +1,7 @@
 import React, { useState, useEffect } from 'react';
 import './App.css';
 
-const API_BASE = '/api/admin';
+const API_BASE = import.meta.env.VITE_API_URL || '/api/admin';
 
 export default function App() {
   const [adminKey, setAdminKey] = useState(localStorage.getItem('light_admin_key') || '');
