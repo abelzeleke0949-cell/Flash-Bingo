@@ -147,7 +147,10 @@ export default function GameRoom({ gameState, isPlay, myCards, onMarkNumber, onC
             </div>
           )}
 
-          {/* Called numbers list — only in play mode */}
+          {/* Called numbers list — only in play mode. Height-capped + scrollable
+              so this list growing (up to 75 numbers over a game) never pushes
+              the cards below it down the page — cards stay in a fixed position
+              on screen for the whole game, which matters most with 3-4 cards. */}
           {isPlay && allCalledReversed.length > 0 && (
             <div>
               <div style={{ fontSize: '12px', color: 'var(--text-muted)', textAlign: 'center', marginBottom: '6px' }}>
@@ -158,7 +161,9 @@ export default function GameRoom({ gameState, isPlay, myCards, onMarkNumber, onC
                 flexWrap: 'wrap',
                 gap: '6px',
                 justifyContent: 'center',
-                padding: '4px'
+                padding: '4px',
+                maxHeight: '110px',
+                overflowY: 'auto'
               }}>
                 {allCalledReversed.map((n, i) => {
                   const { letter, num } = parseNumber(n);

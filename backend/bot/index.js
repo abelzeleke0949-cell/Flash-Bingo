@@ -109,18 +109,24 @@ bot.on('contact', async (ctx) => {
     }
 });
 
-// Deposit flow (Restricted to Telebirr Only)
+// Deposit flow — Telebirr (auto-credited by phone match) or CBE Account
 bot.hears(/^\/deposit|Deposit 💰/i, async (ctx) => {
     await ctx.reply(
         "⚡ Light Bingo - የገንዘብ ማስገቢያ አማራጭ (Deposit Option):\nከ20 ብር እስከ 10,000 ብር ማስገባት ይችላሉ።\n\nየመክፈያ አማራጩን ይምረጡ:",
         Markup.inlineKeyboard([
-            [Markup.button.callback("ቴሌብር (Telebirr) 📱", "pay_telebirr")]
+            [Markup.button.callback("ቴሌብር (Telebirr) 📱", "pay_telebirr")],
+            [Markup.button.callback("የኢትዮጵያ ንግድ ባንክ (CBE Account) 🏦", "pay_cbe")]
         ])
     );
 });
 
 bot.action('pay_telebirr', async (ctx) => {
     const msg = `📱 Light Bingo - የቴሌብር (Telebirr) መክፈያ አድራሻ:\n\n1. ስልክ ቁጥር: 0973047204\n2. ማስገባት የሚፈልጉትን ገንዘብ ይላኩ (20 - 10,000 ብር)\n\n⚠️ ጠቃሚ ማሳሰቢያ: ገንዘቡን ሲልኩ እዚህ ቦት ላይ በተመዘገቡበት (contact share ባደረጉበት) ስልክ ቁጥር ብቻ ይላኩ!\n\nገንዘቡ እንደተላከ ሲስተሙ በራሱ ጊዜ ወዲያውኑ ወደ ሂሳብዎ ገቢ ያደርጋል። ምንም አይነት የትራንዛክሽን ቁጥር መላክ አያስፈልግዎትም! ⚡`;
+    await ctx.reply(msg);
+});
+
+bot.action('pay_cbe', async (ctx) => {
+    const msg = `🏦 Light Bingo - የኢትዮጵያ ንግድ ባንክ (CBE) መክፈያ አድራሻ:\n\n1. አካውንት ቁጥር: 1000413101038\n2. የባለቤት ስም: Ezana Haile\n\nማስገባት የሚፈልጉትን ገንዘብ ወደዚህ አካውንት ይላኩ (20 - 10,000 ብር)።\n\n⚠️ ገንዘቡን እንደላኩ የደረሰኝ ፎቶ (screenshot) ለ Support ይላኩ፣ ገቢው ተረጋግጦ ወደ ሂሳብዎ ይገባል። ⚡`;
     await ctx.reply(msg);
 });
 
@@ -144,7 +150,7 @@ bot.hears(/^\/withdraw|Withdraw 💸/i, async (ctx) => {
         Markup.inlineKeyboard([
             [Markup.button.callback("ቴሌብር (Telebirr)", "withdraw_telebirr")],
             [Markup.button.callback("የኢትዮጵያ ንግድ ባንክ (CBE Account)", "withdraw_cbe_acc")],
-            [Markup.button.callback("CBE Wallet", "withdraw_cbe_wallet")]
+            [Markup.button.callback("ሌላ ባንክ (Other Bank)", "withdraw_other_bank")]
         ])
     );
 });
@@ -157,14 +163,14 @@ bot.action('withdraw_telebirr', async (ctx) => {
     await ctx.reply("ስንት ብር ማውጣት ይፈልጋሉ?\n\n⚠️ ዝቅተኛ (Minimum) ማውጣት: 30 ብር\n\nእባክዎ ማውጣት የሚፈልጉትን የብር መጠን ብቻ ይፃፉ (ምሳሌ: 50)");
 });
 
-bot.action('withdraw_cbe_wallet', async (ctx) => {
-    withdrawalState.set(ctx.from.id.toString(), 'CBE Wallet');
-    await ctx.reply("ስንት ብር ማውጣት ይፈልጋሉ?\n\n⚠️ ዝቅተኛ (Minimum) ማውጣት: 30 ብር\n\nእባክዎ ማውጣት የሚፈልጉትን የብር መጠን ብቻ ይፃፉ (ምሳሌ: 50)");
-});
-
 bot.action('withdraw_cbe_acc', async (ctx) => {
     withdrawalState.set(ctx.from.id.toString(), 'CBE Account');
     await ctx.reply("ስንት ብር ማውጣት ይፈልጋሉ? እና የCBE አካውንት ቁጥርዎን ይፃፉ\n\n⚠️ ዝቅተኛ (Minimum) ማውጣት: 30 ብር\n\nምሳሌ: 50 1000123456789");
+});
+
+bot.action('withdraw_other_bank', async (ctx) => {
+    withdrawalState.set(ctx.from.id.toString(), 'Other Bank');
+    await ctx.reply("ስንት ብር ማውጣት ይፈልጋሉ? የባንክ ስም እና የአካውንት ቁጥርዎን ይፃፉ\n\n⚠️ ዝቅተኛ (Minimum) ማውጣት: 30 ብር\n\nምሳሌ: 50 Awash Bank 1000123456789\n(መጠን, የባንክ ስም, አካውንት ቁጥር)");
 });
 
 bot.on('text', async (ctx, next) => {
@@ -197,6 +203,15 @@ bot.on('text', async (ctx, next) => {
         } else {
             return ctx.reply("እባክዎ መጠኑን እና አካውንት ቁጥሩን በአንድ ላይ ይፃፉ! (ምሳሌ: 50 1000123456789)");
         }
+    } else if (method === 'Other Bank') {
+        const parts = text.split(' ');
+        amount = parseInt(parts[0]);
+        if (parts.length < 3) {
+            return ctx.reply("እባክዎ መጠኑን፣ የባንክ ስም እና አካውንት ቁጥሩን በአንድ ላይ ይፃፉ! (ምሳሌ: 50 Awash Bank 1000123456789)");
+        }
+        const accountNumber = parts[parts.length - 1];
+        const bankName = parts.slice(1, -1).join(' ');
+        accountDetail = `${bankName} - ${accountNumber}`;
     } else {
         amount = parseInt(text);
         if (!user.phoneNumber) {
@@ -476,7 +491,7 @@ bot.hears(/^\/help|Help ❓/i, async (ctx) => {
         `   • በተሰጠው ስልክ ቁጥር (0703431313) በተመዘገቡበት ስልክዎ ገንዘቡን ይላኩ።\n` +
         `   • ሲስተሙ በራሱ ጊዜ ወዲያውኑ ገቢ ያደርግልዎታል!\n\n` +
         `💸 ገንዘብ ለማውጣት (/withdraw):\n` +
-        `   • ያሸነፉትን ገንዘብ ወደ ሂሳብዎ ለማስገባት መጠየቂያ (ቴሌብር፣ CBE አካውንት፣ CBE Wallet)።\n\n` +
+        `   • ያሸነፉትን ገንዘብ ወደ ሂሳብዎ ለማስገባት መጠየቂያ (ቴሌብር፣ CBE አካውንት፣ ሌላ ባንክ)።\n\n` +
         `📖 አጨዋወት (/how_to_play):\n` +
         `   • ጨዋታውንና ማስገቢያውን እንዴት እንደሚጠቀሙ ለማየት።\n\n` +
         `📞 ለተጨማሪ እርዳታ እና ለጥያቄዎች የ Light Bingo ድጋፍ ያግኙ:\n` +
