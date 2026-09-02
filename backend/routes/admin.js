@@ -169,25 +169,27 @@ router.post('/user/balance', async (req, res) => {
     }
 });
 
-// Retroactively mark part of a user's EXISTING balance as a real deposit —
-// does NOT change their balance, only raises totalDeposited (their
-// withdrawal cap). For historical admin adjustments made before creditDeposit
-// existed, where there's no Transaction record to backfill from.
-router.post('/user/mark-deposited', async (req, res) => {
+// Permanently delete a player's account. Blocked if they have a pending
+// withdrawal — deleting the User document would strand that frozen money
+// with no account left for approve/reject to resolve it against. Historical
+// Transaction/Withdrawal records are left in place (financial audit trail),
+// only the User document itself is removed.
+router.delete('/user/:telegramId', async (req, res) => {
     try {
-        const { telegramId, amount } = req.body;
+        const { telegramId } = req.params;
 
-        if (!telegramId || amount === undefined || isNaN(amount) || Number(amount) <= 0) {
-            return res.status(400).json({ error: 'Invalid telegramId or amount' });
+        const user = await User.findOne({ telegramId: String(telegramId) });
+        if (!user) {
+            return res.status(404).json({ error: 'User not found' });
         }
 
-        const result = await walletService.markAsDeposited(telegramId, Number(amount));
-
-        if (!result.success) {
-            return res.status(400).json({ error: result.error });
+        const pendingWithdrawal = await Withdrawal.findOne({ telegramId: String(telegramId), status: 'pending' });
+        if (pendingWithdrawal) {
+            return res.status(400).json({ error: 'Cannot delete: player has a pending withdrawal request. Approve, reject, or cancel it first.' });
         }
 
-        res.json({ success: true, user: result.user });
+        await User.deleteOne({ telegramId: String(telegramId) });
+        res.json({ success: true });
     } catch (err) {
         res.status(500).json({ error: err.message });
     }
@@ -340,6 +342,70 @@ router.delete('/transactions/:id', async (req, res) => {
         }
         await Transaction.deleteOne({ _id: txn._id });
         res.json({ success: true, deletedId: String(txn._id) });
+    } catch (err) {
+        res.status(500).json({ error: err.message });
+    }
+});
+
+// Manually claim a deposit the sms-webhook couldn't auto-match (e.g. a CBE
+// deposit, or a Telebirr one where the masked phone matched 0 or 2+ users).
+// Looked up by exact Telegram ID first, then by the trailing digits of a
+// phone number — matching the same suffix convention the webhook's own
+// auto-claim uses, since a stored phoneNumber may or may not include a
+// country code prefix.
+router.post('/transactions/:id/claim', async (req, res) => {
+    try {
+        const { identifier } = req.body;
+        if (!identifier || !identifier.trim()) {
+            return res.status(400).json({ error: 'Player Telegram ID or phone number is required' });
+        }
+
+        const txn = await Transaction.findById(req.params.id);
+        if (!txn) {
+            return res.status(404).json({ error: 'Transaction not found' });
+        }
+        if (txn.status === 'claimed') {
+            return res.status(400).json({ error: 'This deposit is already claimed' });
+        }
+
+        const trimmed = identifier.trim();
+        let user = await User.findOne({ telegramId: trimmed });
+
+        if (!user) {
+            const digits = trimmed.replace(/\D/g, '');
+            if (digits.length < 4) {
+                return res.status(404).json({ error: 'No player found with that Telegram ID, and the phone number is too short to match by' });
+            }
+            const last4 = digits.slice(-4);
+            const matches = await User.find({ phoneNumber: new RegExp(`${last4}$`) });
+            if (matches.length === 0) {
+                return res.status(404).json({ error: 'No player found with that Telegram ID or phone number' });
+            }
+            if (matches.length > 1) {
+                return res.status(400).json({ error: `${matches.length} players' phone numbers end in those digits — use their exact Telegram ID instead` });
+            }
+            user = matches[0];
+        }
+
+        txn.status = 'claimed';
+        txn.claimedBy = user.telegramId;
+        txn.claimedAt = new Date();
+        await txn.save();
+
+        // Real money received — must count as a deposit, not just a balance
+        // bump, so it raises how much this user can later withdraw.
+        const result = await walletService.creditDeposit(user.telegramId, txn.amount);
+
+        try {
+            await bot.telegram.sendMessage(
+                user.telegramId,
+                `🎉 ሰበር ዜና! የ ${txn.amount} ብር ክፍያዎ በተሳካ ሁኔታ ገቢ ሆኗል!\n\nአዲሱ ቀሪ ሂሳብዎ: ${result.user.balance} ብር።`
+            );
+        } catch (botErr) {
+            console.warn(`Could not notify user ${user.telegramId} of manual claim:`, botErr.message);
+        }
+
+        res.json({ success: true, transaction: txn, user: result.user });
     } catch (err) {
         res.status(500).json({ error: err.message });
     }

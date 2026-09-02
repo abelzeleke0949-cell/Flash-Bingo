@@ -127,9 +127,25 @@ bot.action('pay_telebirr', async (ctx) => {
     await ctx.reply(msg);
 });
 
+// Conversational state: telegramIds currently expected to reply with their
+// CBE account number, to link it for auto-detected deposits (see the
+// sms-webhook's CBE branch in backend/index.js, which matches an incoming
+// deposit notification's masked sender account against this field).
+const cbeLinkState = new Set();
+
 bot.action('pay_cbe', async (ctx) => {
-    const msg = `🏦 Light Bingo - የኢትዮጵያ ንግድ ባንክ (CBE) መክፈያ አድራሻ:\n\n1. አካውንት ቁጥር: 1000413101038\n2. የባለቤት ስም: Ezana Haile\n\nማስገባት የሚፈልጉትን ገንዘብ ወደዚህ አካውንት ይላኩ (20 - 10,000 ብር)።\n\n⚠️ ገንዘቡን እንደላኩ የደረሰኝ ፎቶ (screenshot) ለ Support ይላኩ፣ ገቢው ተረጋግጦ ወደ ሂሳብዎ ይገባል። ⚡`;
+    const telegramId = ctx.from.id.toString();
+    const user = await User.findOne({ telegramId });
+
+    const msg = `🏦 Light Bingo - የኢትዮጵያ ንግድ ባንክ (CBE) መክፈያ አድራሻ:\n\n1. አካውንት ቁጥር: 1000413101038\n2. የባለቤት ስም: Ezana Haile\n\nማስገባት የሚፈልጉትን ገንዘብ ወደዚህ አካውንት ይላኩ (20 - 10,000 ብር)።`;
     await ctx.reply(msg);
+
+    if (user && user.cbeAccountNumber) {
+        await ctx.reply(`✅ የCBE አካውንትዎ ተመዝግቧል (የመጨረሻ 4 ቁጥር: ${user.cbeAccountNumber.slice(-4)})። ከዚህ አካውንት ሲልኩ ገንዘቡ ራሱ ወዲያውኑ ወደ ሂሳብዎ ይገባል!`);
+    } else {
+        cbeLinkState.add(telegramId);
+        await ctx.reply(`⚡ ገንዘቡ ራሱ ወዲያውኑ ወደ ሂሳብዎ እንዲገባ፣ ከምትልኩበት የCBE አካውንት ቁጥርዎ ይላኩልን (ቁጥሮች ብቻ፣ ምሳሌ: 1000123456789)።\n\nይህን ካላደረጉ፣ ገንዘቡን ከላኩ በኋላ የደረሰኝ ፎቶ ለ Support በመላክ ማስገባት ይችላሉ።`);
+    }
 });
 
 bot.command('pay', async (ctx) => {
@@ -272,6 +288,31 @@ bot.on('text', async (ctx, next) => {
         ])
     );
     await sendMainMenu(ctx, result.user);
+});
+
+// Captures a player's reply after tapping "pay_cbe" — links their sending
+// CBE account number so the sms-webhook can auto-match future deposits.
+bot.on('text', async (ctx, next) => {
+    const telegramId = ctx.from.id.toString();
+    if (!cbeLinkState.has(telegramId)) {
+        return next();
+    }
+
+    const text = ctx.message.text.trim();
+    const reservedWords = ['play', 'deposit', 'withdraw', 'balance', 'history', 'invite', 'how', 'update', 'help', 'start'];
+    if (text.startsWith('/') || reservedWords.some(word => text.toLowerCase().startsWith(word))) {
+        cbeLinkState.delete(telegramId);
+        return next();
+    }
+
+    const digits = text.replace(/\D/g, '');
+    if (digits.length < 8 || digits.length > 16) {
+        return ctx.reply("እባክዎ ትክክለኛ የCBE አካውንት ቁጥር ይላኩ (ቁጥሮች ብቻ፣ ለምሳሌ: 1000123456789)።");
+    }
+
+    cbeLinkState.delete(telegramId);
+    await User.findOneAndUpdate({ telegramId }, { $set: { cbeAccountNumber: digits } });
+    await ctx.reply(`✅ የCBE አካውንትዎ ተመዝግቧል (የመጨረሻ 4 ቁጥር: ${digits.slice(-4)})! ከዚህ አካውንት ሲልኩ ገንዘቡ ራሱ ወደ ሂሳብዎ ይገባል።`);
 });
 
 // Player-initiated cancellation of their own still-pending withdrawal —
@@ -466,7 +507,7 @@ bot.hears(/^\/how_to_play|How to Play 📖/i, async (ctx) => {
     const instructions = `📖 Light Bingo - አጨዋወትና አጠቃቀም መመሪያ:\n\n` +
         `1️⃣ ገንዘብ ማስገባት (How to Deposit):\n` +
         `   • /deposit የሚለውን ይጫኑና ቴሌብር ይምረጡ።\n` +
-        `   • ቴሌብር (Telebirr): 09XXXXXXXX\n` +
+        `   • ቴሌብር (Telebirr): 0973047204\n` +
         `   • ⚠️ ጥብቅ ማሳሰቢያ: ገንዘቡን ሲልኩ ቦት ላይ በተመዘገቡበት (contact ባጋሩበት) ስልክ ቁጥር ብቻ ይላኩ!\n` +
         `   • ገንዘቡን እንደላኩ ሲስተሙ በራሱ ጊዜ ፈልጎ ወዲያውኑ ገቢ ያደርግልዎታል።\n\n` +
         `2️⃣ መግቢያና ምርጫ:\n` +
@@ -490,7 +531,7 @@ bot.hears(/^\/help|Help ❓/i, async (ctx) => {
     const helpText = `⚡ Light Bingo - የረዳት እና መረጃ ማዕከል (Help & Support):\n\n` +
         `💰 ገንዘብ ለማስገባት (/deposit):\n` +
         `   • ቴሌብር (Telebirr) አማራጭን ይምረጡ።\n` +
-        `   • በተሰጠው ስልክ ቁጥር (0703431313) በተመዘገቡበት ስልክዎ ገንዘቡን ይላኩ።\n` +
+        `   • በተሰጠው ስልክ ቁጥር (0973047204) በተመዘገቡበት ስልክዎ ገንዘቡን ይላኩ።\n` +
         `   • ሲስተሙ በራሱ ጊዜ ወዲያውኑ ገቢ ያደርግልዎታል!\n\n` +
         `💸 ገንዘብ ለማውጣት (/withdraw):\n` +
         `   • ያሸነፉትን ገንዘብ ወደ ሂሳብዎ ለማስገባት መጠየቂያ (ቴሌብር፣ CBE አካውንት፣ ሌላ ባንክ)።\n\n` +
@@ -498,7 +539,7 @@ bot.hears(/^\/help|Help ❓/i, async (ctx) => {
         `   • ጨዋታውንና ማስገቢያውን እንዴት እንደሚጠቀሙ ለማየት።\n\n` +
         `📞 ለተጨማሪ እርዳታ እና ለጥያቄዎች የ Light Bingo ድጋፍ ያግኙ:\n` +
         `👉 ቴሌግራም (Telegram): @LightBingoSupport\n` +
-        `👉 ስልክ ቁጥር (Phone Support): 0703431313`;
+        `👉 ስልክ ቁጥር (Phone Support): 0973047204`;
     await ctx.reply(helpText);
 });
 

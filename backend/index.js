@@ -370,21 +370,27 @@ app.post('/api/sms-webhook', webhookLimiter, requireWebhookAuth, async (req, res
     // Create new transaction object
     txn = new Transaction({ txnId, amount, senderInfo, status: 'unclaimed', rawSms: text });
     
-    // Attempt Auto-Deposit based on Masked Phone Number
-    let phoneLast4 = null;
+    // Attempt Auto-Deposit: Telebirr matches by the masked sender phone
+    // number in the SMS; CBE has no phone number in its SMS, so it matches
+    // by the masked sender account number against a player's self-linked
+    // cbeAccountNumber (see bot/index.js's 'pay_cbe' action + cbeLinkState).
+    let matchQuery = null;
     let autoClaimedUser = null;
 
     if (text.toLowerCase().includes('telebirr') || text.includes('ቴሌብር')) {
         let phoneMatch = text.match(/\((?:251|0)?[97]\*+(\d{4})\)/);
         if (phoneMatch) {
-            phoneLast4 = phoneMatch[1];
+            matchQuery = { phoneNumber: new RegExp(`${phoneMatch[1]}$`) };
+        }
+    } else if (text.includes('CBE') || text.includes('cbe.com.et') || text.includes('ንግድ ባንክ') || text.toLowerCase().includes('cbe')) {
+        let acctMatch = text.match(/from account\s+[\d*]*(\d{4})\s*\(/i);
+        if (acctMatch) {
+            matchQuery = { cbeAccountNumber: new RegExp(`${acctMatch[1]}$`) };
         }
     }
 
-    if (phoneLast4) {
-        // Find users matching the last 4 digits
-        const regex = new RegExp(`${phoneLast4}$`);
-        const matchingUsers = await User.find({ phoneNumber: regex });
+    if (matchQuery) {
+        const matchingUsers = await User.find(matchQuery);
 
         if (matchingUsers.length === 1) {
             autoClaimedUser = matchingUsers[0];
@@ -422,7 +428,7 @@ app.post('/api/sms-webhook', webhookLimiter, requireWebhookAuth, async (req, res
 
             return res.json({ success: true, txnId, amount, autoClaimed: true });
         } else {
-            console.log(`⚠️ Auto-claim failed for ${txnId}: Found ${matchingUsers.length} users ending in ${phoneLast4}`);
+            console.log(`⚠️ Auto-claim failed for ${txnId}: found ${matchingUsers.length} matching users`);
         }
     }
 

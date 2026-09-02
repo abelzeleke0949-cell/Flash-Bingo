@@ -4,6 +4,11 @@ const userSchema = new mongoose.Schema({
     telegramId: { type: String, required: true, unique: true },
     username: { type: String },
     phoneNumber: { type: String },
+    // CBE account the player deposits FROM, self-registered so the SMS
+    // webhook can auto-match a CBE deposit notification (which only reveals
+    // a masked sender account, not a phone number) the same way Telebirr
+    // deposits are matched by phone number.
+    cbeAccountNumber: { type: String },
     balance: { type: Number, default: 0 },
     bonusBalance: { type: Number, default: 0 }, // Portion of balance that is bonus (non-withdrawable until deposit)
     frozenBalance: { type: Number, default: 0 }, // Amount locked for pending withdrawals

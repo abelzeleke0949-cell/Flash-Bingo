@@ -148,26 +148,20 @@ export default function App() {
     }
   };
 
-  // For historical adjustments made before real deposits were tracked
-  // separately — raises totalDeposited (their withdrawal cap) without
-  // touching balance, since balance was already credited back then.
-  const handleMarkDeposited = async (user) => {
-    const amount = prompt(
-      `How much of ${user.username || user.telegramId}'s current balance (${user.balance} ETB) should count as a real, withdrawable deposit?\n\nThis does NOT change their balance — it only raises how much they're allowed to withdraw.`
-    );
-    if (amount === null) return; // cancelled
-    const num = Number(amount);
-    if (!amount || isNaN(num) || num <= 0) {
-      alert('❌ Enter a valid positive amount.');
-      return;
-    }
+  // Permanently deletes the player's account. Server-side blocks this if
+  // they have a pending withdrawal request.
+  const handleDeletePlayer = async (user) => {
+    if (!window.confirm(
+      `Delete player ${user.username || user.telegramId}?\n\n` +
+      `Telegram ID: ${user.telegramId}\n` +
+      `Current balance: ${user.balance} ETB\n\n` +
+      `This permanently deletes their account. This cannot be undone.`
+    )) return;
+
     try {
-      await apiFetch('/user/mark-deposited', {
-        method: 'POST',
-        body: JSON.stringify({ telegramId: user.telegramId, amount: num })
-      });
+      await apiFetch(`/user/${user.telegramId}`, { method: 'DELETE' });
       loadTabData('players');
-      alert(`✅ Marked ${num} ETB as a real deposit for ${user.username || user.telegramId}.`);
+      alert(`✅ Deleted ${user.username || user.telegramId}.`);
     } catch (err) {
       alert(`❌ Error: ${err.message}`);
     }
@@ -196,6 +190,30 @@ export default function App() {
       loadTabData('deposits');
     } catch (err) {
       alert(`❌ Error deleting transaction: ${err.message}`);
+    }
+  };
+
+  // Manually assigns an unclaimed deposit (e.g. a CBE deposit that had no
+  // linked account, or a Telebirr one that failed to auto-match) to a
+  // specific player, by their Telegram ID or phone number.
+  const handleClaimTransaction = async (txn) => {
+    const identifier = prompt(
+      `Claim this ${txn.amount} ETB deposit (${txn.senderInfo || txn.txnId}) for which player?\n\nEnter their Telegram ID or phone number:`
+    );
+    if (identifier === null) return; // cancelled
+    if (!identifier.trim()) {
+      alert('❌ Enter a Telegram ID or phone number.');
+      return;
+    }
+    try {
+      const res = await apiFetch(`/transactions/${txn._id}/claim`, {
+        method: 'POST',
+        body: JSON.stringify({ identifier: identifier.trim() })
+      });
+      loadTabData('deposits');
+      alert(`✅ Claimed ${txn.amount} ETB for ${res.user.username || res.user.telegramId}. New balance: ${res.user.balance} ETB. Player notified on Telegram.`);
+    } catch (err) {
+      alert(`❌ Error: ${err.message}`);
     }
   };
 
@@ -412,11 +430,11 @@ export default function App() {
                         </button>
                         <button
                           className="btn-ghost"
-                          style={{ border: '1px solid var(--emerald)', color: 'var(--emerald)' }}
-                          onClick={() => handleMarkDeposited(u)}
-                          title="Retroactively count part of their existing balance as a real, withdrawable deposit — for adjustments made before this was tracked automatically"
+                          style={{ border: '1px solid var(--rose)', color: 'var(--rose)' }}
+                          onClick={() => handleDeletePlayer(u)}
+                          title="Permanently delete this player's account"
                         >
-                          ✅ Mark as Real Deposit
+                          🗑️ Delete Player
                         </button>
                       </td>
                     </tr>
@@ -511,15 +529,25 @@ export default function App() {
                     </td>
                     <td><code>{t.claimedBy || '—'}</code></td>
                     <td style={{ color: 'var(--text-secondary)', fontSize: '0.85rem' }}>{new Date(t.receivedAt).toLocaleString()}</td>
-                    <td>
+                    <td style={{ display: 'flex', gap: '8px', flexWrap: 'wrap' }}>
                       {t.status === 'unclaimed' && (
-                        <button
-                          className="btn-ghost"
-                          style={{ border: '1px solid var(--rose)', color: 'var(--rose)', padding: '6px 12px', fontSize: '0.85rem' }}
-                          onClick={() => handleDeleteTransaction(t._id)}
-                        >
-                          🗑️ Delete
-                        </button>
+                        <>
+                          <button
+                            className="btn-ghost"
+                            style={{ border: '1px solid var(--emerald)', color: 'var(--emerald)', padding: '6px 12px', fontSize: '0.85rem' }}
+                            onClick={() => handleClaimTransaction(t)}
+                            title="Manually assign this deposit to a player by Telegram ID or phone number"
+                          >
+                            ✅ Claim
+                          </button>
+                          <button
+                            className="btn-ghost"
+                            style={{ border: '1px solid var(--rose)', color: 'var(--rose)', padding: '6px 12px', fontSize: '0.85rem' }}
+                            onClick={() => handleDeleteTransaction(t._id)}
+                          >
+                            🗑️ Delete
+                          </button>
+                        </>
                       )}
                     </td>
                   </tr>

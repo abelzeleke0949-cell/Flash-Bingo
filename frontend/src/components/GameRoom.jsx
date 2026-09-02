@@ -84,6 +84,10 @@ export default function GameRoom({ gameState, isPlay, myCards, onMarkNumber, onC
 
   const isWaiting = gameState.state === 'COUNTDOWN' || gameState.status === 'waiting';
   const hasCards = myCards && myCards.length > 0;
+  // 2-4 cards means a 2-row grid below — shrink the live-numbers panel so the
+  // whole screen (panel + cards) fits without scrolling, which is what
+  // actually keeps the cards from appearing to drift down mid-game.
+  const isMultiCard = myCards && myCards.length > 1;
   const noOtherPlayers = gameState.playersCount <= 1;
 
   return (
@@ -114,15 +118,15 @@ export default function GameRoom({ gameState, isPlay, myCards, onMarkNumber, onC
       {/* ── LIVE NUMBERS AREA ── */}
       {isPlay ? (
         /* Play mode or waiting: full live numbers area */
-        <div className="glass-panel live-numbers-area" style={{ padding: '12px 15px', margin: '8px 0', minHeight: isPlay ? '210px' : '60px' }}>
+        <div className="glass-panel live-numbers-area" style={{ padding: isMultiCard ? '8px 12px' : '12px 15px', margin: '8px 0', minHeight: isPlay ? (isMultiCard ? '130px' : '210px') : '60px' }}>
           {currentNumber ? (
-            <div style={{ textAlign: 'center', marginBottom: isPlay ? '10px' : 0 }}>
-              <span style={{ fontSize: '14px', color: 'var(--text-muted)', display: 'block', marginBottom: '4px' }}>
+            <div style={{ textAlign: 'center', marginBottom: isPlay ? (isMultiCard ? '4px' : '10px') : 0 }}>
+              <span style={{ fontSize: isMultiCard ? '11px' : '14px', color: 'var(--text-muted)', display: 'block', marginBottom: '2px' }}>
                 ወቅታዊ ቁጥር
               </span>
               <div style={{ display: 'inline-flex', alignItems: 'baseline', gap: '2px', lineHeight: 1 }}>
                 <span style={{
-                  fontSize: isPlay ? '72px' : '36px',
+                  fontSize: isPlay ? (isMultiCard ? '40px' : '72px') : '36px',
                   fontWeight: '900',
                   color: 'var(--text-color)',
                   textShadow: '0 0 20px rgba(255,255,255,0.6)',
@@ -131,7 +135,7 @@ export default function GameRoom({ gameState, isPlay, myCards, onMarkNumber, onC
                   {parseNumber(currentNumber).letter}
                 </span>
                 <span style={{
-                  fontSize: isPlay ? '72px' : '36px',
+                  fontSize: isPlay ? (isMultiCard ? '40px' : '72px') : '36px',
                   fontWeight: '900',
                   color: '#ff3b3b',
                   textShadow: '0 0 20px rgba(255,60,60,0.7)',
@@ -149,20 +153,22 @@ export default function GameRoom({ gameState, isPlay, myCards, onMarkNumber, onC
 
           {/* Called numbers list — only in play mode. Height-capped + scrollable
               so this list growing (up to 75 numbers over a game) never pushes
-              the cards below it down the page — cards stay in a fixed position
-              on screen for the whole game, which matters most with 3-4 cards. */}
+              the cards below it down the page. Shrunk further for 2-4 cards,
+              where the card grid below needs the extra room to fit on screen
+              without scrolling — that's what actually keeps cards from
+              appearing to drift down mid-game. */}
           {isPlay && allCalledReversed.length > 0 && (
             <div>
-              <div style={{ fontSize: '12px', color: 'var(--text-muted)', textAlign: 'center', marginBottom: '6px' }}>
+              <div style={{ fontSize: isMultiCard ? '10px' : '12px', color: 'var(--text-muted)', textAlign: 'center', marginBottom: '4px' }}>
                 የተጠሩ ቁጥሮች ({drawnNumbers.length})
               </div>
               <div style={{
                 display: 'flex',
                 flexWrap: 'wrap',
-                gap: '6px',
+                gap: isMultiCard ? '4px' : '6px',
                 justifyContent: 'center',
                 padding: '4px',
-                maxHeight: '110px',
+                maxHeight: isMultiCard ? '54px' : '110px',
                 overflowY: 'auto'
               }}>
                 {allCalledReversed.map((n, i) => {
@@ -175,9 +181,9 @@ export default function GameRoom({ gameState, isPlay, myCards, onMarkNumber, onC
                       background: isCurrent ? 'rgba(0, 200, 255, 0.18)' : 'rgba(0,40,100,0.45)',
                       border: isCurrent ? '1px solid rgba(0,200,255,0.6)' : '1px solid rgba(0,150,200,0.2)',
                       borderRadius: '8px',
-                      padding: '3px 8px',
+                      padding: isMultiCard ? '2px 6px' : '3px 8px',
                       fontWeight: '800',
-                      fontSize: isCurrent ? '16px' : '13px',
+                      fontSize: isMultiCard ? (isCurrent ? '13px' : '11px') : (isCurrent ? '16px' : '13px'),
                       transition: 'all 0.2s'
                     }}>
                       <span style={{ color: '#ffffff' }}>{letter}</span>

@@ -100,9 +100,14 @@ body {
   justify-items: center;
 }
 
+/* Multi-card layout (2-4 cards) is deliberately more compact than the
+   single-card layout — the whole cards-container plus live-numbers-area has
+   to fit inside a typical Telegram WebView's visible height with no
+   scrolling, otherwise the page scrolls and the cards look like they're
+   "drifting" as the page grows. */
 .cards-container.multi-cards {
   grid-template-columns: 1fr 1fr;
-  gap: 12px;
+  gap: 8px;
 }
 
 .cards-container.multi-cards .bingo-card {
@@ -111,35 +116,36 @@ body {
 }
 
 .cards-container.multi-cards .card-header {
-  padding: 8px 10px;
-  font-size: 14px;
+  padding: 5px 8px;
+  font-size: 12px;
   font-weight: bold;
 }
 
 .cards-container.multi-cards .card-header button {
-  padding: 3px 8px;
-  font-size: 12px;
+  padding: 2px 6px;
+  font-size: 10px;
   font-weight: 800;
 }
 
 .cards-container.multi-cards .bingo-header-row {
-  padding: 8px 6px 2px 6px;
-  font-size: 16px;
+  padding: 4px 4px 1px 4px;
+  font-size: 12px;
 }
 
 .cards-container.multi-cards .bingo-grid {
-  gap: 4px;
-  padding: 6px;
+  gap: 3px;
+  padding: 4px;
 }
 
 .cards-container.multi-cards .grid-cell {
-  font-size: 14px;
+  aspect-ratio: 1.1;
+  font-size: 12px;
   font-weight: 800;
-  border-radius: 6px;
+  border-radius: 5px;
 }
 
 .cards-container.multi-cards .free-cell {
-  font-size: 11px;
+  font-size: 9px;
 }
 
 /* Glassmorphism Panel */
