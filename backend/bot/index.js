@@ -133,15 +133,19 @@ bot.action('pay_telebirr', async (ctx) => {
 // deposit notification's masked sender account against this field).
 const cbeLinkState = new Set();
 
+const CBE_DEPOSIT_INFO_MSG = `🏦 Light Bingo - የኢትዮጵያ ንግድ ባንክ (CBE) መክፈያ አድራሻ:\n\n1. አካውንት ቁጥር: 1000413101038\n2. የባለቤት ስም: Ezana Haile\n\nማስገባት የሚፈልጉትን ገንዘብ ወደዚህ አካውንት ይላኩ (20 - 10,000 ብር)።`;
+
+// Registered players get the deposit info immediately. New ones must link
+// their sending CBE account first — the deposit info only comes back after
+// they reply with it (see the cbeLinkState text handler below), so a
+// deposit never gets sent from an unlinked account and left unmatchable.
 bot.action('pay_cbe', async (ctx) => {
     const telegramId = ctx.from.id.toString();
     const user = await User.findOne({ telegramId });
 
-    const msg = `🏦 Light Bingo - የኢትዮጵያ ንግድ ባንክ (CBE) መክፈያ አድራሻ:\n\n1. አካውንት ቁጥር: 1000413101038\n2. የባለቤት ስም: Ezana Haile\n\nማስገባት የሚፈልጉትን ገንዘብ ወደዚህ አካውንት ይላኩ (20 - 10,000 ብር)።`;
-    await ctx.reply(msg);
-
     if (user && user.cbeAccountNumber) {
         await ctx.reply(`✅ የCBE አካውንትዎ ተመዝግቧል (የመጨረሻ 4 ቁጥር: ${user.cbeAccountNumber.slice(-4)})። ከዚህ አካውንት ሲልኩ ገንዘቡ ራሱ ወዲያውኑ ወደ ሂሳብዎ ይገባል!`);
+        await ctx.reply(CBE_DEPOSIT_INFO_MSG);
     } else {
         cbeLinkState.add(telegramId);
         await ctx.reply(`⚡እባክህን የcbe አካውንት ቁጥር አስገባ`);
@@ -313,6 +317,7 @@ bot.on('text', async (ctx, next) => {
     cbeLinkState.delete(telegramId);
     await User.findOneAndUpdate({ telegramId }, { $set: { cbeAccountNumber: digits } });
     await ctx.reply(`✅ የCBE አካውንትዎ ተመዝግቧል (የመጨረሻ 4 ቁጥር: ${digits.slice(-4)})! ከዚህ አካውንት ሲልኩ ገንዘቡ ራሱ ወደ ሂሳብዎ ይገባል።`);
+    await ctx.reply(CBE_DEPOSIT_INFO_MSG);
 });
 
 // Player-initiated cancellation of their own still-pending withdrawal —
