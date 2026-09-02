@@ -144,7 +144,7 @@ bot.action('pay_cbe', async (ctx) => {
         await ctx.reply(`✅ የCBE አካውንትዎ ተመዝግቧል (የመጨረሻ 4 ቁጥር: ${user.cbeAccountNumber.slice(-4)})። ከዚህ አካውንት ሲልኩ ገንዘቡ ራሱ ወዲያውኑ ወደ ሂሳብዎ ይገባል!`);
     } else {
         cbeLinkState.add(telegramId);
-        await ctx.reply(`⚡ ገንዘቡ ራሱ ወዲያውኑ ወደ ሂሳብዎ እንዲገባ፣ ከምትልኩበት የCBE አካውንት ቁጥርዎ ይላኩልን (ቁጥሮች ብቻ፣ ምሳሌ: 1000123456789)።\n\nይህን ካላደረጉ፣ ገንዘቡን ከላኩ በኋላ የደረሰኝ ፎቶ ለ Support በመላክ ማስገባት ይችላሉ።`);
+        await ctx.reply(`⚡እባክህን የcbe አካውንት ቁጥር አስገባ`);
     }
 });
 
@@ -178,17 +178,17 @@ const withdrawalState = new Map();
 
 bot.action('withdraw_telebirr', async (ctx) => {
     withdrawalState.set(ctx.from.id.toString(), 'Telebirr');
-    await ctx.reply("ስንት ብር ማውጣት ይፈልጋሉ?\n\n⚠️ ዝቅተኛ (Minimum) ማውጣት: 30 ብር\n\nእባክዎ ማውጣት የሚፈልጉትን የብር መጠን ብቻ ይፃፉ (ምሳሌ: 50)");
+    await ctx.reply("ስንት ብር ማውጣት ይፈልጋሉ?\n\n⚠️ ዝቅተኛ (Minimum) ማውጣት: 50 ብር\n\nእባክዎ ማውጣት የሚፈልጉትን የብር መጠን ብቻ ይፃፉ (ምሳሌ: 50)");
 });
 
 bot.action('withdraw_cbe_acc', async (ctx) => {
     withdrawalState.set(ctx.from.id.toString(), 'CBE Account');
-    await ctx.reply("ስንት ብር ማውጣት ይፈልጋሉ? እና የCBE አካውንት ቁጥርዎን ይፃፉ\n\n⚠️ ዝቅተኛ (Minimum) ማውጣት: 30 ብር\n\nምሳሌ: 50 1000123456789");
+    await ctx.reply("ስንት ብር ማውጣት ይፈልጋሉ? እና የCBE አካውንት ቁጥርዎን ይፃፉ\n\n⚠️ ዝቅተኛ (Minimum) ማውጣት: 50 ብር\n\nምሳሌ: 50 1000123456789");
 });
 
 bot.action('withdraw_other_bank', async (ctx) => {
     withdrawalState.set(ctx.from.id.toString(), 'Other Bank');
-    await ctx.reply("ስንት ብር ማውጣት ይፈልጋሉ? የባንክ ስም እና የአካውንት ቁጥርዎን ይፃፉ\n\n⚠️ ዝቅተኛ (Minimum) ማውጣት: 30 ብር\n\nምሳሌ: 50 Awash Bank 1000123456789\n(መጠን, የባንክ ስም, አካውንት ቁጥር)");
+    await ctx.reply("ስንት ብር ማውጣት ይፈልጋሉ? የባንክ ስም እና የአካውንት ቁጥርዎን ይፃፉ\n\n⚠️ ዝቅተኛ (Minimum) ማውጣት: 50 ብር\n\nምሳሌ: 50 Awash Bank 1000123456789\n(መጠን, የባንክ ስም, አካውንት ቁጥር)");
 });
 
 bot.on('text', async (ctx, next) => {
@@ -241,9 +241,9 @@ bot.on('text', async (ctx, next) => {
         return ctx.reply("እባክዎ ትክክለኛ የብር መጠን ያስገቡ! (ምሳሌ: 50)");
     }
 
-    // Enforce a 30 birr minimum withdrawal. Leave withdrawalState intact so the
+    // Enforce a 50 birr minimum withdrawal. Leave withdrawalState intact so the
     // player can just retype a valid amount without restarting the flow.
-    const MIN_WITHDRAW = 30;
+    const MIN_WITHDRAW = 50;
     if (amount < MIN_WITHDRAW) {
         return ctx.reply(`❌ ቢያንስ ${MIN_WITHDRAW} ብር ማውጣት ይችላሉ። ከ${MIN_WITHDRAW} ብር በታች ማውጣት አይቻልም።`);
     }
