@@ -79,12 +79,12 @@ bot.on('contact', async (ctx) => {
             telegramId,
             username: ctx.from.username || ctx.from.first_name || "Unknown",
             phoneNumber,
-            balance: 10
+            balance: 8
         });
     } else {
         user.phoneNumber = phoneNumber;
         if (isNewRegistration) {
-            user.balance = (user.balance || 0) + 10;
+            user.balance = (user.balance || 0) + 8;
             if (user.referredBy) {
                 const referrer = await User.findOne({ telegramId: user.referredBy });
                 if (referrer) {
@@ -103,7 +103,7 @@ bot.on('contact', async (ctx) => {
     await user.save();
 
     if (isNewRegistration) {
-        await ctx.reply(`⚡ Light Bingo ምዝገባው ተጠናቋል! 🎉 10 ብር የእንኳን ደህና መጡ ሽልማት አግኝተዋል። አጠቃላይ ሂሳብ: ${user.balance} ብር።`);
+        await ctx.reply(`⚡ Light Bingo ምዝገባው ተጠናቋል! 🎉 8 ብር የእንኳን ደህና መጡ ሽልማት አግኝተዋል። አጠቃላይ ሂሳብ: ${user.balance} ብር።`);
         await sendMainMenu(ctx, user);
     } else {
         await ctx.reply("ስልክ ቁጥርዎ ተሻሽሏል!");
