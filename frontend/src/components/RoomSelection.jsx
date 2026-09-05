@@ -42,28 +42,55 @@ export default function RoomSelection({ onSelectRoom }) {
       alignItems: 'center',
       justifyContent: 'center',
       padding: '20px',
-      gap: '16px',
-      width: '100%'
+      width: '100%',
+      minHeight: 'calc(100vh - 120px)'
     }}>
+      <h2 style={{
+        margin: '0 0 20px 0',
+        fontSize: '24px',
+        background: 'linear-gradient(90deg, #00c8ff, #0080ff)',
+        WebkitBackgroundClip: 'text',
+        WebkitTextFillColor: 'transparent',
+        fontWeight: '900'
+      }}>
+        ክፍል ይምረጡ (Choose Room)
+      </h2>
+      
+      <div style={{
+        display: 'grid',
+        gridTemplateColumns: 'repeat(auto-fit, minmax(140px, 1fr))',
+        gap: '12px',
+        width: '100%',
+        maxWidth: '500px'
+      }}>
       {ROOMS.map(({ stake, label, maxCards, description }) => (
-        <div
+        <button
           key={stake}
+          onClick={() => onSelectRoom(stake)}
           className="premium-room-card"
           style={{
             background: 'linear-gradient(145deg, rgba(0,200,255,0.12) 0%, rgba(0,10,40,0.85) 100%)',
             backdropFilter: 'blur(15px)',
             border: '1px solid rgba(0, 200, 255, 0.35)',
-            borderRadius: '24px',
-            padding: '30px 20px',
-            width: '100%',
-            maxWidth: '350px',
-            boxShadow: '0 20px 60px rgba(0,0,0,0.6), 0 0 40px rgba(0,200,255,0.12), inset 0 0 20px rgba(0,200,255,0.06)',
+            borderRadius: '16px',
+            padding: '20px 12px',
+            boxShadow: '0 8px 20px rgba(0,0,0,0.4), 0 0 20px rgba(0,200,255,0.1)',
             position: 'relative',
             overflow: 'hidden',
-            animation: 'popIn 0.6s cubic-bezier(0.175, 0.885, 0.32, 1.275)'
+            cursor: 'pointer',
+            transition: 'all 0.3s ease',
+            textAlign: 'center'
+          }}
+          onMouseOver={(e) => {
+            e.currentTarget.style.transform = 'translateY(-4px)';
+            e.currentTarget.style.boxShadow = '0 12px 30px rgba(0, 200, 255, 0.5)';
+          }}
+          onMouseOut={(e) => {
+            e.currentTarget.style.transform = 'translateY(0)';
+            e.currentTarget.style.boxShadow = '0 8px 20px rgba(0,0,0,0.4), 0 0 20px rgba(0,200,255,0.1)';
           }}
         >
-          {/* Lightning glow in background */}
+          {/* Lightning glow */}
           <div style={{
             position: 'absolute', top: '-50%', left: '-50%',
             width: '200%', height: '200%',
@@ -71,69 +98,30 @@ export default function RoomSelection({ onSelectRoom }) {
             zIndex: -1, pointerEvents: 'none'
           }} />
 
-          <div style={{ fontSize: '48px', marginBottom: '10px', filter: 'drop-shadow(0 0 20px rgba(0, 200, 255, 0.8))' }}>
+          <div style={{ fontSize: '32px', marginBottom: '8px', filter: 'drop-shadow(0 0 12px rgba(0, 200, 255, 0.7))' }}>
             ⚡
           </div>
 
-          <h2 style={{
-            margin: '0 0 4px 0',
-            fontSize: '22px',
-            background: 'linear-gradient(90deg, #00c8ff, #0080ff)',
-            WebkitBackgroundClip: 'text',
-            WebkitTextFillColor: 'transparent',
-            textTransform: 'uppercase',
-            letterSpacing: '2px',
-            fontWeight: '900'
-          }}>
-            LIGHT BINGO
-          </h2>
-
-          <h3 style={{
-            margin: '0 0 8px 0',
-            fontSize: '20px',
+          <div style={{
+            fontSize: '18px',
             color: '#00c8ff',
-            fontWeight: '700',
-            textShadow: '0 0 10px rgba(0,200,255,0.5)'
+            fontWeight: '900',
+            textShadow: '0 0 8px rgba(0,200,255,0.5)',
+            marginBottom: '4px'
           }}>
             {label}
-          </h3>
+          </div>
 
-          <p style={{ color: 'rgba(180, 220, 255, 0.75)', fontSize: '14px', marginBottom: '20px', lineHeight: '1.6' }}>
-            {description}
-          </p>
-
-          <button
-            onClick={() => onSelectRoom(stake)}
-            style={{
-              background: 'linear-gradient(135deg, #00c8ff 0%, #0057ff 100%)',
-              border: 'none',
-              borderRadius: '50px',
-              padding: '14px 28px',
-              color: '#000',
-              fontSize: '16px',
-              fontWeight: '900',
-              width: '100%',
-              cursor: 'pointer',
-              boxShadow: '0 8px 25px rgba(0, 200, 255, 0.45)',
-              transition: 'all 0.3s ease',
-              textTransform: 'uppercase',
-              letterSpacing: '1px'
-            }}
-            onMouseOver={(e) => {
-              e.currentTarget.style.transform = 'translateY(-3px)';
-              e.currentTarget.style.boxShadow = '0 12px 35px rgba(0, 200, 255, 0.7)';
-            }}
-            onMouseOut={(e) => {
-              e.currentTarget.style.transform = 'translateY(0)';
-              e.currentTarget.style.boxShadow = '0 8px 25px rgba(0, 200, 255, 0.45)';
-            }}
-            onMouseDown={(e) => e.currentTarget.style.transform = 'scale(0.95)'}
-            onMouseUp={(e) => e.currentTarget.style.transform = 'translateY(-3px)'}
-          >
-            አሁን ይግቡ ⚡
-          </button>
-        </div>
+          <div style={{
+            fontSize: '11px',
+            color: 'rgba(180, 220, 255, 0.8)',
+            fontWeight: '600'
+          }}>
+            እስከ {maxCards} ካርድ{maxCards > 1 ? 'ዎች' : ''}
+          </div>
+        </button>
       ))}
+      </div>
     </div>
   );
 }
