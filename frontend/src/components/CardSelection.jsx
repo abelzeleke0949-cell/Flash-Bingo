@@ -72,7 +72,9 @@ export default function CardSelection({ gameState, user, roomStake, socket, onBu
       } else {
         setError(roomStake === 10
           ? "ቢበዛ እስከ 4 ካርዶችን ብቻ መምረጥ ይችላሉ!"
-          : (roomStake === 20 || roomStake === 30)
+          : roomStake === 30
+          ? "ቢበዛ እስከ 3 ካርዶችን ብቻ መምረጥ ይችላሉ!"
+          : (roomStake === 50 || roomStake === 100)
           ? "ቢበዛ እስከ 2 ካርዶችን ብቻ መምረጥ ይችላሉ!"
           : "ለዚህ ክፍል 1 ካርድ ብቻ መምረጥ ይችላሉ!");
       }
@@ -120,7 +122,7 @@ export default function CardSelection({ gameState, user, roomStake, socket, onBu
   const totalCost = selectedCards.length * (gameState?.stakePerCard || roomStake || 10);
   const canAfford = user.balance >= totalCost;
   const countdownActive = gameState?.countdown > 0;
-  const maxCards = roomStake === 10 ? 4 : (roomStake === 20 || roomStake === 30) ? 2 : 1;
+  const maxCards = roomStake === 10 ? 4 : roomStake === 30 ? 3 : (roomStake === 50 || roomStake === 100) ? 2 : 1;
   const totalCards = roomStake === 100 ? 50 : roomStake === 50 ? 100 : 500;
 
   return (
@@ -131,7 +133,7 @@ export default function CardSelection({ gameState, user, roomStake, socket, onBu
       </div>
       
       <h2 style={{ textAlign: 'center', marginBottom: 5 }}>
-        {maxCards === 4 ? 'እስከ 4 ካርዶችን ይምረጡ' : maxCards === 2 ? 'እስከ 2 ካርዶችን ይምረጡ' : '1 ካርድ ይምረጡ'}
+        {maxCards === 4 ? 'እስከ 4 ካርዶችን ይምረጡ' : maxCards === 3 ? 'እስከ 3 ካርዶችን ይምረጡ' : maxCards === 2 ? 'እስከ 2 ካርዶችን ይምረጡ' : '1 ካርድ ይምረጡ'}
       </h2>
       <p style={{ textAlign: 'center', color: 'var(--text-muted)', marginBottom: 10 }}>
         የተመረጠው: {selectedCards.length}/{maxCards}
