@@ -62,7 +62,7 @@ export default function CardSelection({ gameState, user, roomStake, socket, onBu
         socket.emit('release-card', { cardNum: num, stake: roomStake, userId: user.telegramId });
       }
     } else {
-      const limit = roomStake === 10 ? 4 : 1;
+      const limit = roomStake === 10 ? 4 : roomStake === 30 ? 3 : (roomStake === 50 || roomStake === 100) ? 2 : 1;
       if (selectedCards.length < limit) {
         setSelectedCards([...selectedCards, num]);
         setPreviewCard(num);
