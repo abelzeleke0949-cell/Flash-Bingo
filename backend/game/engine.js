@@ -539,7 +539,7 @@ class GameEngine {
             if (existing.timeout) clearTimeout(existing.timeout); // Clear old timeout if migrating
         }
         
-        const limit = this.stake === 10 ? 4 : 1;
+        const limit = this.stake === 10 ? 4 : (this.stake === 20 || this.stake === 30) ? 2 : 1;
         let count = 0;
         for (const [_, lock] of this.softLocks) {
             if (lock.userId === userId) count++;
