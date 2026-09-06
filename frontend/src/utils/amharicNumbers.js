@@ -46,37 +46,55 @@ export function numberToAmharic(bingoNumber) {
 }
 
 /**
- * Speak a bingo number using Web Speech API
+ * Speak a bingo number using pre-recorded audio files
+ * Audio files should be placed in /public/sounds/numbers/
+ * Supports formats: .mp3, .m4a, .ogg, .wav
+ * Expected filenames: B1.mp3 (or B1.m4a), B2.mp3, ..., O75.mp3
+ * 
  * @param {string} bingoNumber - Format: "B15", "N42", etc.
- * @param {number} rate - Speech rate (0.1-10, default 0.9 for clarity)
- * @param {number} pitch - Speech pitch (0-2, default 1)
+ * @param {number} volume - Volume level (0-1, default 0.8)
  * @returns {Promise<void>}
  */
-export function speakNumber(bingoNumber, rate = 0.9, pitch = 1) {
+export function speakNumber(bingoNumber, volume = 0.8) {
   return new Promise((resolve, reject) => {
-    if (!('speechSynthesis' in window)) {
-      console.warn('Web Speech API not supported in this browser');
-      return reject(new Error('Speech synthesis not supported'));
+    if (!bingoNumber || bingoNumber === 'FREE') {
+      return resolve();
     }
 
-    const text = numberToAmharic(bingoNumber);
-    if (!text) return reject(new Error('Invalid bingo number'));
+    // Try multiple formats in order of preference
+    const formats = ['m4a', 'mp3', 'ogg', 'wav'];
+    let audio = null;
+    let currentFormatIndex = 0;
 
-    // Cancel any ongoing speech
-    window.speechSynthesis.cancel();
+    const tryNextFormat = () => {
+      if (currentFormatIndex >= formats.length) {
+        console.warn(`No audio file found for ${bingoNumber} in any supported format`);
+        return reject(new Error(`Audio file not found for ${bingoNumber}`));
+      }
 
-    const utterance = new SpeechSynthesisUtterance(text);
-    utterance.lang = 'am-ET'; // Amharic (Ethiopia)
-    utterance.rate = rate;
-    utterance.pitch = pitch;
-    utterance.volume = 1;
+      const format = formats[currentFormatIndex];
+      audio = new Audio(`/sounds/numbers/${bingoNumber}.${format}`);
+      audio.volume = volume;
 
-    utterance.onend = () => resolve();
-    utterance.onerror = (event) => {
-      console.error('Speech synthesis error:', event);
-      reject(event);
+      // Handle successful playback
+      audio.onended = () => {
+        resolve();
+      };
+
+      // Handle errors (file not found, try next format)
+      audio.onerror = (event) => {
+        currentFormatIndex++;
+        tryNextFormat();
+      };
+
+      // Start playback
+      audio.play().catch(err => {
+        // If play() fails, try next format
+        currentFormatIndex++;
+        tryNextFormat();
+      });
     };
 
-    window.speechSynthesis.speak(utterance);
+    tryNextFormat();
   });
 }
