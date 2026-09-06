@@ -383,6 +383,8 @@ function App() {
         <div className="header-left">
           <h1 className="title">⚡ Light Bingo</h1>
           <span className="players-badge" title="የተመዘገቡ ተጫዋቾች">👥 {playerCount ?? '—'} users</span>
+        </div>
+        <div className="header-right">
           <button
             className="theme-toggle-btn"
             onClick={toggleTheme}
@@ -399,14 +401,14 @@ function App() {
           >
             {soundEnabled ? '🔊' : '🔇'}
           </button>
-        </div>
-        <div className="balance-box">
-          <span className="balance-amount">
-            {hideBalance ? '***' : `${user.balance} ብር`}
-          </span>
-          <span className="eye-toggle" onClick={() => setHideBalance(!hideBalance)}>
-            {hideBalance ? '👁️' : '🙈'}
-          </span>
+          <div className="balance-box">
+            <span className="balance-amount">
+              {hideBalance ? '***' : `${user.balance} ብር`}
+            </span>
+            <span className="eye-toggle" onClick={() => setHideBalance(!hideBalance)}>
+              {hideBalance ? '👁️' : '🙈'}
+            </span>
+          </div>
         </div>
       </div>
 

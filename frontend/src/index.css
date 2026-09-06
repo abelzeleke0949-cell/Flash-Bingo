@@ -107,7 +107,9 @@ body {
    "drifting" as the page grows. */
 .cards-container.multi-cards {
   grid-template-columns: 1fr 1fr;
-  gap: 8px;
+  gap: 10px;
+  padding: 0 8px;
+  margin-top: 4px;
 }
 
 .cards-container.multi-cards .bingo-card {
@@ -116,36 +118,36 @@ body {
 }
 
 .cards-container.multi-cards .card-header {
-  padding: 5px 8px;
-  font-size: 12px;
+  padding: 6px 10px;
+  font-size: 13px;
   font-weight: bold;
 }
 
 .cards-container.multi-cards .card-header button {
-  padding: 2px 6px;
-  font-size: 10px;
+  padding: 3px 8px;
+  font-size: 11px;
   font-weight: 800;
 }
 
 .cards-container.multi-cards .bingo-header-row {
-  padding: 4px 4px 1px 4px;
-  font-size: 12px;
+  padding: 5px 4px 2px 4px;
+  font-size: 13px;
 }
 
 .cards-container.multi-cards .bingo-grid {
-  gap: 3px;
-  padding: 4px;
+  gap: 4px;
+  padding: 6px;
 }
 
 .cards-container.multi-cards .grid-cell {
   aspect-ratio: 1.1;
-  font-size: 12px;
+  font-size: 14px;
   font-weight: 800;
-  border-radius: 5px;
+  border-radius: 6px;
 }
 
 .cards-container.multi-cards .free-cell {
-  font-size: 9px;
+  font-size: 10px;
 }
 
 /* Glassmorphism Panel */
@@ -172,6 +174,12 @@ body {
   align-items: center;
   gap: 10px;
   min-width: 0;
+}
+
+.header-right {
+  display: flex;
+  align-items: center;
+  gap: 8px;
 }
 
 .players-badge {

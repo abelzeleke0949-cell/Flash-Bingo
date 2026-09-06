@@ -40,8 +40,9 @@ export default function RoomSelection({ onSelectRoom }) {
       display: 'flex',
       flexDirection: 'column',
       alignItems: 'center',
-      justifyContent: 'center',
+      justifyContent: 'flex-start',
       padding: '20px',
+      paddingTop: '40px',
       width: '100%',
       minHeight: 'calc(100vh - 120px)'
     }}>
