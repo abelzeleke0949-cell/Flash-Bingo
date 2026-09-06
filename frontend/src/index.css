@@ -177,6 +177,13 @@ body {
   flex-shrink: 1;
 }
 
+.title-section {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 4px;
+}
+
 .header-right {
   display: flex;
   align-items: center;

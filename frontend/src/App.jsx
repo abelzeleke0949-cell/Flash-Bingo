@@ -381,8 +381,10 @@ function App() {
 
       <div className="app-header">
         <div className="header-left">
-          <h1 className="title">⚡ Light Bingo</h1>
-          <span className="players-badge" title="የተመዘገቡ ተጫዋቾች">👥 {playerCount ?? '—'} users</span>
+          <div className="title-section">
+            <h1 className="title">⚡ Light Bingo</h1>
+            <span className="players-badge" title="የተመዘገቡ ተጫዋቾች">👥 {playerCount ?? '—'} users</span>
+          </div>
         </div>
         <div className="header-right">
           <button
