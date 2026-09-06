@@ -6,6 +6,7 @@ import CardSelection from './components/CardSelection';
 import RoomSelection from './components/RoomSelection';
 import WinnerCard from './components/WinnerCard';
 import { getAuthHeaders } from './utils/auth';
+import { speakNumber } from './utils/amharicNumbers';
 
 // Initialize socket outside component to prevent re-creation
 // Use a dynamic auth callback so it always grabs the latest Telegram initData on connect/reconnect
@@ -28,6 +29,9 @@ function App() {
   const [theme, setTheme] = useState(() => {
     try { return localStorage.getItem('lightBingoTheme') || 'dark'; } catch { return 'dark'; }
   });
+  const [soundEnabled, setSoundEnabled] = useState(() => {
+    try { return localStorage.getItem('lightBingoSound') !== 'false'; } catch { return true; }
+  });
 
   // Apply the theme to the document root so every CSS variable (and any
   // future page content) picks it up, and remember the choice for next visit.
@@ -38,6 +42,14 @@ function App() {
 
   const toggleTheme = useCallback(() => {
     setTheme(prev => (prev === 'light' ? 'dark' : 'light'));
+  }, []);
+
+  const toggleSound = useCallback(() => {
+    setSoundEnabled(prev => {
+      const newValue = !prev;
+      try { localStorage.setItem('lightBingoSound', String(newValue)); } catch { /* noop */ }
+      return newValue;
+    });
   }, []);
 
   // Use refs to track socket room membership and avoid stale closures
@@ -136,6 +148,13 @@ function App() {
         gameStateRef.current = next;
         return next;
       });
+
+      // Speak the number in Amharic if sound is enabled
+      if (soundEnabled && number) {
+        speakNumber(number).catch(err => {
+          console.warn('TTS failed:', err.message);
+        });
+      }
     };
 
     const handleGameEnded = ({ winners }) => {
@@ -196,7 +215,7 @@ function App() {
       socket.off('gameEnded', handleGameEnded);
       socket.off('balanceUpdate', handleBalanceUpdate);
     };
-  }, []); // Empty dependency - runs ONCE
+  }, [soundEnabled]); // Re-run when soundEnabled changes to update the handler closure
 
   // ============================================
   // EFFECT 2.5: Keep userRef in sync for socket callbacks
@@ -371,6 +390,14 @@ function App() {
             aria-label="Toggle light/dark mode"
           >
             {theme === 'light' ? '🌙' : '☀️'}
+          </button>
+          <button
+            className="theme-toggle-btn"
+            onClick={toggleSound}
+            title={soundEnabled ? 'ድምጽ ያጥፉ (Turn off sound)' : 'ድምጽ ያብሩ (Turn on sound)'}
+            aria-label="Toggle sound"
+          >
+            {soundEnabled ? '🔊' : '🔇'}
           </button>
         </div>
         <div className="balance-box">
