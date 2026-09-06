@@ -172,39 +172,42 @@ body {
 .header-left {
   display: flex;
   align-items: center;
-  gap: 10px;
+  gap: 8px;
   min-width: 0;
+  flex-shrink: 1;
 }
 
 .header-right {
   display: flex;
   align-items: center;
-  gap: 8px;
+  gap: 6px;
+  flex-shrink: 0;
 }
 
 .players-badge {
   background: rgba(0, 30, 80, 0.6);
   border: 1px solid var(--glass-border);
   color: #cce8ff;
-  font-size: 13px;
+  font-size: 12px;
   font-weight: 700;
-  padding: 6px 10px;
-  border-radius: 16px;
+  padding: 5px 8px;
+  border-radius: 14px;
   white-space: nowrap;
   box-shadow: 0 0 10px rgba(0, 200, 255, 0.08);
 }
 
 .title {
-  font-size: 24px;
+  font-size: 18px;
   font-weight: 900;
   background: linear-gradient(90deg, #00c8ff, #0080ff);
   -webkit-background-clip: text;
   -webkit-text-fill-color: transparent;
   margin: 0;
   text-transform: uppercase;
-  letter-spacing: 3px;
+  letter-spacing: 2px;
   text-shadow: none;
   filter: drop-shadow(0 0 12px rgba(0, 200, 255, 0.5));
+  white-space: nowrap;
 }
 
 .balance-box {
