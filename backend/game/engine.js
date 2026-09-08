@@ -249,49 +249,91 @@ class GameEngine {
             if(idx !== -1) grid[idx] = true;
         });
 
+        // Collect all completed lines (rows, cols, diagonals)
+        const completedLines = [];
+
         // Check rows
         for(let i=0; i<5; i++) {
-            if(grid[i*5] && grid[i*5+1] && grid[i*5+2] && grid[i*5+3] && grid[i*5+4]) return true;
+            if(grid[i*5] && grid[i*5+1] && grid[i*5+2] && grid[i*5+3] && grid[i*5+4]) {
+                completedLines.push(`row${i}`);
+            }
         }
         // Check cols
         for(let i=0; i<5; i++) {
-            if(grid[i] && grid[i+5] && grid[i+10] && grid[i+15] && grid[i+20]) return true;
+            if(grid[i] && grid[i+5] && grid[i+10] && grid[i+15] && grid[i+20]) {
+                completedLines.push(`col${i}`);
+            }
         }
-        // Check diags
-        if(grid[0] && grid[6] && grid[12] && grid[18] && grid[24]) return true;
-        if(grid[4] && grid[8] && grid[12] && grid[16] && grid[20]) return true;
+        // Check diagonals
+        if(grid[0] && grid[6] && grid[12] && grid[18] && grid[24]) {
+            completedLines.push('diag1');
+        }
+        if(grid[4] && grid[8] && grid[12] && grid[16] && grid[20]) {
+            completedLines.push('diag2');
+        }
 
-        // Check 4 corners
-        if(grid[0] && grid[4] && grid[20] && grid[24]) return true;
+        // Stake-specific win conditions:
+        // 10 birr: 1 line OR 4 corners
+        // 30 birr: 2 lines (any combination)
+        // 50/100 birr: 3 lines (any combination)
+        
+        const requiredLines = this.stake === 10 ? 1 : this.stake === 30 ? 2 : 3;
+
+        if (completedLines.length >= requiredLines) {
+            return true;
+        }
+
+        // 10 birr only: also allow 4 corners as a win
+        if (this.stake === 10 && grid[0] && grid[4] && grid[20] && grid[24]) {
+            return true;
+        }
 
         return false;
     }
 
-    // Return indexes (0-24) of the completed winning pattern on a card, [] if none
+    // Return indexes (0-24) of ALL completed winning patterns on a card
+    // For multi-line wins, this returns the union of all completed lines
     getWinningPatternIndexes(cardNumbers, markedNumbers) {
         const grid = Array(25).fill(false);
         markedNumbers.forEach(num => {
             const idx = cardNumbers.indexOf(num);
             if(idx !== -1) grid[idx] = true;
         });
+
+        const allPatternIndexes = new Set();
+
         // Check rows
         for(let i=0; i<5; i++) {
             const row = [0,1,2,3,4].map(j => i*5+j);
-            if(row.every(j => grid[j])) return row;
+            if(row.every(j => grid[j])) {
+                row.forEach(idx => allPatternIndexes.add(idx));
+            }
         }
         // Check cols
         for(let i=0; i<5; i++) {
             const col = [0,1,2,3,4].map(j => j*5+i);
-            if(col.every(j => grid[j])) return col;
+            if(col.every(j => grid[j])) {
+                col.forEach(idx => allPatternIndexes.add(idx));
+            }
         }
+        // Check diagonals
         const diag1 = [0,6,12,18,24];
-        if(diag1.every(j => grid[j])) return diag1;
+        if(diag1.every(j => grid[j])) {
+            diag1.forEach(idx => allPatternIndexes.add(idx));
+        }
         const diag2 = [4,8,12,16,20];
-        if(diag2.every(j => grid[j])) return diag2;
-        // 4 corners
-        const corners = [0,4,20,24];
-        if(corners.every(j => grid[j])) return corners;
-        return [];
+        if(diag2.every(j => grid[j])) {
+            diag2.forEach(idx => allPatternIndexes.add(idx));
+        }
+        // 4 corners (10 birr only)
+        if (this.stake === 10) {
+            const corners = [0,4,20,24];
+            if(corners.every(j => grid[j])) {
+                corners.forEach(idx => allPatternIndexes.add(idx));
+            }
+        }
+
+        return Array.from(allPatternIndexes).sort((a, b) => a - b);
     }
 
     // Build the public winner payload: identity + prize + the actual card with marks
