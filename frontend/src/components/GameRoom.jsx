@@ -106,7 +106,6 @@ export default function GameRoom({ gameState, isPlay, myCards, onMarkNumber, onC
             </span>
           </span>
         )}
-        <button onClick={onClose} className="exit-btn" style={{ marginLeft: 'auto' }}>✖</button>
       </div>
 
       {!isPlay && (
