@@ -78,12 +78,26 @@ body {
 
 .app-container {
   width: 100%;
-  max-width: 1200px;
+  max-width: 100%;
   margin: 0 auto;
   padding: 20px;
   display: flex;
   flex-direction: column;
   min-height: 100vh;
+}
+
+/* Desktop/PC view - constrain width for better readability */
+@media (min-width: 768px) {
+  .app-container {
+    max-width: 600px;
+  }
+}
+
+/* Large desktop - slightly wider */
+@media (min-width: 1024px) {
+  .app-container {
+    max-width: 700px;
+  }
 }
 
 @media (max-width: 600px) {
