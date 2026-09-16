@@ -613,6 +613,27 @@ class GameEngine extends EventEmitter {
         return { success: true, refundAmount, newBalance };
     }
 
+    // Admin-triggered: immediately pull a bot's card out of whatever round
+    // it's currently sitting in (any state — waiting, active, or settling),
+    // so deleting a bot from the dashboard takes effect right away instead
+    // of only applying to the next round. Bots only ever hold exactly 1
+    // card (see botManager.js), so this is a single-card removal.
+    async removeBotCard(telegramId) {
+        if (!this.currentGameId) return;
+        const game = await Game.findById(this.currentGameId);
+        if (!game) return;
+
+        const card = game.cards.find(c => c.ownerId === telegramId);
+        if (!card) return;
+
+        await Game.findOneAndUpdate(
+            { _id: this.currentGameId },
+            { $pull: { cards: { ownerId: telegramId } }, $inc: { totalStake: -game.stakePerCard } }
+        );
+
+        this.io.to(`room-${this.stake}`).emit('gameState', await this.getGameState());
+    }
+
     async endGame() {
         clearTimeout(this.timer);
         clearTimeout(this.settleTimer);

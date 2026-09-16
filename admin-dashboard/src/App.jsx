@@ -25,6 +25,7 @@ export default function App() {
   const [botNames, setBotNames] = useState([]);
   const [newBotName, setNewBotName] = useState('');
   const [botProfitData, setBotProfitData] = useState(null);
+  const [botPlayers, setBotPlayers] = useState([]);
 
   // Balance modal state
   const [selectedUser, setSelectedUser] = useState(null);
@@ -125,9 +126,10 @@ export default function App() {
         const data = await apiFetch('/profit-report');
         setProfitData(data);
       } else if (tab === 'bots') {
-        const [configData, namesData] = await Promise.all([
+        const [configData, namesData, playersData] = await Promise.all([
           apiFetch('/bot-config'),
-          apiFetch('/bot-names')
+          apiFetch('/bot-names'),
+          apiFetch('/bot-players')
         ]);
         setBotConfigs(configData.configs || []);
         const drafts = {};
@@ -136,6 +138,7 @@ export default function App() {
         });
         setBotConfigDrafts(drafts);
         setBotNames(namesData.names || []);
+        setBotPlayers(playersData.bots || []);
       } else if (tab === 'botProfit') {
         const data = await apiFetch('/bot-profit-report');
         setBotProfitData(data);
@@ -310,6 +313,27 @@ export default function App() {
     try {
       await apiFetch(`/bot-names/${id}`, { method: 'DELETE' });
       loadTabData('bots');
+    } catch (err) {
+      alert(`❌ Error: ${err.message}`);
+    }
+  };
+
+  const handleDeleteBotPlayer = async (telegramId, username) => {
+    if (!window.confirm(`Remove robot "${username || telegramId}"? If it's currently holding a card in a live round, that card is pulled immediately.`)) return;
+    try {
+      await apiFetch(`/bot-players/${telegramId}`, { method: 'DELETE' });
+      loadTabData('bots');
+    } catch (err) {
+      alert(`❌ Error: ${err.message}`);
+    }
+  };
+
+  const handleRemoveAllBotsForStake = async (stake) => {
+    if (!window.confirm(`Remove ALL robots from the ${stake} Birr room? Any currently holding a card in a live round loses it immediately. Note: if this room is still enabled, new robots will spawn again next round.`)) return;
+    try {
+      const res = await apiFetch(`/bot-players?stake=${stake}`, { method: 'DELETE' });
+      loadTabData('bots');
+      alert(`✅ Removed ${res.removed} robot(s) from the ${stake} Birr room.`);
     } catch (err) {
       alert(`❌ Error: ${err.message}`);
     }
@@ -859,6 +883,66 @@ export default function App() {
                 </tbody>
               </table>
             </div>
+
+            <h2 style={{ marginBottom: '16px' }}>🤖 Active Robot Accounts</h2>
+            <p style={{ color: 'var(--text-secondary)', marginBottom: '16px', maxWidth: '700px' }}>
+              These are the actual robot accounts currently in the system. Removing the name
+              roster above only changes what NEW robots get named — it doesn't touch robots
+              already created. Delete one here to remove it for real; if it's holding a card in
+              a live round right now, that card is pulled immediately. If the room is still
+              enabled, a fresh robot may spawn next round to refill the configured count —
+              disable the room above to stop that.
+            </p>
+            <div className="glass-panel table-container" style={{ marginBottom: '32px' }}>
+              <table className="data-table">
+                <thead>
+                  <tr>
+                    <th>Room</th>
+                    <th>Name</th>
+                    <th>Telegram ID</th>
+                    <th>Balance</th>
+                    <th>Action</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {botPlayers.map((b) => (
+                    <tr key={b.telegramId}>
+                      <td><span className="badge badge-info">{b.botStake} Birr</span></td>
+                      <td>{b.username || 'Unnamed'}</td>
+                      <td><code style={{ fontSize: '0.8rem' }}>{b.telegramId}</code></td>
+                      <td>{b.balance} ETB</td>
+                      <td>
+                        <button
+                          className="btn-ghost"
+                          style={{ border: '1px solid var(--rose)', color: 'var(--rose)' }}
+                          onClick={() => handleDeleteBotPlayer(b.telegramId, b.username)}
+                        >
+                          🗑️ Remove
+                        </button>
+                      </td>
+                    </tr>
+                  ))}
+                  {botPlayers.length === 0 && (
+                    <tr><td colSpan="5" style={{ textAlign: 'center', padding: '32px', color: 'var(--text-muted)' }}>No robot accounts exist yet — they're created automatically once a room is enabled.</td></tr>
+                  )}
+                </tbody>
+              </table>
+            </div>
+
+            {botConfigs.length > 0 && (
+              <div style={{ display: 'flex', gap: '10px', flexWrap: 'wrap', marginBottom: '32px' }}>
+                {botConfigs.map((c) => (
+                  <button
+                    key={c.stake}
+                    className="btn-ghost"
+                    style={{ border: '1px solid var(--rose)', color: 'var(--rose)' }}
+                    onClick={() => handleRemoveAllBotsForStake(c.stake)}
+                  >
+                    🗑️ Remove All Robots — {c.stake} Birr Room
+                  </button>
+                ))}
+              </div>
+            )}
 
             <h2 style={{ marginBottom: '16px' }}>🏷️ Robot Name Roster</h2>
             <div className="glass-panel" style={{ padding: '24px', maxWidth: '700px' }}>

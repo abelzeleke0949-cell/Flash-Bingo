@@ -693,6 +693,78 @@ router.delete('/bot-names/:id', async (req, res) => {
 });
 
 // ============================================
+// BOT PLAYER ACCOUNTS
+// The name roster above only controls what NEW bots get named — it doesn't
+// touch bots that already exist. These routes manage the actual bot User
+// accounts, and immediately pull a deleted bot's card out of whatever round
+// it's currently sitting in (via engine.removeBotCard) so removal takes
+// effect right away instead of just applying to the next round.
+// Note: if the room is still enabled, the pool will top itself back up to
+// the configured bot count on the next round — disable the room to stop
+// bots from reappearing there at all.
+// ============================================
+
+router.get('/bot-players', async (req, res) => {
+    try {
+        const { stake } = req.query;
+        const query = { isBot: true };
+        if (stake) query.botStake = Number(stake);
+
+        const bots = await User.find(query)
+            .select('telegramId username botStake balance')
+            .sort({ botStake: 1, username: 1 });
+
+        res.json({ bots });
+    } catch (err) {
+        res.status(500).json({ error: err.message });
+    }
+});
+
+router.delete('/bot-players/:telegramId', async (req, res) => {
+    try {
+        const bot = await User.findOne({ telegramId: req.params.telegramId, isBot: true });
+        if (!bot) {
+            return res.status(404).json({ error: 'Bot not found' });
+        }
+
+        const engines = req.app.locals.engines || {};
+        const engine = engines[bot.botStake];
+        if (engine) {
+            await engine.removeBotCard(bot.telegramId);
+        }
+
+        await User.deleteOne({ telegramId: bot.telegramId });
+        res.json({ success: true });
+    } catch (err) {
+        res.status(500).json({ error: err.message });
+    }
+});
+
+router.delete('/bot-players', async (req, res) => {
+    try {
+        const { stake } = req.query;
+        if (!stake) {
+            return res.status(400).json({ error: 'stake is required' });
+        }
+        const stakeNum = Number(stake);
+
+        const bots = await User.find({ isBot: true, botStake: stakeNum });
+        const engines = req.app.locals.engines || {};
+        const engine = engines[stakeNum];
+        if (engine) {
+            for (const b of bots) {
+                await engine.removeBotCard(b.telegramId);
+            }
+        }
+
+        await User.deleteMany({ isBot: true, botStake: stakeNum });
+        res.json({ success: true, removed: bots.length });
+    } catch (err) {
+        res.status(500).json({ error: err.message });
+    }
+});
+
+// ============================================
 // BOT-ONLY ROOM PROFIT REPORT
 // Finished rounds where every card belonged to a bot (bot_ prefix) — no
 // real player ever joined. This money still flows through the normal 20%

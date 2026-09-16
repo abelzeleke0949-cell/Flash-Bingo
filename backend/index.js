@@ -178,6 +178,10 @@ for (const stake of STAKES) {
 // players use. No-ops per room until an admin enables it.
 require('./services/botManager').initBotManager(io, engines);
 
+// Exposed so the admin bot-player-deletion routes can pull a bot's card
+// out of whatever round it's currently in via engine.removeBotCard().
+app.locals.engines = engines;
+
 // Track disconnects for auto-refunding
 const disconnectTimeouts = new Map();
 
