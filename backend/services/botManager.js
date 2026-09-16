@@ -26,13 +26,6 @@ function cardRangeForStake(stake) {
     return 500; // stake 10 and 30
 }
 
-function maxCardsForStake(stake) {
-    if (stake === 10) return 4;
-    if (stake === 30) return 3;
-    if (stake === 50 || stake === 100) return 2;
-    return 1;
-}
-
 // Uniform-random subset of `count` distinct free card IDs out of 1..total,
 // via a front-based partial Fisher-Yates shuffle (picks spread across the
 // whole range instead of clustering near 1).
@@ -164,8 +157,8 @@ class BotManager {
             return;
         }
 
-        const cardCount = 1 + Math.floor(Math.random() * maxCardsForStake(stake));
-        const cardIds = pickFreeCardIds(cardRangeForStake(stake), cardCount, game.cards.map(c => c.cardId));
+        // Rule: a bot may only ever hold exactly 1 card per room — never more.
+        const cardIds = pickFreeCardIds(cardRangeForStake(stake), 1, game.cards.map(c => c.cardId));
         if (cardIds.length === 0) return;
 
         const totalCost = game.stakePerCard * cardIds.length;
