@@ -244,9 +244,66 @@ class GameEngine extends EventEmitter {
 
         // We do NOT check for auto-win because user must mark numbers and then claim bingo.
         // We will expose an endpoint to claim bingo.
+
+        await this.expireStaleWinWindows(game.drawnNumbers.length);
     }
 
-    fullCheckWin(cardNumbers, markedNumbers) {
+    // Anti-stalling rule: a card that first satisfies the win-line requirement
+    // opens a claim window (see openWinWindowIfEligible). If 2 more numbers get
+    // called without a claim, the window lapses — the card now needs one more
+    // completed line than before to be eligible again. Runs once per call, only
+    // touching cards that currently have an open window, via a targeted
+    // positional $set per card so it can never race/clobber a concurrent
+    // mark-number write on a different card.
+    async expireStaleWinWindows(drawCount) {
+        const game = await Game.findById(this.currentGameId).lean();
+        if (!game) return;
+
+        for (const card of game.cards) {
+            if (card.winWindowStartDrawCount == null) continue;
+            if (drawCount - card.winWindowStartDrawCount < 2) continue;
+
+            const newExtra = (card.extraLinesRequired || 0) + 1;
+            const stillWinning = this.fullCheckWin(card.numbers, card.markedNumbers, newExtra);
+
+            await Game.findOneAndUpdate(
+                { _id: this.currentGameId, 'cards.cardId': card.cardId, 'cards.ownerId': card.ownerId },
+                { $set: {
+                    'cards.$.extraLinesRequired': newExtra,
+                    'cards.$.winWindowStartDrawCount': stillWinning ? drawCount : null
+                }}
+            );
+
+            // Let the affected player's own client know why their win didn't
+            // count, so it can show the Amharic explanation popup.
+            this.io.to(`room-${this.stake}`).emit('winWindowExpired', {
+                userId: card.ownerId,
+                cardId: card.cardId
+            });
+        }
+    }
+
+    // Called right after a mark-number write (human or bot) adds a number to a
+    // card. If that card's marks now satisfy the (possibly penalized) win
+    // requirement for the first time, opens its claim window by snapshotting
+    // the current draw count — starting the 2-call grace period.
+    async openWinWindowIfEligible(gameId, cardId, ownerId) {
+        const game = await Game.findById(gameId).lean();
+        if (!game) return;
+
+        const card = game.cards.find(c => c.cardId === cardId && c.ownerId === ownerId);
+        if (!card || card.winWindowStartDrawCount != null) return;
+
+        const extra = card.extraLinesRequired || 0;
+        if (!this.fullCheckWin(card.numbers, card.markedNumbers, extra)) return;
+
+        await Game.findOneAndUpdate(
+            { _id: gameId, 'cards.cardId': cardId, 'cards.ownerId': ownerId, 'cards.winWindowStartDrawCount': null },
+            { $set: { 'cards.$.winWindowStartDrawCount': game.drawnNumbers.length } }
+        );
+    }
+
+    fullCheckWin(cardNumbers, markedNumbers, extraLinesRequired = 0) {
         const grid = Array(25).fill(false);
         markedNumbers.forEach(num => {
             const idx = cardNumbers.indexOf(num);
@@ -281,7 +338,10 @@ class GameEngine extends EventEmitter {
         // 30 birr: 2 lines (any combination)
         // 50/100 birr: 3 lines (any combination)
         
-        const requiredLines = this.stake === 10 ? 1 : this.stake === 30 ? 2 : 3;
+        // extraLinesRequired is an anti-stalling penalty: it goes up by 1 each
+        // time a player lets a completed line's claim window lapse without
+        // hitting the bingo button — see expireStaleWinWindows().
+        const requiredLines = (this.stake === 10 ? 1 : this.stake === 30 ? 2 : 3) + extraLinesRequired;
 
         if (completedLines.length >= requiredLines) {
             return true;
@@ -371,7 +431,7 @@ class GameEngine extends EventEmitter {
         const invalidMark = card.markedNumbers.find(n => n !== 'FREE' && !game.drawnNumbers.includes(n));
         if (invalidMark) return { success: false, message: 'Invalid marks found' };
 
-        if (!this.fullCheckWin(card.numbers, card.markedNumbers)) {
+        if (!this.fullCheckWin(card.numbers, card.markedNumbers, card.extraLinesRequired || 0)) {
             console.log(`[BINGO MISS] userId=${userId} cardId=${cardId} - invalid claim, game continues.`);
             return { success: false, message: 'Not a valid bingo — game continues!' };
         }

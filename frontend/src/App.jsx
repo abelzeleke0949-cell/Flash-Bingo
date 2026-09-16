@@ -24,6 +24,7 @@ function App() {
   const [myCards, setMyCards] = useState([]);
   const [hideBalance, setHideBalance] = useState(false);
   const [winnerInfo, setWinnerInfo] = useState(null);
+  const [winWindowNotice, setWinWindowNotice] = useState(false);
   const [playerCount, setPlayerCount] = useState(null);
   const [isDisconnected, setIsDisconnected] = useState(false);
   const [theme, setTheme] = useState(() => {
@@ -198,6 +199,14 @@ function App() {
       }
     };
 
+    // Anti-stalling rule: server tells the whole room when a card's claim
+    // window lapsed — only pop the explanation for the affected player.
+    const handleWinWindowExpired = ({ userId }) => {
+      if (userId && userId === userRef.current?.telegramId) {
+        setWinWindowNotice(true);
+      }
+    };
+
     // Register listeners
     socket.on('connect', handleConnect);
     socket.on('disconnect', handleDisconnect);
@@ -205,6 +214,7 @@ function App() {
     socket.on('numberCalled', handleNumberCalled);
     socket.on('gameEnded', handleGameEnded);
     socket.on('balanceUpdate', handleBalanceUpdate);
+    socket.on('winWindowExpired', handleWinWindowExpired);
 
     return () => {
       console.log('🔌 Cleaning up socket listeners...');
@@ -214,6 +224,7 @@ function App() {
       socket.off('numberCalled', handleNumberCalled);
       socket.off('gameEnded', handleGameEnded);
       socket.off('balanceUpdate', handleBalanceUpdate);
+      socket.off('winWindowExpired', handleWinWindowExpired);
     };
   }, [soundEnabled]); // Re-run when soundEnabled changes to update the handler closure
 
@@ -511,6 +522,30 @@ function App() {
               <div style={{ fontSize: '1.2rem', marginBottom: 20, color: '#cce8ff' }}>ጨዋታው አልቋል — አሸናፊ የለም</div>
             )}
             <button className="btn btn-primary" onClick={() => setWinnerInfo(null)} style={{ width: '100%' }}>አሪፍ!</button>
+          </div>
+        </div>
+      )}
+
+      {winWindowNotice && (
+        <div style={{
+          position: 'fixed',
+          top: 0,
+          left: 0,
+          right: 0,
+          bottom: 0,
+          background: 'rgba(0,0,0,0.75)',
+          display: 'flex',
+          alignItems: 'center',
+          justifyContent: 'center',
+          zIndex: 9999
+        }}>
+          <div className="glass-panel" style={{ textAlign: 'center', maxWidth: 380, width: '90%', padding: '28px', background: 'rgba(46, 30, 6, 0.96)', color: '#ffe9c7', border: '1px solid rgba(255,165,0,0.5)', boxShadow: '0 0 40px rgba(255,165,0,0.25)' }}>
+            <div style={{ fontSize: '2.5rem', marginBottom: '10px' }}>⚠️</div>
+            <h2 style={{ marginBottom: 14, color: '#ffb347' }}>ትኩረት!</h2>
+            <p style={{ fontSize: '1.05rem', lineHeight: 1.6, marginBottom: 22, color: '#ffe9c7' }}>
+              በሰዓቱ ቢንጎ ስላልተጫኑ ሌላ መስመር ያጠናቅቁ።
+            </p>
+            <button className="btn btn-primary" onClick={() => setWinWindowNotice(false)} style={{ width: '100%' }}>እሺ</button>
           </div>
         </div>
       )}

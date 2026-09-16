@@ -234,7 +234,12 @@ class BotManager {
         if (!updated) return;
 
         const card = updated.cards.find(c => c.cardId === cardId && c.ownerId === botId);
-        if (!card || !engine.fullCheckWin(card.numbers, card.markedNumbers)) return;
+        if (!card) return;
+
+        // Anti-stalling rule applies to bots too — same fullCheckWin/window
+        // functions real players go through (engine.js).
+        await engine.openWinWindowIfEligible(gameId, cardId, botId);
+        if (!engine.fullCheckWin(card.numbers, card.markedNumbers, card.extraLinesRequired || 0)) return;
 
         setTimeout(() => {
             engine.claimBingoCorrect(gameId, cardId, botId).catch(err =>

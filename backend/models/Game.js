@@ -23,7 +23,15 @@ const gameSchema = new mongoose.Schema({
         // Fraction of the card purchase funded by REAL (deposited) money (0.0–1.0).
         // Real money is spent first by deductBalance; this is stamped at buy time
         // and used by creditWin() to decide how much of the payout is withdrawable.
-        realFraction: { type: Number, default: 0 }
+        realFraction: { type: Number, default: 0 },
+        // Anti-stalling rule: once this card's marks first satisfy the room's
+        // required line count, this snapshots game.drawnNumbers.length at that
+        // moment. If 2 more numbers get called before the player claims, the
+        // window lapses — see GameEngine.expireStaleWinWindows().
+        winWindowStartDrawCount: { type: Number, default: null },
+        // How many EXTRA completed lines beyond the room's normal requirement
+        // this card now needs to win, as a penalty for each lapsed claim window.
+        extraLinesRequired: { type: Number, default: 0 }
     }]
 });
 
