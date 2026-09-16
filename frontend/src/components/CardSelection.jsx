@@ -204,7 +204,10 @@ export default function CardSelection({ gameState, user, roomStake, socket, onBu
             color = 'white';
           } else if (isSelected) {
             bg = 'var(--primary-color)';
-            color = 'black';
+            // Inverted from bg instead of a hardcoded 'black' so this stays
+            // readable in light mode too, where --primary-color is black —
+            // hardcoded black text would go invisible on a black background.
+            color = 'var(--bg-color)';
           }
           
           return (
@@ -237,8 +240,7 @@ export default function CardSelection({ gameState, user, roomStake, socket, onBu
       
       <div className="lobby-actions">
         <button
-          className="btn"
-          style={{ background: '#333' }}
+          className="btn back-btn"
           onClick={onCancel}
           disabled={buying}
         >

@@ -46,17 +46,10 @@ export default function RoomSelection({ onSelectRoom }) {
       width: '100%',
       minHeight: 'calc(100vh - 120px)'
     }}>
-      <h2 style={{
-        margin: '0 0 20px 0',
-        fontSize: '24px',
-        background: 'linear-gradient(90deg, #00c8ff, #0080ff)',
-        WebkitBackgroundClip: 'text',
-        WebkitTextFillColor: 'transparent',
-        fontWeight: '900'
-      }}>
+      <h2 className="room-selection-heading">
         ክፍል ይምረጡ (Choose Room)
       </h2>
-      
+
       <div style={{
         display: 'grid',
         gridTemplateColumns: 'repeat(auto-fit, minmax(140px, 1fr))',
@@ -69,55 +62,19 @@ export default function RoomSelection({ onSelectRoom }) {
           key={stake}
           onClick={() => onSelectRoom(stake)}
           className="premium-room-card"
-          style={{
-            background: 'linear-gradient(145deg, rgba(0,200,255,0.12) 0%, rgba(0,10,40,0.85) 100%)',
-            backdropFilter: 'blur(15px)',
-            border: '1px solid rgba(0, 200, 255, 0.35)',
-            borderRadius: '16px',
-            padding: '20px 12px',
-            boxShadow: '0 8px 20px rgba(0,0,0,0.4), 0 0 20px rgba(0,200,255,0.1)',
-            position: 'relative',
-            overflow: 'hidden',
-            cursor: 'pointer',
-            transition: 'all 0.3s ease',
-            textAlign: 'center'
-          }}
-          onMouseOver={(e) => {
-            e.currentTarget.style.transform = 'translateY(-4px)';
-            e.currentTarget.style.boxShadow = '0 12px 30px rgba(0, 200, 255, 0.5)';
-          }}
-          onMouseOut={(e) => {
-            e.currentTarget.style.transform = 'translateY(0)';
-            e.currentTarget.style.boxShadow = '0 8px 20px rgba(0,0,0,0.4), 0 0 20px rgba(0,200,255,0.1)';
-          }}
         >
           {/* Lightning glow */}
-          <div style={{
-            position: 'absolute', top: '-50%', left: '-50%',
-            width: '200%', height: '200%',
-            background: 'radial-gradient(circle, rgba(0,200,255,0.08) 0%, transparent 60%)',
-            zIndex: -1, pointerEvents: 'none'
-          }} />
+          <div className="premium-room-card-glow" />
 
-          <div style={{ fontSize: '32px', marginBottom: '8px', filter: 'drop-shadow(0 0 12px rgba(0, 200, 255, 0.7))' }}>
+          <div className="premium-room-card-icon">
             ⚡
           </div>
 
-          <div style={{
-            fontSize: '18px',
-            color: '#00c8ff',
-            fontWeight: '900',
-            textShadow: '0 0 8px rgba(0,200,255,0.5)',
-            marginBottom: '4px'
-          }}>
+          <div className="premium-room-card-label">
             {label}
           </div>
 
-          <div style={{
-            fontSize: '11px',
-            color: 'rgba(180, 220, 255, 0.8)',
-            fontWeight: '600'
-          }}>
+          <div className="premium-room-card-desc">
             እስከ {maxCards} ካርድ{maxCards > 1 ? 'ዎች' : ''}
           </div>
         </button>

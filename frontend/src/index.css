@@ -25,29 +25,41 @@
 }
 
 /* Light mode — for players in bright rooms/outdoors where the default
-   dark theme is hard to read on a glare-y screen. */
+   dark theme is hard to read on a glare-y screen. Deliberately plain:
+   black text on a white background, no blur/glow/gradients anywhere.
+   The one exception is a marked cell, which is green (see .grid-cell.marked). */
 [data-theme="light"] {
-  --primary-color: #0072d6;
-  --primary-glow: rgba(0, 114, 214, 0.35);
-  --primary-dim: rgba(0, 114, 214, 0.12);
-  --bg-color: #eef5fc;
-  --surface-color: rgba(255, 255, 255, 0.78);
-  --glass-border: rgba(0, 90, 180, 0.2);
-  --text-color: #0b1f33;
-  --text-muted: #4d6a86;
-  --accent-color: #0057ff;
-  --success-color: #1f9d3f;
-  --chip-bg: rgba(0, 60, 150, 0.08);
+  --primary-color: #000000;
+  --primary-glow: transparent;
+  --primary-dim: rgba(0, 0, 0, 0.06);
+  --bg-color: #ffffff;
+  --surface-color: #ffffff;
+  --glass-border: rgba(0, 0, 0, 0.18);
+  --text-color: #000000;
+  --text-muted: #000000;
+  --accent-color: #000000;
+  --success-color: #000000;
+  --chip-bg: rgba(0, 0, 0, 0.05);
 
-  /* White card, blue text — the bingo cards (selection preview, mini popup,
-     and in-play cards) switch to a bright card in light mode instead of
-     staying the dark chip used in dark mode. */
   --card-bg: #ffffff;
-  --card-header-bg: #eaf3ff;
-  --card-cell-bg: rgba(0, 87, 255, 0.06);
-  --card-text: #0057ff;
+  --card-header-bg: #ffffff;
+  --card-cell-bg: #ffffff;
+  --card-text: #000000;
   --card-glow: none;
   --popup-bg: #ffffff;
+}
+
+/* Safety net: every component in this app styles glow/shadow effects with
+   its own inline hex/rgba values (not CSS variables), so per-element
+   light-mode overrides are easy to miss — this blanket rule guarantees NO
+   element anywhere (including inline styles, which !important beats) can
+   still show a blur or shadow glow in light mode, covering anything the
+   per-component overrides elsewhere in this file don't already catch. */
+[data-theme="light"] * {
+  text-shadow: none !important;
+  box-shadow: none !important;
+  backdrop-filter: none !important;
+  -webkit-backdrop-filter: none !important;
 }
 
 body {
@@ -66,10 +78,7 @@ body {
 }
 
 [data-theme="light"] body {
-  background-image:
-    radial-gradient(ellipse at top left, rgba(0, 130, 255, 0.14) 0%, transparent 55%),
-    radial-gradient(ellipse at bottom right, rgba(0, 160, 255, 0.12) 0%, transparent 55%),
-    radial-gradient(circle at 50% 50%, rgba(255, 255, 255, 0.6) 0%, var(--bg-color) 100%);
+  background-image: none;
 }
 
 * {
@@ -121,8 +130,8 @@ body {
    "drifting" as the page grows. */
 .cards-container.multi-cards {
   grid-template-columns: 1fr 1fr;
-  gap: 10px;
-  padding: 0 8px;
+  gap: 8px;
+  padding: 0 4px;
   margin-top: 4px;
 }
 
@@ -132,36 +141,36 @@ body {
 }
 
 .cards-container.multi-cards .card-header {
-  padding: 6px 10px;
-  font-size: 13px;
+  padding: 6px 8px;
+  font-size: 14px;
   font-weight: bold;
 }
 
 .cards-container.multi-cards .card-header button {
-  padding: 3px 8px;
-  font-size: 11px;
+  padding: 4px 8px;
+  font-size: 12px;
   font-weight: 800;
 }
 
 .cards-container.multi-cards .bingo-header-row {
   padding: 5px 4px 2px 4px;
-  font-size: 13px;
+  font-size: 15px;
 }
 
 .cards-container.multi-cards .bingo-grid {
-  gap: 4px;
+  gap: 5px;
   padding: 6px;
 }
 
 .cards-container.multi-cards .grid-cell {
-  aspect-ratio: 1.1;
-  font-size: 14px;
+  aspect-ratio: 1;
+  font-size: 18px;
   font-weight: 800;
   border-radius: 6px;
 }
 
 .cards-container.multi-cards .free-cell {
-  font-size: 10px;
+  font-size: 12px;
 }
 
 /* Glassmorphism Panel */
@@ -173,6 +182,12 @@ body {
   border-radius: 16px;
   padding: 20px;
   box-shadow: 0 8px 32px 0 rgba(0, 80, 200, 0.18), inset 0 1px 0 rgba(0, 200, 255, 0.08);
+}
+
+[data-theme="light"] .glass-panel {
+  backdrop-filter: none;
+  -webkit-backdrop-filter: none;
+  box-shadow: none;
 }
 
 /* Header */
@@ -217,6 +232,12 @@ body {
   box-shadow: 0 0 10px rgba(0, 200, 255, 0.08);
 }
 
+[data-theme="light"] .players-badge {
+  background: #ffffff;
+  color: #000000;
+  box-shadow: none;
+}
+
 .title {
   font-size: 18px;
   font-weight: 900;
@@ -231,6 +252,14 @@ body {
   white-space: nowrap;
 }
 
+[data-theme="light"] .title {
+  background: none;
+  -webkit-background-clip: unset;
+  -webkit-text-fill-color: #000000;
+  color: #000000;
+  filter: none;
+}
+
 .balance-box {
   display: flex;
   align-items: center;
@@ -242,10 +271,10 @@ body {
   transition: background 0.3s;
 }
 
-/* Amount/balance card — white card, blue text in light mode */
+/* Amount/balance card — white card, black text in light mode */
 [data-theme="light"] .balance-box {
   background: #ffffff;
-  box-shadow: 0 0 10px rgba(0, 87, 255, 0.1);
+  box-shadow: none;
 }
 
 .balance-amount {
@@ -282,12 +311,17 @@ body {
 }
 
 [data-theme="light"] .theme-toggle-btn {
-  background: rgba(255, 255, 255, 0.7);
+  background: #ffffff;
+  box-shadow: none;
 }
 
 .theme-toggle-btn:hover {
   transform: scale(1.08);
   box-shadow: 0 0 14px rgba(0, 200, 255, 0.25);
+}
+
+[data-theme="light"] .theme-toggle-btn:hover {
+  box-shadow: none;
 }
 
 .theme-toggle-btn:active {
@@ -319,6 +353,16 @@ body {
   opacity: 0.7;
 }
 
+[data-theme="light"] .btn {
+  background: #0057ff;
+  box-shadow: none;
+}
+
+[data-theme="light"] .btn:disabled {
+  background: #cccccc;
+  color: #666666;
+}
+
 /* "Back" button — a faint outline chip rather than the solid .btn gradient,
    so it needs its own background/text pairing per theme instead of .btn's
    fixed white-on-blue-gradient (which went invisible: white text over a
@@ -330,8 +374,9 @@ body {
 }
 
 [data-theme="light"] .btn.back-btn {
-  background: rgba(0, 87, 255, 0.08);
-  color: var(--primary-color);
+  background: #ffffff;
+  color: #000000;
+  border: 1px solid var(--glass-border);
 }
 
 .btn-primary {
@@ -343,6 +388,164 @@ body {
 
 .btn-primary:hover {
   box-shadow: 0 6px 20px rgba(0, 200, 255, 0.65);
+}
+
+[data-theme="light"] .btn-primary {
+  background: #00c8ff;
+  box-shadow: none;
+}
+
+[data-theme="light"] .btn-primary:hover {
+  box-shadow: none;
+}
+
+/* Room selection screen */
+.room-selection-heading {
+  margin: 0 0 20px 0;
+  font-size: 24px;
+  background: linear-gradient(90deg, #00c8ff, #0080ff);
+  -webkit-background-clip: text;
+  -webkit-text-fill-color: transparent;
+  font-weight: 900;
+}
+
+[data-theme="light"] .room-selection-heading {
+  background: none;
+  -webkit-background-clip: unset;
+  -webkit-text-fill-color: #000000;
+  color: #000000;
+}
+
+.premium-room-card {
+  background: linear-gradient(145deg, rgba(0, 200, 255, 0.12) 0%, rgba(0, 10, 40, 0.85) 100%);
+  backdrop-filter: blur(15px);
+  -webkit-backdrop-filter: blur(15px);
+  border: 1px solid rgba(0, 200, 255, 0.35);
+  border-radius: 16px;
+  padding: 20px 12px;
+  box-shadow: 0 8px 20px rgba(0, 0, 0, 0.4), 0 0 20px rgba(0, 200, 255, 0.1);
+  position: relative;
+  overflow: hidden;
+  cursor: pointer;
+  transition: all 0.3s ease;
+  text-align: center;
+}
+
+.premium-room-card:hover {
+  transform: translateY(-4px);
+  box-shadow: 0 12px 30px rgba(0, 200, 255, 0.5);
+}
+
+[data-theme="light"] .premium-room-card {
+  background: #ffffff;
+  backdrop-filter: none;
+  -webkit-backdrop-filter: none;
+  border: 1px solid var(--glass-border);
+  box-shadow: none;
+}
+
+[data-theme="light"] .premium-room-card:hover {
+  transform: translateY(-4px);
+  box-shadow: none;
+}
+
+.premium-room-card-glow {
+  position: absolute;
+  top: -50%;
+  left: -50%;
+  width: 200%;
+  height: 200%;
+  background: radial-gradient(circle, rgba(0, 200, 255, 0.08) 0%, transparent 60%);
+  z-index: -1;
+  pointer-events: none;
+}
+
+[data-theme="light"] .premium-room-card-glow {
+  background: none;
+}
+
+.premium-room-card-icon {
+  font-size: 32px;
+  margin-bottom: 8px;
+  filter: drop-shadow(0 0 12px rgba(0, 200, 255, 0.7));
+}
+
+[data-theme="light"] .premium-room-card-icon {
+  filter: none;
+}
+
+.premium-room-card-label {
+  font-size: 18px;
+  color: #00c8ff;
+  font-weight: 900;
+  text-shadow: 0 0 8px rgba(0, 200, 255, 0.5);
+  margin-bottom: 4px;
+}
+
+[data-theme="light"] .premium-room-card-label {
+  color: #000000;
+  text-shadow: none;
+}
+
+.premium-room-card-desc {
+  font-size: 11px;
+  color: rgba(180, 220, 255, 0.8);
+  font-weight: 600;
+}
+
+[data-theme="light"] .premium-room-card-desc {
+  color: #000000;
+}
+
+/* Called-numbers history bubbles (in-game live numbers panel) */
+.called-number-bubble {
+  display: inline-flex;
+  align-items: center;
+  background: rgba(0, 40, 100, 0.45);
+  border: 1px solid rgba(0, 150, 200, 0.2);
+  border-radius: 8px;
+}
+
+.called-number-bubble.is-current {
+  background: rgba(0, 200, 255, 0.18);
+  border: 1px solid rgba(0, 200, 255, 0.6);
+}
+
+[data-theme="light"] .called-number-bubble {
+  background: #ffffff;
+  border: 1px solid var(--glass-border);
+}
+
+[data-theme="light"] .called-number-bubble.is-current {
+  background: #ffffff;
+  border: 1px solid #000000;
+}
+
+.called-number-letter {
+  color: #ffffff;
+}
+
+[data-theme="light"] .called-number-letter {
+  color: #000000;
+}
+
+.called-number-digit {
+  color: #ff5555;
+}
+
+/* Cancel & Refund button (game room, during countdown) */
+.cancel-refund-btn {
+  background: linear-gradient(135deg, #c0392b, #922b21);
+  color: white;
+  border: none;
+  border-radius: 8px;
+  font-weight: 700;
+  box-shadow: 0 4px 12px rgba(192, 57, 43, 0.4);
+  transition: all 0.2s;
+}
+
+[data-theme="light"] .cancel-refund-btn {
+  background: #c0392b;
 }
 
 /* Lobby */
@@ -412,6 +615,17 @@ body {
   box-shadow: none;
 }
 
+[data-theme="light"] .card-header button,
+[data-theme="light"] .card-header .bingo-btn {
+  background: #e53935;
+  box-shadow: none;
+}
+
+[data-theme="light"] .card-header button:hover,
+[data-theme="light"] .card-header .bingo-btn:hover {
+  box-shadow: none;
+}
+
 .bingo-grid {
   display: grid;
   grid-template-columns: repeat(5, minmax(0, 1fr));
@@ -462,6 +676,13 @@ body {
   border-color: transparent;
 }
 
+/* The one splash of color in light mode: a marked number turns green. */
+[data-theme="light"] .grid-cell.marked {
+  background: #16a34a;
+  color: #ffffff;
+  box-shadow: none;
+}
+
 /* Instant press feedback — confirms the tap registered before the mark paints */
 .grid-cell:active {
   transform: scale(0.9);
@@ -495,6 +716,11 @@ body {
   background: rgba(0, 100, 255, 0.3);
   transform: translateY(-2px);
   border-color: rgba(0, 200, 255, 0.35);
+}
+
+[data-theme="light"] .grid-cell:hover:not(.marked):not(.ready-to-mark) {
+  background: rgba(0, 0, 0, 0.06);
+  border-color: var(--glass-border);
 }
 
 /* ── Winner card (final results modal) — clean rebuild ── */
@@ -577,6 +803,11 @@ body {
   animation: previewIn 0.25s ease;
 }
 
+[data-theme="light"] .card-preview-area {
+  background: #ffffff;
+  border: 1px dashed var(--glass-border);
+}
+
 .card-preview-hint {
   text-align: center;
   font-size: 0.85rem;
@@ -604,6 +835,10 @@ body {
   box-shadow: 0 10px 30px rgba(0, 0, 0, 0.35), 0 0 22px rgba(0, 200, 255, 0.25);
   pointer-events: none;
   animation: previewIn 0.15s ease;
+}
+
+[data-theme="light"] .card-hover-preview {
+  box-shadow: none;
 }
 
 .card-hover-preview .bingo-card {
@@ -654,6 +889,10 @@ body {
   animation: popIn 0.5s cubic-bezier(0.175, 0.885, 0.32, 1.275);
 }
 
+[data-theme="light"] .current-number {
+  text-shadow: none;
+}
+
 .recent-numbers {
   display: flex;
   gap: 10px;
@@ -674,6 +913,11 @@ body {
   font-size: 14px;
   font-weight: bold;
   color: var(--primary-color);
+}
+
+[data-theme="light"] .recent-bubble {
+  background: #ffffff;
+  border: 1px solid var(--glass-border);
 }
 
 @keyframes popIn {
@@ -702,15 +946,15 @@ body {
 
 [data-theme="light"] .exit-btn {
   background: #ffffff;
-  color: #0057ff;
+  color: #000000;
   width: 30px;
   height: 30px;
   border-radius: 50%;
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  box-shadow: 0 2px 8px rgba(0, 87, 255, 0.18);
-  border: 1px solid rgba(0, 87, 255, 0.2);
+  box-shadow: none;
+  border: 1px solid var(--glass-border);
 }
 
 /* Network-lost pill — small chip pinned near the top-center over whatever

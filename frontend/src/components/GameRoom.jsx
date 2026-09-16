@@ -174,19 +174,14 @@ export default function GameRoom({ gameState, isPlay, myCards, onMarkNumber, onC
                   const { letter, num } = parseNumber(n);
                   const isCurrent = i === 0;
                   return (
-                    <div key={i} style={{
-                      display: 'inline-flex',
-                      alignItems: 'center',
-                      background: isCurrent ? 'rgba(0, 200, 255, 0.18)' : 'rgba(0,40,100,0.45)',
-                      border: isCurrent ? '1px solid rgba(0,200,255,0.6)' : '1px solid rgba(0,150,200,0.2)',
-                      borderRadius: '8px',
+                    <div key={i} className={`called-number-bubble ${isCurrent ? 'is-current' : ''}`} style={{
                       padding: isMultiCard ? '2px 6px' : '3px 8px',
                       fontWeight: '800',
                       fontSize: isMultiCard ? (isCurrent ? '13px' : '11px') : (isCurrent ? '16px' : '13px'),
                       transition: 'all 0.2s'
                     }}>
-                      <span style={{ color: '#ffffff' }}>{letter}</span>
-                      <span style={{ color: '#ff5555' }}>{num}</span>
+                      <span className="called-number-letter">{letter}</span>
+                      <span className="called-number-digit">{num}</span>
                     </div>
                   );
                 })}
@@ -202,18 +197,12 @@ export default function GameRoom({ gameState, isPlay, myCards, onMarkNumber, onC
           <button
             onClick={handleCancelRefund}
             disabled={cancelling}
+            className="cancel-refund-btn"
             style={{
-              background: 'linear-gradient(135deg, #c0392b, #922b21)',
-              color: 'white',
-              border: 'none',
-              borderRadius: '8px',
               padding: '10px 24px',
-              fontWeight: '700',
               fontSize: '14px',
               cursor: cancelling ? 'not-allowed' : 'pointer',
-              opacity: cancelling ? 0.7 : 1,
-              boxShadow: '0 4px 12px rgba(192,57,43,0.4)',
-              transition: 'all 0.2s'
+              opacity: cancelling ? 0.7 : 1
             }}
           >
             {cancelling ? '⏳ በመሰረዝ ላይ...' : '❌ ጨዋታ ሰርዝ እና ገንዘብ መልስ'}
