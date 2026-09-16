@@ -173,6 +173,11 @@ for (const stake of STAKES) {
     engines[stake] = new GameEngine(io, stake);
 }
 
+// Robot players — listens to each engine's countdown/number/settlement
+// events and plays through the same wallet/game-engine functions real
+// players use. No-ops per room until an admin enables it.
+require('./services/botManager').initBotManager(io, engines);
+
 // Track disconnects for auto-refunding
 const disconnectTimeouts = new Map();
 
@@ -293,7 +298,7 @@ app.get('/api/health', (req, res) => {
 // Registered players count (mini-app header badge)
 app.get('/api/stats/players', async (req, res) => {
     try {
-        const count = await User.countDocuments({});
+        const count = await User.countDocuments({ isBot: { $ne: true } });
         res.json({ count });
     } catch (err) {
         res.status(500).json({ error: 'Failed to load player count' });
@@ -489,10 +494,10 @@ app.post('/api/buy-cards', requireTelegramAuth, financialLimiter, async (req, re
         ? Math.min(1, (result.deductFromReal || 0) / totalCost)
         : 0;
 
-    // Check if any requested cardIds are already taken by other players
+    // Fast pre-check against the snapshot we already read (friendly error,
+    // avoids a wasted deduct/refund round-trip in the common case)
     const takenByOthers = game.cards.filter(c => cardIds.includes(c.cardId) && c.ownerId !== telegramId);
     if (takenByOthers.length > 0) {
-        // Refund the deducted balance
         await walletService.addBalance(telegramId, totalCost);
         return res.status(400).json({ error: 'Some cards are already taken by another player' });
     }
@@ -505,18 +510,34 @@ app.post('/api/buy-cards', requireTelegramAuth, financialLimiter, async (req, re
         return res.status(400).json({ error: `Maximum ${maxCards} cards per player per game` });
     }
 
-    // Generate cards and update game
-    const newCards = [];
-    for (const cardId of cardIds) {
+    // Generate the cards to add
+    const newCards = cardIds.map(cardId => {
         const ownerName = user.username ? `@${user.username}` : (user.phoneNumber || `Player-${user.telegramId.slice(-4)}`);
         const c = generateCard(user.telegramId, ownerName, cardId);
         c.realFraction = realFraction; // stamp funding source for payout calculation
-        newCards.push(c);
-        game.cards.push(c);
-    }
+        return c;
+    });
 
-    game.totalStake += totalCost;
-    await game.save();
+    // Atomic write: guards against a card being taken by a concurrent buyer
+    // (human or bot) in the gap between our read above and this write. A
+    // read-then-game.save() here would silently overwrite (lose) whatever
+    // another concurrent buyer had just pushed, since a full-document save
+    // sends the whole in-memory cards array — draining that buyer's wallet
+    // for a card that vanishes from the game and desyncing totalStake from
+    // what was actually collected, which would throw off the 20% commission
+    // math. $push + $inc, gated on none of these cardIds existing yet,
+    // makes this exactly as race-safe as the bot purchase path.
+    const updatedGame = await Game.findOneAndUpdate(
+        { _id: game._id, status: 'waiting', 'cards.cardId': { $nin: cardIds } },
+        { $push: { cards: { $each: newCards } }, $inc: { totalStake: totalCost } },
+        { returnDocument: 'after' }
+    );
+
+    if (!updatedGame) {
+        // Lost the race for one of these cards (or the game moved on) — refund
+        await walletService.addBalance(telegramId, totalCost);
+        return res.status(400).json({ error: 'Some cards are already taken by another player' });
+    }
 
     res.json({ success: true, cards: newCards, balance: user.balance });
 });

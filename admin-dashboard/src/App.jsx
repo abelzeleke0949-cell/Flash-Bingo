@@ -20,7 +20,12 @@ export default function App() {
   const [transactions, setTransactions] = useState([]);
   const [gamesData, setGamesData] = useState({ activeRooms: [], recentFinished: [] });
   const [profitData, setProfitData] = useState(null);
-  
+  const [botConfigs, setBotConfigs] = useState([]);
+  const [botConfigDrafts, setBotConfigDrafts] = useState({});
+  const [botNames, setBotNames] = useState([]);
+  const [newBotName, setNewBotName] = useState('');
+  const [botProfitData, setBotProfitData] = useState(null);
+
   // Balance modal state
   const [selectedUser, setSelectedUser] = useState(null);
   const [adjustAmount, setAdjustAmount] = useState('');
@@ -119,6 +124,21 @@ export default function App() {
       } else if (tab === 'profit') {
         const data = await apiFetch('/profit-report');
         setProfitData(data);
+      } else if (tab === 'bots') {
+        const [configData, namesData] = await Promise.all([
+          apiFetch('/bot-config'),
+          apiFetch('/bot-names')
+        ]);
+        setBotConfigs(configData.configs || []);
+        const drafts = {};
+        (configData.configs || []).forEach(c => {
+          drafts[c.stake] = { enabled: c.enabled, botCount: c.botCount, topUpAmount: c.topUpAmount };
+        });
+        setBotConfigDrafts(drafts);
+        setBotNames(namesData.names || []);
+      } else if (tab === 'botProfit') {
+        const data = await apiFetch('/bot-profit-report');
+        setBotProfitData(data);
       }
     } catch (err) {
       setErrorMsg(err.message);
@@ -233,6 +253,68 @@ export default function App() {
     }
   };
 
+  const handleBotDraftChange = (stake, field, value) => {
+    setBotConfigDrafts(prev => ({
+      ...prev,
+      [stake]: { ...prev[stake], [field]: value }
+    }));
+  };
+
+  const handleSaveBotConfig = async (stake) => {
+    const draft = botConfigDrafts[stake];
+    try {
+      await apiFetch(`/bot-config/${stake}`, {
+        method: 'PUT',
+        body: JSON.stringify({
+          enabled: draft.enabled,
+          botCount: Number(draft.botCount),
+          topUpAmount: Number(draft.topUpAmount)
+        })
+      });
+      loadTabData('bots');
+      alert(`✅ Robot settings saved for the ${stake} Birr room.`);
+    } catch (err) {
+      alert(`❌ Error: ${err.message}`);
+    }
+  };
+
+  const handleAddBotName = async (e) => {
+    e.preventDefault();
+    if (!newBotName.trim()) return;
+    try {
+      await apiFetch('/bot-names', {
+        method: 'POST',
+        body: JSON.stringify({ name: newBotName.trim() })
+      });
+      setNewBotName('');
+      loadTabData('bots');
+    } catch (err) {
+      alert(`❌ Error: ${err.message}`);
+    }
+  };
+
+  const handleToggleBotName = async (id, active) => {
+    try {
+      await apiFetch(`/bot-names/${id}`, {
+        method: 'PATCH',
+        body: JSON.stringify({ active })
+      });
+      loadTabData('bots');
+    } catch (err) {
+      alert(`❌ Error: ${err.message}`);
+    }
+  };
+
+  const handleDeleteBotName = async (id, name) => {
+    if (!window.confirm(`Remove "${name}" from the robot name roster?`)) return;
+    try {
+      await apiFetch(`/bot-names/${id}`, { method: 'DELETE' });
+      loadTabData('bots');
+    } catch (err) {
+      alert(`❌ Error: ${err.message}`);
+    }
+  };
+
   if (!isAuth) {
     return (
       <div className="login-screen">
@@ -306,6 +388,12 @@ export default function App() {
           <div className={`nav-item ${activeTab === 'profit' ? 'active' : ''}`} onClick={() => handleNavClick('profit')}>
             <span className="nav-icon">💰</span> Profit Report
           </div>
+          <div className={`nav-item ${activeTab === 'bots' ? 'active' : ''}`} onClick={() => handleNavClick('bots')}>
+            <span className="nav-icon">🤖</span> Robot Players
+          </div>
+          <div className={`nav-item ${activeTab === 'botProfit' ? 'active' : ''}`} onClick={() => handleNavClick('botProfit')}>
+            <span className="nav-icon">🎲</span> Bot-Only Room Profit
+          </div>
           <div className={`nav-item ${activeTab === 'broadcast' ? 'active' : ''}`} onClick={() => handleNavClick('broadcast')}>
             <span className="nav-icon">📣</span> Telegram Broadcaster
           </div>
@@ -331,6 +419,8 @@ export default function App() {
               {activeTab === 'deposits' && 'Telebirr SMS Deposit Log'}
               {activeTab === 'rooms' && 'Live Bingo Games & Winners Log'}
               {activeTab === 'profit' && 'House Profit Report — Per Game Earnings'}
+              {activeTab === 'bots' && 'Robot Players — Per-Room Settings'}
+              {activeTab === 'botProfit' && 'Bot-Only Room Profit — Rounds With No Real Players'}
               {activeTab === 'broadcast' && 'Community Telegram Broadcaster'}
             </h1>
             <span style={{ color: 'var(--text-secondary)', fontSize: '0.9rem' }}>
@@ -697,6 +787,182 @@ export default function App() {
                   })}
                   {(!profitData.games || profitData.games.length === 0) && (
                     <tr><td colSpan="10" style={{ textAlign: 'center', padding: '32px', color: 'var(--text-muted)' }}>No finished games yet — profit will appear here after the first round completes.</td></tr>
+                  )}
+                </tbody>
+              </table>
+            </div>
+          </div>
+        )}
+
+        {/* TAB 6b: ROBOT PLAYERS */}
+        {activeTab === 'bots' && (
+          <div>
+            <p style={{ color: 'var(--text-secondary)', marginBottom: '20px', maxWidth: '700px' }}>
+              Robots buy cards, mark numbers, and claim bingo through the same wallet and payout
+              logic as real players, so they're indistinguishable in-game. Disabled rooms are
+              untouched. Enabled rooms keep running continuously — even with no real players — to
+              keep the lobby looking active.
+            </p>
+
+            <div className="glass-panel table-container" style={{ marginBottom: '32px' }}>
+              <table className="data-table">
+                <thead>
+                  <tr>
+                    <th>Room</th>
+                    <th>Enabled</th>
+                    <th>Bot Count</th>
+                    <th>Auto Top-Up Amount</th>
+                    <th>Action</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {botConfigs.map((c) => {
+                    const draft = botConfigDrafts[c.stake] || c;
+                    return (
+                      <tr key={c.stake}>
+                        <td><strong>{c.stake} Birr Room</strong></td>
+                        <td>
+                          <input
+                            type="checkbox"
+                            checked={!!draft.enabled}
+                            onChange={(e) => handleBotDraftChange(c.stake, 'enabled', e.target.checked)}
+                          />
+                        </td>
+                        <td>
+                          <input
+                            type="number"
+                            min="0"
+                            className="input-field"
+                            style={{ width: '90px' }}
+                            value={draft.botCount}
+                            onChange={(e) => handleBotDraftChange(c.stake, 'botCount', e.target.value)}
+                          />
+                        </td>
+                        <td>
+                          <input
+                            type="number"
+                            min="1"
+                            className="input-field"
+                            style={{ width: '110px' }}
+                            value={draft.topUpAmount}
+                            onChange={(e) => handleBotDraftChange(c.stake, 'topUpAmount', e.target.value)}
+                          />
+                        </td>
+                        <td>
+                          <button className="btn-primary" onClick={() => handleSaveBotConfig(c.stake)}>
+                            💾 Save
+                          </button>
+                        </td>
+                      </tr>
+                    );
+                  })}
+                </tbody>
+              </table>
+            </div>
+
+            <h2 style={{ marginBottom: '16px' }}>🏷️ Robot Name Roster</h2>
+            <div className="glass-panel" style={{ padding: '24px', maxWidth: '700px' }}>
+              <form onSubmit={handleAddBotName} style={{ display: 'flex', gap: '12px', marginBottom: '20px' }}>
+                <input
+                  type="text"
+                  placeholder="Add a display name (e.g. Abebe K.)"
+                  className="input-field"
+                  value={newBotName}
+                  onChange={(e) => setNewBotName(e.target.value)}
+                />
+                <button type="submit" className="btn-primary">➕ Add</button>
+              </form>
+
+              <div style={{ display: 'flex', flexDirection: 'column', gap: '8px' }}>
+                {botNames.map((n) => (
+                  <div key={n._id} style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', padding: '8px 12px', background: 'rgba(255,255,255,0.04)', borderRadius: '8px' }}>
+                    <span>{n.name}</span>
+                    <div style={{ display: 'flex', gap: '8px', alignItems: 'center' }}>
+                      {n.active ? (
+                        <span className="badge badge-success">Active</span>
+                      ) : (
+                        <span className="badge" style={{ background: 'rgba(255,255,255,0.1)' }}>Inactive</span>
+                      )}
+                      <button className="btn-ghost" onClick={() => handleToggleBotName(n._id, !n.active)}>
+                        {n.active ? '⏸️ Deactivate' : '▶️ Activate'}
+                      </button>
+                      <button
+                        className="btn-ghost"
+                        style={{ border: '1px solid var(--rose)', color: 'var(--rose)' }}
+                        onClick={() => handleDeleteBotName(n._id, n.name)}
+                      >
+                        🗑️
+                      </button>
+                    </div>
+                  </div>
+                ))}
+                {botNames.length === 0 && (
+                  <div style={{ textAlign: 'center', padding: '24px', color: 'var(--text-muted)' }}>
+                    No names in the roster yet — add one above.
+                  </div>
+                )}
+              </div>
+            </div>
+          </div>
+        )}
+
+        {/* TAB 6c: BOT-ONLY ROOM PROFIT */}
+        {activeTab === 'botProfit' && botProfitData && (
+          <div>
+            <p style={{ color: 'var(--text-secondary)', marginBottom: '20px', maxWidth: '700px' }}>
+              Rounds where every single card belonged to a robot — no real player ever joined.
+              This money still passes through the normal 20% commission cut, but since it's
+              circulating entirely between admin-funded bot balances, it's broken out here
+              separately so it's never confused with real player revenue.
+            </p>
+
+            <div className="kpi-grid" style={{ marginBottom: '28px' }}>
+              <div className="glass-panel kpi-card">
+                <div className="kpi-label">🎲 Today's Bot-Only Profit</div>
+                <div className="kpi-value">{(botProfitData.today?.profit || 0).toLocaleString()} ETB</div>
+                <div className="kpi-subtext">From {botProfitData.today?.gamesCount || 0} bot-only games today</div>
+              </div>
+              <div className="glass-panel kpi-card">
+                <div className="kpi-label">🎲 All-Time Bot-Only Profit</div>
+                <div className="kpi-value">{(botProfitData.summary?.totalProfit || 0).toLocaleString()} ETB</div>
+                <div className="kpi-subtext">Across {botProfitData.summary?.gamesCount || 0} bot-only games total</div>
+              </div>
+            </div>
+
+            <h2 style={{ marginBottom: '16px' }}>📊 Bot-Only Rounds (Newest First)</h2>
+            <div className="glass-panel table-container">
+              <table className="data-table">
+                <thead>
+                  <tr>
+                    <th>Date / Time</th>
+                    <th>Game ID</th>
+                    <th>Room Stake</th>
+                    <th>Cards Sold</th>
+                    <th>Revenue In</th>
+                    <th>Payout Out</th>
+                    <th>Profit</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {botProfitData.games.map((g) => (
+                    <tr key={g._id}>
+                      <td style={{ fontSize: '0.85rem', color: 'var(--text-secondary)' }}>
+                        {new Date(g.startTime || Date.now()).toLocaleString()}
+                      </td>
+                      <td><code style={{ fontSize: '0.75rem' }}>{g._id.slice(-8)}</code></td>
+                      <td><span className="badge badge-info">{g.stakePerCard} Birr</span></td>
+                      <td>{g.cardsSold}</td>
+                      <td><strong style={{ color: 'var(--accent-secondary)' }}>+{g.revenue} ETB</strong></td>
+                      <td style={{ color: 'var(--rose)', fontWeight: 700 }}>-{g.payout} ETB</td>
+                      <td>
+                        <span className="badge badge-success" style={{ fontSize: '1rem', padding: '5px 10px' }}>
+                          +{g.profit} ETB
+                        </span>
+                      </td>
+                    </tr>
+                  ))}
+                  {(!botProfitData.games || botProfitData.games.length === 0) && (
+                    <tr><td colSpan="7" style={{ textAlign: 'center', padding: '32px', color: 'var(--text-muted)' }}>No bot-only rounds have finished yet.</td></tr>
                   )}
                 </tbody>
               </table>

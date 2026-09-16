@@ -187,6 +187,34 @@ async function creditWin(telegramId, amount, realFraction = 0) {
 }
 
 /**
+ * Top up a bot's balance so it can keep buying cards. Guarded to only ever
+ * touch a doc with isBot: true, so this can never be used to accidentally
+ * credit a real player. Deliberately does NOT bump totalDeposited (unlike
+ * creditDeposit) — bot top-ups are not real revenue and must never inflate
+ * deposit/withdrawal-cap reporting.
+ * @param {string} telegramId - Bot's Telegram ID
+ * @param {number} amount - Amount to add
+ * @returns {Promise<{success: boolean, user?: object, error?: string}>}
+ */
+async function topUpBotBalance(telegramId, amount) {
+    if (amount <= 0) {
+        return { success: false, error: 'Invalid amount' };
+    }
+
+    const user = await User.findOneAndUpdate(
+        { telegramId: String(telegramId), isBot: true },
+        { $inc: { balance: amount } },
+        { returnDocument: 'after' }
+    );
+
+    if (!user) {
+        return { success: false, error: 'Bot not found' };
+    }
+
+    return { success: true, user };
+}
+
+/**
  * Pure split of a user's balance into "real wallet" (withdrawable now) vs
  * "bonus balance" (locked until a deposit), given how much they already have
  * tied up in pending/approved withdrawals. Uses the stored bonusBalance field
@@ -419,6 +447,7 @@ module.exports = {
     addBalance,
     creditDeposit,
     creditWin,
+    topUpBotBalance,
     markAsDeposited,
     getWithdrawableAmount,
     computeWithdrawSplit,

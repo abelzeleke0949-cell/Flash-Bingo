@@ -1,3 +1,4 @@
+const { EventEmitter } = require('events');
 const Game = require('../models/Game');
 const User = require('../models/User');
 const { addBalance, creditWin } = require('../services/walletService');
@@ -111,8 +112,9 @@ async function ensureWaitingGame(stake) {
     return game;
 }
 
-class GameEngine {
+class GameEngine extends EventEmitter {
     constructor(io, stake) {
+        super();
         this.io = io;
         this.stake = stake || 10;
         this.currentGameId = null;
@@ -142,6 +144,7 @@ class GameEngine {
         this.countdown = 45; // 45 seconds to buy cards (standardized for all rooms)
 
         console.log(`Starting countdown for game ${this.currentGameId}`);
+        this.emit('countdownStarted', { gameId: this.currentGameId });
 
         clearTimeout(this.timer);
 
@@ -237,6 +240,7 @@ class GameEngine {
 
         console.log(`Called number: ${number} in room ${this.stake}`);
         this.io.to(`room-${this.stake}`).emit('numberCalled', { number, drawnNumbers: game.drawnNumbers });
+        this.emit('numberCalled', { gameId: this.currentGameId, number, drawnNumbers: game.drawnNumbers });
 
         // We do NOT check for auto-win because user must mark numbers and then claim bingo.
         // We will expose an endpoint to claim bingo.
@@ -501,6 +505,7 @@ class GameEngine {
         // winner's true post-payout balance — money arrives instantly.
         await this.creditWinners();
         await this.emitResults();
+        this.emit('gameEnded', { gameId: game._id });
 
         // Brief pause so the winner announcement is visible, then start the next round
         setTimeout(() => {
@@ -512,14 +517,20 @@ class GameEngine {
         const game = await Game.findById(gameId);
         if (!game) return { success: false, message: 'Game not found' };
         if (this.state !== 'COUNTDOWN') return { success: false, message: 'Can only cancel during countdown' };
-        
+
         // Get cards owned by this user
         const userCards = game.cards.filter(c => c.ownerId === userId);
         if (userCards.length === 0) return { success: false, message: 'No cards to refund' };
-        
-        // Check if there are other players
-        const otherPlayers = game.cards.filter(c => c.ownerId !== userId);
-        if (otherPlayers.length > 0) return { success: false, message: 'Cannot cancel — other players have joined' };
+
+        // Check if there are other REAL (non-bot) players — bots filling the
+        // room shouldn't strand a human's ability to back out during
+        // countdown, since bots are meant to be invisible filler, not
+        // "other players" from the human's perspective.
+        const otherOwnerIds = [...new Set(game.cards.filter(c => c.ownerId !== userId).map(c => c.ownerId))];
+        const otherRealPlayers = otherOwnerIds.length
+            ? await User.countDocuments({ telegramId: { $in: otherOwnerIds }, isBot: { $ne: true } })
+            : 0;
+        if (otherRealPlayers > 0) return { success: false, message: 'Cannot cancel — other players have joined' };
         
         // Calculate refund amount
         const refundAmount = userCards.length * stake;
@@ -566,6 +577,7 @@ class GameEngine {
         }
 
         this.io.to(`room-${this.stake}`).emit('gameEnded', { winners: winnersData });
+        this.emit('gameEnded', { gameId: game._id });
 
         // Brief pause so the winner announcement is visible, then start the next round
         setTimeout(() => {

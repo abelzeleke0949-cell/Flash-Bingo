@@ -6,8 +6,15 @@ const User = require('../models/User');
 const Transaction = require('../models/Transaction');
 const Withdrawal = require('../models/Withdrawal');
 const Game = require('../models/Game');
+const BotRoomConfig = require('../models/BotRoomConfig');
+const BotName = require('../models/BotName');
 const bot = require('../bot/index');
 const walletService = require('../services/walletService');
+
+// Kept in sync with the hardcoded STAKES list in index.js — there's no
+// DB-driven room config in this app, so bot settings are still keyed by
+// this fixed stake list.
+const STAKES = [10, 30, 50, 100];
 
 // ============================================
 // ADMIN AUTHENTICATION MIDDLEWARE
@@ -48,9 +55,10 @@ router.use((req, res, next) => {
 // ============================================
 router.get('/stats', async (req, res) => {
     try {
-        const totalUsers = await User.countDocuments();
-        
+        const totalUsers = await User.countDocuments({ isBot: { $ne: true } });
+
         const balanceAgg = await User.aggregate([
+            { $match: { isBot: { $ne: true } } },
             { $group: { _id: null, totalBalance: { $sum: "$balance" }, totalFrozen: { $sum: "$frozenBalance" } } }
         ]);
         const totalUserBalance = balanceAgg.length > 0 ? balanceAgg[0].totalBalance : 0;
@@ -99,17 +107,15 @@ router.get('/users', async (req, res) => {
     try {
         const { search, page = 1, limit = 100 } = req.query;
         const skip = (parseInt(page) - 1) * parseInt(limit);
-        
-        let query = {};
+
+        let query = { isBot: { $ne: true } };
         if (search) {
             const safeSearch = search.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-            query = {
-                $or: [
-                    { username: { $regex: safeSearch, $options: 'i' } },
-                    { telegramId: { $regex: safeSearch, $options: 'i' } },
-                    { phoneNumber: { $regex: safeSearch, $options: 'i' } }
-                ]
-            };
+            query.$or = [
+                { username: { $regex: safeSearch, $options: 'i' } },
+                { telegramId: { $regex: safeSearch, $options: 'i' } },
+                { phoneNumber: { $regex: safeSearch, $options: 'i' } }
+            ];
         }
         
         const users = await User.find(query)
@@ -577,6 +583,218 @@ router.post('/broadcast', async (req, res) => {
 
         console.log(`📢 Broadcast complete: ${successCount} sent, ${failCount} failed`);
         
+    } catch (err) {
+        res.status(500).json({ error: err.message });
+    }
+});
+
+// ============================================
+// ROBOT PLAYERS
+// ============================================
+
+router.get('/bot-config', async (req, res) => {
+    try {
+        const saved = await BotRoomConfig.find({ stake: { $in: STAKES } });
+        const byStake = new Map(saved.map(c => [c.stake, c]));
+        const configs = STAKES.map(stake => {
+            const c = byStake.get(stake);
+            return {
+                stake,
+                enabled: c ? c.enabled : false,
+                botCount: c ? c.botCount : 0,
+                topUpAmount: c ? c.topUpAmount : 1000
+            };
+        });
+        res.json({ configs });
+    } catch (err) {
+        res.status(500).json({ error: err.message });
+    }
+});
+
+router.put('/bot-config/:stake', async (req, res) => {
+    try {
+        const stake = Number(req.params.stake);
+        if (!STAKES.includes(stake)) {
+            return res.status(400).json({ error: 'Invalid stake room' });
+        }
+
+        const { enabled, botCount, topUpAmount } = req.body;
+        if (botCount !== undefined && (isNaN(botCount) || botCount < 0)) {
+            return res.status(400).json({ error: 'Invalid bot count' });
+        }
+        if (topUpAmount !== undefined && (isNaN(topUpAmount) || topUpAmount <= 0)) {
+            return res.status(400).json({ error: 'Invalid top-up amount' });
+        }
+
+        const config = await BotRoomConfig.findOneAndUpdate(
+            { stake },
+            { $set: { enabled: !!enabled, botCount: Number(botCount) || 0, topUpAmount: Number(topUpAmount) || 1000 } },
+            { upsert: true, new: true, setDefaultsOnInsert: true }
+        );
+
+        res.json({ success: true, config });
+    } catch (err) {
+        res.status(500).json({ error: err.message });
+    }
+});
+
+router.get('/bot-names', async (req, res) => {
+    try {
+        const names = await BotName.find().sort({ name: 1 });
+        res.json({ names });
+    } catch (err) {
+        res.status(500).json({ error: err.message });
+    }
+});
+
+router.post('/bot-names', async (req, res) => {
+    try {
+        const { name } = req.body;
+        if (!name || !name.trim()) {
+            return res.status(400).json({ error: 'Name is required' });
+        }
+        const created = await BotName.create({ name: name.trim() });
+        res.json({ success: true, name: created });
+    } catch (err) {
+        if (err.code === 11000) {
+            return res.status(400).json({ error: 'That name is already in the roster' });
+        }
+        res.status(500).json({ error: err.message });
+    }
+});
+
+router.patch('/bot-names/:id', async (req, res) => {
+    try {
+        const { active } = req.body;
+        const updated = await BotName.findByIdAndUpdate(
+            req.params.id,
+            { $set: { active: !!active } },
+            { new: true }
+        );
+        if (!updated) {
+            return res.status(404).json({ error: 'Name not found' });
+        }
+        res.json({ success: true, name: updated });
+    } catch (err) {
+        res.status(500).json({ error: err.message });
+    }
+});
+
+router.delete('/bot-names/:id', async (req, res) => {
+    try {
+        const deleted = await BotName.findByIdAndDelete(req.params.id);
+        if (!deleted) {
+            return res.status(404).json({ error: 'Name not found' });
+        }
+        res.json({ success: true });
+    } catch (err) {
+        res.status(500).json({ error: err.message });
+    }
+});
+
+// ============================================
+// BOT-ONLY ROOM PROFIT REPORT
+// Finished rounds where every card belonged to a bot (bot_ prefix) — no
+// real player ever joined. This money still flows through the normal 20%
+// commission math, but since the admin funded both sides via bot top-ups,
+// it's tracked separately so it's never mistaken for real player revenue.
+// ============================================
+router.get('/bot-profit-report', async (req, res) => {
+    try {
+        const { limit = 100 } = req.query;
+        const round2 = (n) => Math.round(n * 100) / 100;
+
+        const botOnlyMatchStages = [
+            { $match: { status: 'finished' } },
+            { $addFields: {
+                totalCards: { $size: { $ifNull: ['$cards', []] } },
+                nonBotCards: {
+                    $size: {
+                        $filter: {
+                            input: { $ifNull: ['$cards', []] },
+                            as: 'c',
+                            cond: { $not: [{ $regexMatch: { input: '$$c.ownerId', regex: /^bot_/ } }] }
+                        }
+                    }
+                }
+            }},
+            { $match: { totalCards: { $gt: 0 }, nonBotCards: 0 } }
+        ];
+
+        const games = await Game.aggregate([
+            ...botOnlyMatchStages,
+            { $sort: { startTime: -1 } },
+            { $limit: Math.min(parseInt(limit) || 100, 500) },
+            { $project: {
+                startTime: 1,
+                stakePerCard: 1,
+                totalStake: 1,
+                cardsSold: '$totalCards',
+                winners: 1
+            }}
+        ]);
+
+        const gamesOut = games.map(g => {
+            const revenue = g.totalStake || 0;
+            const payout = round2((g.winners || []).reduce((s, w) => s + (w.amount || 0), 0));
+            return {
+                _id: g._id,
+                startTime: g.startTime,
+                stakePerCard: g.stakePerCard,
+                cardsSold: g.cardsSold,
+                revenue: round2(revenue),
+                payout,
+                profit: round2(revenue - payout),
+                winners: (g.winners || []).map(w => ({ name: w.name || 'Unknown', amount: w.amount }))
+            };
+        });
+
+        const [summary] = await Game.aggregate([
+            ...botOnlyMatchStages,
+            { $project: {
+                totalStake: 1,
+                payout: { $sum: { $ifNull: ['$winners.amount', []] } }
+            }},
+            { $group: {
+                _id: null,
+                totalRevenue: { $sum: '$totalStake' },
+                totalPayout: { $sum: '$payout' },
+                gamesCount: { $sum: 1 }
+            }}
+        ]);
+
+        const startOfDay = new Date();
+        startOfDay.setHours(0, 0, 0, 0);
+        const [today] = await Game.aggregate([
+            ...botOnlyMatchStages,
+            { $match: { startTime: { $gte: startOfDay } } },
+            { $project: {
+                totalStake: 1,
+                payout: { $sum: { $ifNull: ['$winners.amount', []] } }
+            }},
+            { $group: {
+                _id: null,
+                revenue: { $sum: '$totalStake' },
+                payout: { $sum: '$payout' },
+                gamesCount: { $sum: 1 }
+            }}
+        ]);
+
+        res.json({
+            games: gamesOut,
+            summary: {
+                totalRevenue: round2(summary?.totalRevenue || 0),
+                totalPayout: round2(summary?.totalPayout || 0),
+                totalProfit: round2((summary?.totalRevenue || 0) - (summary?.totalPayout || 0)),
+                gamesCount: summary?.gamesCount || 0
+            },
+            today: {
+                revenue: round2(today?.revenue || 0),
+                payout: round2(today?.payout || 0),
+                profit: round2((today?.revenue || 0) - (today?.payout || 0)),
+                gamesCount: today?.gamesCount || 0
+            }
+        });
     } catch (err) {
         res.status(500).json({ error: err.message });
     }

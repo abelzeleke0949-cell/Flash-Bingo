@@ -23,7 +23,16 @@ const userSchema = new mongoose.Schema({
     referredBy: { type: String }, // Telegram ID of referrer
     referralCount: { type: Number, default: 0 },
     rewardsClaimedCount: { type: Number, default: 0 },
-    registeredAt: { type: Date, default: Date.now }
+    registeredAt: { type: Date, default: Date.now },
+    // Robot player flag. Bots are ordinary User docs (synthetic telegramId,
+    // real balance flowing through the same walletService functions as
+    // humans) so game/payout math treats them identically to real players.
+    // Admin views and public player counts filter these out explicitly.
+    isBot: { type: Boolean, default: false },
+    // Which stake room this bot is dedicated to (undefined for real users).
+    // Needed so the bot pool for a room survives server restarts instead of
+    // spawning fresh duplicate bot accounts on every deploy.
+    botStake: { type: Number }
 });
 
 // Index for referral queries
