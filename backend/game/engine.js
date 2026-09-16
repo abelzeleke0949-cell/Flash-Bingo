@@ -728,6 +728,7 @@ class GameEngine extends EventEmitter {
             totalStake: computeCommission(game.totalStake).pool, // Display actual winning pot (stake minus 20% commission)
             rawTotalStake: game.totalStake,
             playersCount: uniquePlayers,
+            cardsCount: game.cards ? game.cards.length : 0, // Total cards bought this round, vs playersCount (unique buyers)
             stakePerCard: game.stakePerCard,
             drawnNumbers: game.drawnNumbers,
             takenCards: takenCards

@@ -95,6 +95,7 @@ export default function GameRoom({ gameState, isPlay, myCards, onMarkNumber, onC
       {/* Top bar */}
       <div className="top-bar-info" style={{ flexWrap: 'wrap', alignItems: 'center', gap: '10px', marginBottom: !isPlay ? 0 : 15 }}>
         <span>ተጫዋቾች: {gameState.playersCount}</span>
+        <span>ካርዶች: {gameState.cardsCount ?? 0}</span>
         <span>ደራሽ: {gameState.totalStake} ብር</span>
         {!isPlay && currentNumber && (
           <span style={{ display: 'inline-flex', alignItems: 'baseline', gap: '2px', marginLeft: 8 }}>
