@@ -62,7 +62,7 @@ export function speakNumber(bingoNumber, volume = 0.8) {
     }
 
     // Try multiple formats in order of preference
-    const formats = ['m4a', 'mp3', 'ogg', 'wav'];
+    const formats = ['wav', 'm4a', 'mp3', 'ogg'];
     let audio = null;
     let currentFormatIndex = 0;
 

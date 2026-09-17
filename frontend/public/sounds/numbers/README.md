@@ -3,16 +3,17 @@
 This folder contains audio files for all 75 bingo numbers spoken in Amharic.
 
 ## File Naming Convention
-- Format: `{LETTER}{NUMBER}.mp3`
-- Examples: `B1.mp3`, `B2.mp3`, ..., `B15.mp3`, `I16.mp3`, ..., `O75.mp3`
+- Format: `{LETTER}{NUMBER}.wav` (also supports `.m4a`, `.mp3`, `.ogg`)
+- Examples: `B1.wav`, `B2.wav`, ..., `B15.wav`, `I16.wav`, ..., `O75.wav`
+- The app checks formats in this order: `.wav` → `.m4a` → `.mp3` → `.ogg`, so `.wav` files are picked up automatically — just drop them in this folder with the matching filename.
 
 ## Required Files (75 total)
 ```
-B: B1.mp3 through B15.mp3   (15 files)
-I: I16.mp3 through I30.mp3  (15 files)
-N: N31.mp3 through N45.mp3  (15 files)
-G: G46.mp3 through G60.mp3  (15 files)
-O: O61.mp3 through O75.mp3  (15 files)
+B: B1.wav through B15.wav   (15 files)
+I: I16.wav through I30.wav  (15 files)
+N: N31.wav through N45.wav  (15 files)
+G: G46.wav through G60.wav  (15 files)
+O: O61.wav through O75.wav  (15 files)
 ```
 
 ## How to Generate Audio Files
