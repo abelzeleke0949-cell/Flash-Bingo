@@ -11,6 +11,24 @@ const ADMIN_TELEGRAM_ID = process.env.ADMIN_TELEGRAM_ID || '653440963';
 
 const round2 = (n) => Math.round(n * 100) / 100;
 
+// Register the "/" command list so every action stays reachable even if the
+// custom reply keyboard below (sendMainMenu) gets hidden by the Telegram
+// client — that keyboard is just a per-client rendering hint and can vanish
+// (keyboard-toggle tap, chat switch, some Desktop/Web versions), but this
+// native command list is unaffected by that and always shows up.
+bot.telegram.setMyCommands([
+    { command: 'start', description: '🚀 ጨዋታውን ጀምር / Start' },
+    { command: 'play', description: '🎮 ጨዋታ ክፈት / Play' },
+    { command: 'deposit', description: '💰 ገንዘብ አስገባ / Deposit' },
+    { command: 'withdraw', description: '💸 ገንዘብ አውጣ / Withdraw' },
+    { command: 'balance', description: '💳 ቀሪ ሂሳብ / Balance' },
+    { command: 'history', description: '📜 ታሪክ / History' },
+    { command: 'invite', description: '👥 ጓደኛ ጋብዝ / Invite friends' },
+    { command: 'how_to_play', description: '📖 እንዴት እንደሚጫወት / How to play' },
+    { command: 'update_username', description: '✏️ ስም ቀይር / Update username' },
+    { command: 'help', description: '❓ እርዳታ / Help' }
+]).catch(err => console.warn('Failed to set bot commands:', err.message));
+
 // Fire-and-forget admin notification — never throws into game/user flows
 async function notifyAdmin(text) {
     try {
