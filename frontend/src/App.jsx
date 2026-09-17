@@ -7,6 +7,7 @@ import RoomSelection from './components/RoomSelection';
 import WinnerCard from './components/WinnerCard';
 import { getAuthHeaders } from './utils/auth';
 import { speakNumber } from './utils/amharicNumbers';
+import { playGameStart, playGameEnd } from './utils/gameSounds';
 
 // Initialize socket outside component to prevent re-creation
 // Use a dynamic auth callback so it always grabs the latest Telegram initData on connect/reconnect
@@ -138,8 +139,16 @@ function App() {
     console.log('🔌 Setting up socket listeners...');
 
     const handleGameState = (state) => {
+      const prevStatus = gameStateRef.current?.status;
       gameStateRef.current = state;
       setGameState(state);
+
+      // Announce the game starting the moment it flips from waiting/countdown to active
+      if (soundEnabled && state?.status === 'active' && prevStatus !== 'active') {
+        playGameStart().catch(err => {
+          console.warn('Game-start sound failed:', err.message);
+        });
+      }
     };
 
     const handleNumberCalled = ({ number, drawnNumbers }) => {
@@ -159,6 +168,11 @@ function App() {
     };
 
     const handleGameEnded = ({ winners }) => {
+      if (soundEnabled) {
+        playGameEnd().catch(err => {
+          console.warn('Game-end sound failed:', err.message);
+        });
+      }
       if (winners && winners.length > 0) {
         // Show ALL winners — the pot is split equally among them
         setWinnerInfo({ winners });
