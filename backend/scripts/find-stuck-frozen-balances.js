@@ -39,8 +39,11 @@ async function main() {
     let flagged = 0;
 
     for (const user of frozenUsers) {
+        // Only 'pending' withdrawals still hold money in frozenBalance —
+        // 'approved' already had it deducted (paid out) and
+        // 'rejected'/'cancelled' already had it unfrozen back to balance.
         const [agg] = await Withdrawal.aggregate([
-            { $match: { telegramId: user.telegramId, status: { $in: ['pending', 'approved'] } } },
+            { $match: { telegramId: user.telegramId, status: 'pending' } },
             { $group: { _id: null, total: { $sum: '$amount' } } }
         ]);
         const accountedFor = agg ? agg.total : 0;
@@ -50,7 +53,7 @@ async function main() {
             flagged++;
             console.log(
                 `⚠️  ${user.telegramId} (${user.username || 'no username'}): ` +
-                `frozenBalance=${user.frozenBalance} ብር, accounted for by pending/approved withdrawals=${accountedFor} ብር, ` +
+                `frozenBalance=${user.frozenBalance} ብር, accounted for by pending withdrawals=${accountedFor} ብር, ` +
                 `STUCK=${stuck} ብር`
             );
         }
