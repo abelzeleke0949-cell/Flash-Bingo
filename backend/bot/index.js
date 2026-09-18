@@ -236,15 +236,18 @@ bot.on('text', async (ctx, next) => {
     let accountDetail = user.phoneNumber || "No phone registered";
 
     if (method === 'CBE Account') {
-        const parts = text.split(' ');
+        const parts = text.split(' ').filter(Boolean);
         amount = parseInt(parts[0]);
         if (parts.length > 1) {
-            accountDetail = parts[1];
+            // Join everything after the amount — some players paste their
+            // account number with spaces in it (e.g. "1000 1234 5678 9"),
+            // and only keeping parts[1] silently dropped the rest of it.
+            accountDetail = parts.slice(1).join('');
         } else {
             return ctx.reply("እባክዎ መጠኑን እና አካውንት ቁጥሩን በአንድ ላይ ይፃፉ! (ምሳሌ: 50 1000123456789)");
         }
     } else if (method === 'Other Bank') {
-        const parts = text.split(' ');
+        const parts = text.split(' ').filter(Boolean);
         amount = parseInt(parts[0]);
         if (parts.length < 3) {
             return ctx.reply("እባክዎ መጠኑን፣ የባንክ ስም እና አካውንት ቁጥሩን በአንድ ላይ ይፃፉ! (ምሳሌ: 50 Awash Bank 1000123456789)");
@@ -275,18 +278,29 @@ bot.on('text', async (ctx, next) => {
     }
 
     const result = await walletService.freezeBalance(telegramId, amount);
-    
+
     if (!result.success) {
         return ctx.reply("❌ የሂሳብ ማውጫ ጥያቄ አልተሳካም። እባክዎ እንደገና ይሞክሩ።");
     }
 
-    const withdrawal = await new Withdrawal({
-        telegramId,
-        username: user.username || ctx.from.first_name || "Unknown",
-        amount: amount,
-        method: method,
-        accountDetail: accountDetail
-    }).save();
+    // If creating the withdrawal record fails for any reason (DB hiccup,
+    // validation edge case, etc), the freeze above has already happened —
+    // without this rollback the player's money would be stuck frozen with
+    // no request for the admin to approve/reject and no way to cancel it.
+    let withdrawal;
+    try {
+        withdrawal = await new Withdrawal({
+            telegramId,
+            username: user.username || ctx.from.first_name || "Unknown",
+            amount: amount,
+            method: method,
+            accountDetail: accountDetail
+        }).save();
+    } catch (err) {
+        console.error(`[Withdrawal] Failed to save withdrawal request for ${telegramId}:`, err.message);
+        await walletService.unfreezeBalance(telegramId, amount).catch(() => {});
+        return ctx.reply("❌ የሂሳብ ማውጫ ጥያቄ አልተሳካም። ገንዘብዎ ወደ ሂሳብዎ ተመልሷል። እባክዎ እንደገና ይሞክሩ።");
+    }
 
     withdrawalState.delete(telegramId);
 
@@ -356,6 +370,7 @@ bot.action(/^cancel_wd_(.+)$/, async (ctx) => {
 
     const walletResult = await walletService.unfreezeBalance(telegramId, withdrawal.amount);
     if (!walletResult.success) {
+        console.error(`[Cancel WD] unfreezeBalance failed for ${telegramId}, withdrawal ${withdrawal._id}, amount ${withdrawal.amount}: ${walletResult.error}`);
         return ctx.answerCbQuery("መሰረዝ አልተቻለም። እባክዎ ደጋግመው ይሞክሩ ወይም ድጋፍ ያግኙ።", { show_alert: true });
     }
 
