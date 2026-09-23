@@ -95,7 +95,6 @@ export default function GameRoom({ gameState, isPlay, myCards, onMarkNumber, onC
       {/* Top bar */}
       <div className="top-bar-info" style={{ flexWrap: 'wrap', alignItems: 'center', gap: '10px', marginBottom: !isPlay ? 0 : 15 }}>
         <span>ተጫዋቾች: {gameState.playersCount}</span>
-        <span>ካርዶች: {gameState.cardsCount ?? 0}</span>
         <span>ደራሽ: {gameState.totalStake} ብር</span>
         {!isPlay && currentNumber && (
           <span style={{ display: 'inline-flex', alignItems: 'baseline', gap: '2px', marginLeft: 8 }}>
@@ -306,10 +305,11 @@ export default function GameRoom({ gameState, isPlay, myCards, onMarkNumber, onC
               <div style={{
                 display: 'flex',
                 flexDirection: 'column',
-                gap: '5px',
+                gap: '3px',
                 flex: 1,
-                overflowY: 'auto',
-                padding: '8px 4px',
+                minHeight: 0,
+                overflow: 'hidden',
+                padding: '6px 4px',
                 background: 'var(--card-bg)',
                 borderRadius: '0 0 10px 10px'
               }}>
@@ -317,17 +317,20 @@ export default function GameRoom({ gameState, isPlay, myCards, onMarkNumber, onC
                   const isDrawn = gameState.drawnNumbers?.includes(num);
                   return (
                     <div key={num} style={{
+                      flex: '1 1 0',
+                      minHeight: 0,
+                      display: 'flex',
+                      alignItems: 'center',
+                      justifyContent: 'center',
                       textAlign: 'center',
-                      padding: '8px 4px',
                       borderRadius: '8px',
                       fontWeight: '700',
-                      fontSize: '15px',
+                      fontSize: 'clamp(9px, 2.4vh, 15px)',
                       transition: 'all 0.3s',
                       background: isDrawn ? `${LETTER_COLORS[letter]}30` : 'var(--card-cell-bg)',
                       border: isDrawn ? `1px solid ${LETTER_COLORS[letter]}90` : '1px solid transparent',
                       color: isDrawn ? 'var(--text-color)' : 'var(--text-muted)',
-                      textShadow: isDrawn ? `0 0 8px ${LETTER_COLORS[letter]}` : 'none',
-                      flexShrink: 0
+                      textShadow: isDrawn ? `0 0 8px ${LETTER_COLORS[letter]}` : 'none'
                     }}>
                       {num}
                     </div>
