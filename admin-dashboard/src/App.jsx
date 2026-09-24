@@ -26,6 +26,7 @@ export default function App() {
   const [newBotName, setNewBotName] = useState('');
   const [botProfitData, setBotProfitData] = useState(null);
   const [botPlayers, setBotPlayers] = useState([]);
+  const [botRoomFilter, setBotRoomFilter] = useState('all');
 
   // Balance modal state
   const [selectedUser, setSelectedUser] = useState(null);
@@ -383,6 +384,11 @@ export default function App() {
       </div>
     );
   }
+
+  // Falls back to "All" if the selected room no longer has any robots
+  const activeBotFilter = botRoomFilter === 'all' || botPlayers.some((b) => b.botStake === botRoomFilter)
+    ? botRoomFilter
+    : 'all';
 
   const handleNavClick = (tab) => {
     setActiveTab(tab);
@@ -908,52 +914,60 @@ export default function App() {
             </div>
 
             <h2 style={{ marginBottom: '16px' }}>🤖 Active Robot Accounts</h2>
-            <p style={{ color: 'var(--text-secondary)', marginBottom: '16px', maxWidth: '700px' }}>
-              These are the actual robot accounts currently in the system. Removing the name
-              roster above only changes what NEW robots get named — it doesn't touch robots
-              already created. Delete one here to remove it for real; if it's holding a card in
-              a live round right now, that card is pulled immediately. If the room is still
-              enabled, a fresh robot may spawn next round to refill the configured count —
-              disable the room above to stop that.
+            <p style={{ color: 'var(--text-secondary)', marginBottom: '12px', maxWidth: '700px', fontSize: '0.85rem' }}>
+              Removing a robot pulls its card from any live round. If the room is still enabled,
+              a fresh robot may spawn next round — disable the room above to stop that.
             </p>
-            <div className="glass-panel table-container" style={{ marginBottom: '32px' }}>
-              <table className="data-table">
-                <thead>
-                  <tr>
-                    <th>Room</th>
-                    <th>Name</th>
-                    <th>Telegram ID</th>
-                    <th>Balance</th>
-                    <th>Action</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {botPlayers.map((b) => (
-                    <tr key={b.telegramId}>
-                      <td><span className="badge badge-info">{b.botStake} Birr</span></td>
-                      <td>{b.username || 'Unnamed'}</td>
-                      <td><code style={{ fontSize: '0.8rem' }}>{b.telegramId}</code></td>
-                      <td>{b.balance} ETB</td>
-                      <td>
+
+            {/* Room filter tabs with live counts */}
+            <div className="bot-filter-row">
+              {['all', ...Array.from(new Set(botPlayers.map((b) => b.botStake))).sort((a, b) => a - b)].map((room) => {
+                const count = room === 'all' ? botPlayers.length : botPlayers.filter((b) => b.botStake === room).length;
+                return (
+                  <button
+                    key={room}
+                    className={`bot-filter-chip ${activeBotFilter === room ? 'active' : ''}`}
+                    onClick={() => setBotRoomFilter(room)}
+                  >
+                    {room === 'all' ? 'All' : `${room} Birr`} <span className="bot-filter-count">{count}</span>
+                  </button>
+                );
+              })}
+            </div>
+
+            {/* Compact robot cards in a fixed-height box, so the page never grows with the robot count */}
+            <div className="glass-panel bot-grid-box">
+              {botPlayers.length === 0 ? (
+                <div style={{ textAlign: 'center', padding: '24px', color: 'var(--text-muted)' }}>
+                  No robot accounts exist yet — they're created automatically once a room is enabled.
+                </div>
+              ) : (
+                <div className="bot-grid">
+                  {botPlayers
+                    .filter((b) => activeBotFilter === 'all' || b.botStake === activeBotFilter)
+                    .map((b) => (
+                      <div key={b.telegramId} className="bot-card" title={`Telegram ID: ${b.telegramId}`}>
+                        <div className="bot-card-main">
+                          <span className="bot-card-name">{b.username || 'Unnamed'}</span>
+                          <span className="bot-card-meta">
+                            <span className="badge badge-info">{b.botStake} Birr</span> {b.balance} ETB
+                          </span>
+                        </div>
                         <button
-                          className="btn-ghost"
-                          style={{ border: '1px solid var(--rose)', color: 'var(--rose)' }}
+                          className="bot-card-remove"
+                          aria-label={`Remove ${b.username || 'robot'}`}
                           onClick={() => handleDeleteBotPlayer(b.telegramId, b.username)}
                         >
-                          🗑️ Remove
+                          🗑️
                         </button>
-                      </td>
-                    </tr>
-                  ))}
-                  {botPlayers.length === 0 && (
-                    <tr><td colSpan="5" style={{ textAlign: 'center', padding: '32px', color: 'var(--text-muted)' }}>No robot accounts exist yet — they're created automatically once a room is enabled.</td></tr>
-                  )}
-                </tbody>
-              </table>
+                      </div>
+                    ))}
+                </div>
+              )}
             </div>
 
             {botConfigs.length > 0 && (
-              <div style={{ display: 'flex', gap: '10px', flexWrap: 'wrap', marginBottom: '32px' }}>
+              <div style={{ display: 'flex', gap: '10px', flexWrap: 'wrap', margin: '14px 0 32px' }}>
                 {botConfigs.map((c) => (
                   <button
                     key={c.stake}

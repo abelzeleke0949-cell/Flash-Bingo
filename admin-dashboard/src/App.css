@@ -232,6 +232,81 @@
 }
 
 /* ============================================
+   ROBOT ACCOUNTS — filter tabs + compact scroll grid
+   ============================================ */
+.bot-filter-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-bottom: 12px;
+}
+.bot-filter-chip {
+  background: transparent;
+  color: var(--text-secondary);
+  border: 1px solid rgba(0, 200, 255, 0.2);
+  border-radius: 20px;
+  padding: 6px 14px;
+  font-size: 0.85rem;
+  font-weight: 600;
+  cursor: pointer;
+}
+.bot-filter-chip.active {
+  background: rgba(0, 200, 255, 0.15);
+  color: var(--text-primary);
+  border-color: var(--accent-primary);
+}
+.bot-filter-count {
+  margin-left: 4px;
+  opacity: 0.7;
+}
+.bot-grid-box {
+  padding: 12px;
+  max-height: 340px;
+  overflow-y: auto;
+  -webkit-overflow-scrolling: touch;
+}
+.bot-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(210px, 1fr));
+  gap: 8px;
+}
+.bot-card {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 8px 10px;
+  background: rgba(0, 20, 60, 0.45);
+  border: 1px solid rgba(0, 200, 255, 0.12);
+  border-radius: 12px;
+  min-width: 0;
+}
+.bot-card-main {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+.bot-card-name {
+  font-weight: 600;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.bot-card-meta {
+  font-size: 0.78rem;
+  color: var(--text-secondary);
+}
+.bot-card-remove {
+  flex-shrink: 0;
+  background: transparent;
+  border: 1px solid var(--rose);
+  border-radius: 8px;
+  padding: 4px 8px;
+  cursor: pointer;
+}
+
+/* ============================================
    MODAL
    ============================================ */
 .modal-overlay {
