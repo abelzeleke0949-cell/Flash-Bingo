@@ -443,7 +443,7 @@ class GameEngine extends EventEmitter {
 
         if (!this.fullCheckWin(card.numbers, card.markedNumbers, card.extraLinesRequired || 0)) {
             console.log(`[BINGO MISS] userId=${userId} cardId=${cardId} - invalid claim, game continues.`);
-            return { success: false, message: 'Not a valid bingo — game continues!' };
+            return { success: false, message: 'ካሸነፉ በኋላ ሌላ ቁጥር ተጠርቷል! ሁለተኛ ዝግ ይጠብቁ' };
         }
 
         // Valid bingo. Atomically either open the settlement window (first winner)
