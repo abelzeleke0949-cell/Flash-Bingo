@@ -7,6 +7,8 @@ const { addBalance, creditWin } = require('../services/walletService');
 // claims can still join; afterwards the pot is split equally among them
 // and every winner is paid out immediately.
 const SETTLEMENT_WINDOW_MS = 1200;
+const NUMBER_CALL_INTERVAL_MS = 4000; // gap between called numbers (was 3000)
+const WIN_WINDOW_CALLS = 1; // numbers called before an unclaimed win lapses (was 2)
 
 const round2 = (n) => Math.round(n * 100) / 100;
 
@@ -219,10 +221,10 @@ class GameEngine extends EventEmitter {
         const callLoop = async () => {
             await this.callNextNumber();
             if (this.state === 'PLAYING') {
-                this.timer = setTimeout(callLoop, 3000); // 3 seconds — standard bingo calling pace
+                this.timer = setTimeout(callLoop, NUMBER_CALL_INTERVAL_MS);
             }
         };
-        this.timer = setTimeout(callLoop, 3000);
+        this.timer = setTimeout(callLoop, NUMBER_CALL_INTERVAL_MS);
     }
 
     async callNextNumber() {
@@ -249,8 +251,8 @@ class GameEngine extends EventEmitter {
     }
 
     // Anti-stalling rule: a card that first satisfies the win-line requirement
-    // opens a claim window (see openWinWindowIfEligible). If 2 more numbers get
-    // called without a claim, the window lapses — the card now needs one more
+    // opens a claim window (see openWinWindowIfEligible). If WIN_WINDOW_CALLS more
+    // numbers get called without a claim, the window lapses — the card now needs one more
     // completed line than before to be eligible again. Runs once per call, only
     // touching cards that currently have an open window, via a targeted
     // positional $set per card so it can never race/clobber a concurrent
@@ -261,7 +263,7 @@ class GameEngine extends EventEmitter {
 
         for (const card of game.cards) {
             if (card.winWindowStartDrawCount == null) continue;
-            if (drawCount - card.winWindowStartDrawCount < 2) continue;
+            if (drawCount - card.winWindowStartDrawCount < WIN_WINDOW_CALLS) continue;
 
             const newExtra = (card.extraLinesRequired || 0) + 1;
             const stillWinning = this.fullCheckWin(card.numbers, card.markedNumbers, newExtra);
@@ -286,7 +288,7 @@ class GameEngine extends EventEmitter {
     // Called right after a mark-number write (human or bot) adds a number to a
     // card. If that card's marks now satisfy the (possibly penalized) win
     // requirement for the first time, opens its claim window by snapshotting
-    // the current draw count — starting the 2-call grace period.
+    // the current draw count — starting the WIN_WINDOW_CALLS grace period.
     async openWinWindowIfEligible(gameId, cardId, ownerId) {
         const game = await Game.findById(gameId).lean();
         if (!game) return;

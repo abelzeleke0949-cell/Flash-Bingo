@@ -622,6 +622,7 @@ export default function App() {
                   <th>TXN ID / Receipt</th>
                   <th>Amount Received</th>
                   <th>Sender Information</th>
+                  <th>Sender Phone</th>
                   <th>Claim Status</th>
                   <th>Claimed By (Telegram ID)</th>
                   <th>Received Timestamp</th>
@@ -634,6 +635,14 @@ export default function App() {
                     <td><code style={{ fontSize: '1rem', color: 'var(--accent-secondary)' }}>{t.txnId}</code></td>
                     <td><strong style={{ color: 'var(--emerald)', fontSize: '1.1rem' }}>+{t.amount} ETB</strong></td>
                     <td>{t.senderInfo || 'Via Telebirr SMS'}</td>
+                    <td>
+                      {t.senderPhone ? <code>{t.senderPhone}</code> : <span style={{ color: 'var(--text-muted)' }}>—</span>}
+                      {t.claimedByPhone && (
+                        <div style={{ color: 'var(--text-secondary)', fontSize: '0.8rem', marginTop: 2 }}>
+                          Player: <code>{t.claimedByPhone}</code>
+                        </div>
+                      )}
+                    </td>
                     <td>
                       {t.status === 'claimed' ? (
                         <span className="badge badge-success">✅ Claimed</span>
@@ -667,7 +676,7 @@ export default function App() {
                   </tr>
                 ))}
                 {transactions.length === 0 && (
-                  <tr><td colSpan="7" style={{ textAlign: 'center', padding: '32px', color: 'var(--text-muted)' }}>No deposit transactions received yet.</td></tr>
+                  <tr><td colSpan="8" style={{ textAlign: 'center', padding: '32px', color: 'var(--text-muted)' }}>No deposit transactions received yet.</td></tr>
                 )}
               </tbody>
             </table>

@@ -321,13 +321,34 @@ router.get('/transactions', async (req, res) => {
         const { page = 1, limit = 100 } = req.query;
         const skip = (parseInt(page) - 1) * parseInt(limit);
         
-        const txns = await Transaction.find()
+        const rawTxns = await Transaction.find()
             .sort({ receivedAt: -1 })
             .skip(skip)
-            .limit(parseInt(limit));
-            
+            .limit(parseInt(limit))
+            .lean();
+
+        // Telebirr SMS only exposes a masked sender number, e.g. "(2519****1234)".
+        // For deposits already matched to a player, also attach that player's
+        // full registered phone number.
+        const claimedIds = [...new Set(rawTxns.map(t => t.claimedBy).filter(Boolean))];
+        const claimers = claimedIds.length
+            ? await User.find({ telegramId: { $in: claimedIds } }).select('telegramId phoneNumber').lean()
+            : [];
+        const phoneById = new Map(claimers.map(u => [u.telegramId, u.phoneNumber]));
+
+        const txns = rawTxns.map(t => {
+            const sms = t.rawSms || '';
+            const isTelebirr = /telebirr|ቴሌብር/i.test(sms);
+            const masked = isTelebirr ? sms.match(/\(\s*(\+?[\d*]{6,})\s*\)/) : null;
+            return {
+                ...t,
+                senderPhone: masked ? masked[1] : null,
+                claimedByPhone: t.claimedBy ? (phoneById.get(t.claimedBy) || null) : null
+            };
+        });
+
         const total = await Transaction.countDocuments();
-        
+
         res.json({ txns, total, page: parseInt(page), limit: parseInt(limit) });
     } catch (err) {
         res.status(500).json({ error: err.message });

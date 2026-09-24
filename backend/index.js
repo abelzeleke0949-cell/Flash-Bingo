@@ -546,6 +546,35 @@ app.post('/api/buy-cards', requireTelegramAuth, financialLimiter, async (req, re
     res.json({ success: true, cards: newCards, balance: user.balance });
 });
 
+// Session restore: after a mini-app reload the client has lost its room and
+// cards, so this finds the live game (if any) the player still holds cards in.
+app.post('/api/active-game', requireTelegramAuth, async (req, res) => {
+    try {
+        const telegramId = req.user.telegramId;
+        let found = null;
+
+        for (const stake of STAKES) {
+            const engine = engines[stake];
+            if (!engine || !engine.currentGameId) continue;
+
+            const game = await Game.findById(engine.currentGameId).lean();
+            if (!game || !['waiting', 'active', 'settling'].includes(game.status)) continue;
+
+            const cards = game.cards.filter(c => c.ownerId === telegramId);
+            if (cards.length === 0) continue;
+
+            found = { stake, cards, status: game.status };
+            // A running game wins over a waiting one if the player somehow has both
+            if (game.status !== 'waiting') break;
+        }
+
+        res.json(found ? { success: true, ...found } : { success: false });
+    } catch (err) {
+        console.error('[active-game] error:', err.message);
+        res.status(500).json({ success: false, error: 'Failed to load active game' });
+    }
+});
+
 // Mark Number on Card — marks the number on EVERY card owned by the player
 // that contains it, so duplicate numbers across multiple cards sync at once
 app.post('/api/mark-number', requireTelegramAuth, gameLimiter, async (req, res) => {

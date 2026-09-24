@@ -20,6 +20,12 @@ const { generateCard } = require('../game/engine');
 const FORCE_FILL_AT_SECONDS = 40; // countdown is 45s — guarantee the room is full by here
 const MIN_BOTS_PER_ROUND = 2; // floor so a misconfigured botCount can never strand the countdown
 
+// Bot reaction speed after a number is called. Kept small so a bot that
+// completes a line hits BINGO almost instantly; the small random spread stops
+// several bots from all firing on the exact same millisecond.
+const BOT_MARK_DELAY_MS = [150, 600];
+const BOT_CLAIM_DELAY_MS = [50, 250];
+
 function cardRangeForStake(stake) {
     if (stake === 100) return 50;
     if (stake === 50) return 100;
@@ -211,7 +217,7 @@ class BotManager {
         );
 
         for (const card of botCards) {
-            const delay = randomDelayMs(400, 2500);
+            const delay = randomDelayMs(...BOT_MARK_DELAY_MS);
             setTimeout(() => {
                 this.markAndMaybeClaim(engine, gameId, card.ownerId, card.cardId, number).catch(err =>
                     console.error(`[BotManager] mark error for ${card.ownerId}:`, err.message)
@@ -245,7 +251,7 @@ class BotManager {
             engine.claimBingoCorrect(gameId, cardId, botId).catch(err =>
                 console.error(`[BotManager] claim error for ${botId}:`, err.message)
             );
-        }, randomDelayMs(300, 1500));
+        }, randomDelayMs(...BOT_CLAIM_DELAY_MS));
     }
 }
 

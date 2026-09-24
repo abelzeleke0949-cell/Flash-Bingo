@@ -54,6 +54,33 @@ function App() {
     });
   }, []);
 
+  // The "complete another line" notice is a small toast — hide it on its own
+  useEffect(() => {
+    if (!winWindowNotice) return;
+    const t = setTimeout(() => setWinWindowNotice(false), 4000);
+    return () => clearTimeout(t);
+  }, [winWindowNotice]);
+
+  // After a mini-app reload all client state is gone. Once the user is known,
+  // ask the server whether they still hold cards in a live game and, if so,
+  // put them straight back in that game room instead of the room list.
+  const sessionRestoredRef = useRef(false);
+  useEffect(() => {
+    if (!user || sessionRestoredRef.current) return;
+    sessionRestoredRef.current = true;
+
+    fetch('/api/active-game', { method: 'POST', headers: getAuthHeaders(), body: '{}' })
+      .then(res => res.json())
+      .then(data => {
+        if (data?.success && data.stake && Array.isArray(data.cards) && data.cards.length > 0) {
+          setMyCards(data.cards);
+          setRoomStake(data.stake);
+          setView('play');
+        }
+      })
+      .catch(err => console.warn('Session restore failed:', err.message));
+  }, [user]);
+
   // Use refs to track socket room membership and avoid stale closures
   const currentRoomRef = useRef(null);
   const isInitializedRef = useRef(false);
@@ -144,7 +171,7 @@ function App() {
       setGameState(state);
 
       // Announce the game starting the moment it flips from waiting/countdown to active
-      if (soundEnabled && state?.status === 'active' && prevStatus !== 'active') {
+      if (soundEnabled && state?.status === 'active' && prevStatus && prevStatus !== 'active') {
         playGameStart().catch(err => {
           console.warn('Game-start sound failed:', err.message);
         });
@@ -543,23 +570,37 @@ function App() {
       {winWindowNotice && (
         <div style={{
           position: 'fixed',
-          top: 0,
+          top: 'calc(env(safe-area-inset-top, 0px) + 10px)',
           left: 0,
           right: 0,
-          bottom: 0,
-          background: 'rgba(0,0,0,0.75)',
           display: 'flex',
-          alignItems: 'center',
           justifyContent: 'center',
+          padding: '0 12px',
+          pointerEvents: 'none',
           zIndex: 9999
         }}>
-          <div className="glass-panel" style={{ textAlign: 'center', maxWidth: 380, width: '90%', padding: '28px', background: 'rgba(46, 30, 6, 0.96)', color: '#ffe9c7', border: '1px solid rgba(255,165,0,0.5)', boxShadow: '0 0 40px rgba(255,165,0,0.25)' }}>
-            <div style={{ fontSize: '2.5rem', marginBottom: '10px' }}>⚠️</div>
-            <h2 style={{ marginBottom: 14, color: '#ffb347' }}>ትኩረት!</h2>
-            <p style={{ fontSize: '1.05rem', lineHeight: 1.6, marginBottom: 22, color: '#ffe9c7' }}>
-              በሰዓቱ ቢንጎ ስላልተጫኑ ሌላ መስመር ያጠናቅቁ።
-            </p>
-            <button className="btn btn-primary" onClick={() => setWinWindowNotice(false)} style={{ width: '100%' }}>እሺ</button>
+          <div style={{
+            pointerEvents: 'auto',
+            display: 'flex',
+            alignItems: 'center',
+            gap: 8,
+            maxWidth: 340,
+            padding: '8px 10px 8px 12px',
+            borderRadius: 12,
+            background: 'rgba(46, 30, 6, 0.96)',
+            color: '#ffe9c7',
+            border: '1px solid rgba(255,165,0,0.5)',
+            boxShadow: '0 4px 16px rgba(0,0,0,0.35)',
+            fontSize: '0.85rem',
+            lineHeight: 1.35
+          }}>
+            <span style={{ fontSize: '1.1rem' }}>⚠️</span>
+            <span>በሰዓቱ ቢንጎ ስላልተጫኑ ሌላ መስመር ያጠናቅቁ።</span>
+            <button
+              onClick={() => setWinWindowNotice(false)}
+              aria-label="close"
+              style={{ background: 'none', border: 'none', color: '#ffb347', fontSize: '1.1rem', cursor: 'pointer', padding: '0 4px' }}
+            >×</button>
           </div>
         </div>
       )}
