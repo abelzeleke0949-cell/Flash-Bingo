@@ -8,6 +8,7 @@ const { addBalance, creditWin } = require('../services/walletService');
 // and every winner is paid out immediately.
 const SETTLEMENT_WINDOW_MS = 1200;
 const NUMBER_CALL_INTERVAL_MS = 4000; // gap between called numbers (was 3000)
+const WIN_CLAIM_GRACE_MS = 1000; // extra time (4s call gap + 1s = 5s total) to press BINGO before the next number when a claim window is open
 
 const round2 = (n) => Math.round(n * 100) / 100;
 
@@ -230,6 +231,18 @@ class GameEngine extends EventEmitter {
         if (this.availableNumbers.length === 0) {
             await this.endGame();
             return;
+        }
+
+        // If someone is inside a claim window, hold the next number back a little
+        // so a fast human still has time to tap and press BINGO. A winning claim
+        // during this pause freezes the board (state leaves PLAYING).
+        const hasOpenWindow = await Game.exists({
+            _id: this.currentGameId,
+            cards: { $elemMatch: { winWindowStartDrawCount: { $ne: null } } }
+        });
+        if (hasOpenWindow) {
+            await new Promise(resolve => setTimeout(resolve, WIN_CLAIM_GRACE_MS));
+            if (this.state !== 'PLAYING') return;
         }
 
         const game = await Game.findById(this.currentGameId);
