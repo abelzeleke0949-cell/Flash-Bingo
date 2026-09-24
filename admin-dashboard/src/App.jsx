@@ -103,6 +103,22 @@ export default function App() {
     }
   }, [activeTab, isAuth]);
 
+  // On phones the tables turn into stacked cards (see App.css). Each cell needs
+  // its column's header text as a label, so copy it over after every render.
+  useEffect(() => {
+    document.querySelectorAll('.data-table').forEach((table) => {
+      const labels = Array.from(table.querySelectorAll('thead th')).map((th) => th.textContent.trim());
+      table.querySelectorAll('tbody tr').forEach((row) => {
+        Array.from(row.children).forEach((cell, i) => {
+          if (cell.colSpan > 1) return;
+          if (labels[i] && cell.getAttribute('data-label') !== labels[i]) {
+            cell.setAttribute('data-label', labels[i]);
+          }
+        });
+      });
+    });
+  });
+
   const loadTabData = async (tab) => {
     try {
       setLoading(true);
@@ -624,7 +640,6 @@ export default function App() {
                   <th>Sender Information</th>
                   <th>Sender Phone</th>
                   <th>Claim Status</th>
-                  <th>Claimed By (Telegram ID)</th>
                   <th>Received Timestamp</th>
                   <th>Action</th>
                 </tr>
@@ -650,7 +665,6 @@ export default function App() {
                         <span className="badge badge-pending">⏳ Unclaimed</span>
                       )}
                     </td>
-                    <td><code>{t.claimedBy || '—'}</code></td>
                     <td style={{ color: 'var(--text-secondary)', fontSize: '0.85rem' }}>{new Date(t.receivedAt).toLocaleString()}</td>
                     <td style={{ display: 'flex', gap: '8px', flexWrap: 'wrap' }}>
                       {t.status === 'unclaimed' && (
@@ -676,7 +690,7 @@ export default function App() {
                   </tr>
                 ))}
                 {transactions.length === 0 && (
-                  <tr><td colSpan="8" style={{ textAlign: 'center', padding: '32px', color: 'var(--text-muted)' }}>No deposit transactions received yet.</td></tr>
+                  <tr><td colSpan="7" style={{ textAlign: 'center', padding: '32px', color: 'var(--text-muted)' }}>No deposit transactions received yet.</td></tr>
                 )}
               </tbody>
             </table>
@@ -955,7 +969,7 @@ export default function App() {
 
             <h2 style={{ marginBottom: '16px' }}>🏷️ Robot Name Roster</h2>
             <div className="glass-panel" style={{ padding: '24px', maxWidth: '700px' }}>
-              <form onSubmit={handleAddBotName} style={{ display: 'flex', gap: '12px', marginBottom: '20px' }}>
+              <form onSubmit={handleAddBotName} style={{ display: 'flex', gap: '12px', flexWrap: 'wrap', marginBottom: '20px' }}>
                 <input
                   type="text"
                   placeholder="Add a display name (e.g. Abebe K.)"

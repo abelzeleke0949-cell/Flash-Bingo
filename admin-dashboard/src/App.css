@@ -344,20 +344,83 @@
     font-size: 0.8rem;
   }
 
-  /* Tables scroll horizontally */
+  /* Tables become stacked cards — no sideways scrolling on phones */
   .table-container {
-    padding: 12px;
-    border-radius: 12px;
+    padding: 10px;
+    border-radius: 14px;
+    overflow-x: visible;
   }
-  .data-table th,
-  .data-table td {
+  .data-table {
+    min-width: 0;
+    display: block;
+  }
+  .data-table thead {
+    display: none;
+  }
+  .data-table tbody {
+    display: block;
+  }
+  .data-table tr {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 2px 12px;
     padding: 10px 12px;
-    font-size: 0.83rem;
+    margin-bottom: 12px;
+    background: rgba(0, 20, 60, 0.45);
+    border: 1px solid rgba(0, 200, 255, 0.12);
+    border-radius: 14px;
+  }
+  .data-table tr:last-child {
+    margin-bottom: 0;
+  }
+  .data-table td {
+    display: block;
+    min-width: 0;
+    padding: 6px 0;
+    border-bottom: 0;
+    font-size: 0.88rem;
+    overflow-wrap: anywhere;
+  }
+  .data-table td[data-label]::before {
+    content: attr(data-label);
+    display: block;
+    margin-bottom: 2px;
+    font-size: 0.68rem;
+    font-weight: 700;
+    letter-spacing: 0.5px;
+    text-transform: uppercase;
+    color: var(--text-muted);
+    flex: 0 0 100%;
+  }
+  .data-table tr:hover td {
+    background: transparent;
+  }
+  /* Action cells and empty-state rows use the full card width */
+  .data-table td:last-child,
+  .data-table td[colspan] {
+    grid-column: 1 / -1;
+  }
+  .data-table td[colspan] {
+    text-align: center;
+  }
+  .data-table td code {
+    word-break: break-all;
+  }
+  /* Inline-styled action rows: let buttons wrap and fill the card */
+  .data-table td .btn-success,
+  .data-table td .btn-danger,
+  .data-table td .btn-ghost {
+    flex: 1 1 auto;
+  }
+  .data-table td input {
+    max-width: 100%;
   }
 
   /* Modal takes nearly full screen */
   .modal-content {
     padding: 24px 20px;
+    max-height: calc(100vh - 32px);
+    overflow-y: auto;
   }
 
   /* Login card */
@@ -365,9 +428,14 @@
     padding: 28px 20px;
   }
 
-  /* Search bar full width */
-  div[style*="maxWidth: '450px'"] {
-    max-width: 100% !important;
+  /* Long headings and free text never push the page wider than the screen */
+  .page-title,
+  .kpi-value,
+  h2 {
+    overflow-wrap: anywhere;
+  }
+  h2 {
+    font-size: 1.15rem;
   }
 }
 
@@ -389,8 +457,32 @@
     font-size: 1.3rem;
   }
 
-  /* Action buttons in table stack vertically */
-  .data-table td div[style*="display: 'flex'"] {
-    flex-direction: column;
+  .glass-panel {
+    border-radius: 16px;
+  }
+  .modal-overlay {
+    padding: 10px;
+  }
+  .modal-content {
+    padding: 20px 16px;
+  }
+}
+
+/* ============================================
+   VERY NARROW PHONES — 380px and below
+   ============================================ */
+@media (max-width: 380px) {
+  .main-content {
+    padding: 76px 12px 20px 12px;
+  }
+  .kpi-grid {
+    grid-template-columns: 1fr;
+  }
+  /* Cards go single column so long values never get squeezed */
+  .data-table tr {
+    grid-template-columns: 1fr;
+  }
+  .sidebar {
+    width: 85vw;
   }
 }
