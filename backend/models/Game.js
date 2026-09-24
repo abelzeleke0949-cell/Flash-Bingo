@@ -27,7 +27,7 @@ const gameSchema = new mongoose.Schema({
         // Anti-stalling rule: once this card's marks first satisfy the room's
         // required line count, this snapshots game.drawnNumbers.length at that
         // moment. If 2 more numbers get called before the player claims, the
-        // window lapses — see GameEngine.expireStaleWinWindows().
+        // window lapses — see GameEngine.lapseOpenWinWindows().
         winWindowStartDrawCount: { type: Number, default: null },
         // How many EXTRA completed lines beyond the room's normal requirement
         // this card now needs to win, as a penalty for each lapsed claim window.

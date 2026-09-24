@@ -242,9 +242,8 @@ class BotManager {
         const card = updated.cards.find(c => c.cardId === cardId && c.ownerId === botId);
         if (!card) return;
 
-        // Anti-stalling rule applies to bots too — same fullCheckWin/window
-        // functions real players go through (engine.js).
-        await engine.openWinWindowIfEligible(gameId, cardId, botId);
+        // Anti-stalling rule applies to bots too — same fullCheckWin and
+        // claim path real players go through (engine.js).
         if (!engine.fullCheckWin(card.numbers, card.markedNumbers, card.extraLinesRequired || 0)) return;
 
         setTimeout(() => {

@@ -8,7 +8,6 @@ const { addBalance, creditWin } = require('../services/walletService');
 // and every winner is paid out immediately.
 const SETTLEMENT_WINDOW_MS = 1200;
 const NUMBER_CALL_INTERVAL_MS = 4000; // gap between called numbers (was 3000)
-const WIN_WINDOW_CALLS = 1; // numbers called before an unclaimed win lapses (was 2)
 
 const round2 = (n) => Math.round(n * 100) / 100;
 
@@ -236,43 +235,52 @@ class GameEngine extends EventEmitter {
         const game = await Game.findById(this.currentGameId);
         // Board is frozen once a bingo claim opens the settlement window
         if (!game || game.status !== 'active') return;
+
+        // Claim windows opened by the previous call end HERE, before the next
+        // number exists, so a late BINGO can no longer slip through.
+        await this.lapseOpenWinWindows();
+
         const number = this.availableNumbers.pop();
         game.drawnNumbers.push(number);
         await game.save();
 
         console.log(`Called number: ${number} in room ${this.stake}`);
+
+        // The moment the called numbers complete a card's win requirement, that
+        // card's one-call claim window opens (before the number is announced).
+        await this.openWinWindowsFromDrawn();
+
         this.io.to(`room-${this.stake}`).emit('numberCalled', { number, drawnNumbers: game.drawnNumbers });
         this.emit('numberCalled', { gameId: this.currentGameId, number, drawnNumbers: game.drawnNumbers });
 
         // We do NOT check for auto-win because user must mark numbers and then claim bingo.
         // We will expose an endpoint to claim bingo.
-
-        await this.expireStaleWinWindows(game.drawnNumbers.length);
     }
 
-    // Anti-stalling rule: a card that first satisfies the win-line requirement
-    // opens a claim window (see openWinWindowIfEligible). If WIN_WINDOW_CALLS more
-    // numbers get called without a claim, the window lapses — the card now needs one more
-    // completed line than before to be eligible again. Runs once per call, only
-    // touching cards that currently have an open window, via a targeted
-    // positional $set per card so it can never race/clobber a concurrent
-    // mark-number write on a different card.
-    async expireStaleWinWindows(drawCount) {
+    // Anti-stalling rule: the number that completes a card's win requirement
+    // opens a claim window lasting until the NEXT number is called. Called at the
+    // start of every call, this closes every open window: the player missed it, so
+    // the card now needs one more completed line than before. Progress is judged
+    // on the called numbers (plus FREE), not on the player's taps. Each card is
+    // updated with a targeted positional $set so it can never race/clobber a
+    // concurrent mark-number write on a different card.
+    async lapseOpenWinWindows() {
         const game = await Game.findById(this.currentGameId).lean();
         if (!game) return;
 
+        const calledMarks = ['FREE', ...game.drawnNumbers];
+
         for (const card of game.cards) {
             if (card.winWindowStartDrawCount == null) continue;
-            if (drawCount - card.winWindowStartDrawCount < WIN_WINDOW_CALLS) continue;
 
             const newExtra = (card.extraLinesRequired || 0) + 1;
-            const stillWinning = this.fullCheckWin(card.numbers, card.markedNumbers, newExtra);
+            const stillWinning = this.fullCheckWin(card.numbers, calledMarks, newExtra);
 
             await Game.findOneAndUpdate(
-                { _id: this.currentGameId, 'cards.cardId': card.cardId, 'cards.ownerId': card.ownerId },
+                { _id: this.currentGameId, cards: { $elemMatch: { cardId: card.cardId, ownerId: card.ownerId } } },
                 { $set: {
                     'cards.$.extraLinesRequired': newExtra,
-                    'cards.$.winWindowStartDrawCount': stillWinning ? drawCount : null
+                    'cards.$.winWindowStartDrawCount': stillWinning ? game.drawnNumbers.length : null
                 }}
             );
 
@@ -285,24 +293,23 @@ class GameEngine extends EventEmitter {
         }
     }
 
-    // Called right after a mark-number write (human or bot) adds a number to a
-    // card. If that card's marks now satisfy the (possibly penalized) win
-    // requirement for the first time, opens its claim window by snapshotting
-    // the current draw count — starting the WIN_WINDOW_CALLS grace period.
-    async openWinWindowIfEligible(gameId, cardId, ownerId) {
-        const game = await Game.findById(gameId).lean();
+    // Opens the claim window for every card whose called numbers (plus FREE)
+    // satisfy its (possibly penalized) win requirement and has no window open yet.
+    async openWinWindowsFromDrawn() {
+        const game = await Game.findById(this.currentGameId).lean();
         if (!game) return;
 
-        const card = game.cards.find(c => c.cardId === cardId && c.ownerId === ownerId);
-        if (!card || card.winWindowStartDrawCount != null) return;
+        const calledMarks = ['FREE', ...game.drawnNumbers];
 
-        const extra = card.extraLinesRequired || 0;
-        if (!this.fullCheckWin(card.numbers, card.markedNumbers, extra)) return;
+        for (const card of game.cards) {
+            if (card.winWindowStartDrawCount != null) continue;
+            if (!this.fullCheckWin(card.numbers, calledMarks, card.extraLinesRequired || 0)) continue;
 
-        await Game.findOneAndUpdate(
-            { _id: gameId, 'cards.cardId': cardId, 'cards.ownerId': ownerId, 'cards.winWindowStartDrawCount': null },
-            { $set: { 'cards.$.winWindowStartDrawCount': game.drawnNumbers.length } }
-        );
+            await Game.findOneAndUpdate(
+                { _id: this.currentGameId, cards: { $elemMatch: { cardId: card.cardId, ownerId: card.ownerId, winWindowStartDrawCount: null } } },
+                { $set: { 'cards.$.winWindowStartDrawCount': game.drawnNumbers.length } }
+            );
+        }
     }
 
     fullCheckWin(cardNumbers, markedNumbers, extraLinesRequired = 0) {
@@ -342,15 +349,16 @@ class GameEngine extends EventEmitter {
         
         // extraLinesRequired is an anti-stalling penalty: it goes up by 1 each
         // time a player lets a completed line's claim window lapse without
-        // hitting the bingo button — see expireStaleWinWindows().
+        // hitting the bingo button — see lapseOpenWinWindows().
         const requiredLines = (this.stake === 10 ? 1 : this.stake === 30 ? 2 : 3) + extraLinesRequired;
 
         if (completedLines.length >= requiredLines) {
             return true;
         }
 
-        // 10 birr only: also allow 4 corners as a win
-        if (this.stake === 10 && grid[0] && grid[4] && grid[20] && grid[24]) {
+        // 10 birr only: also allow 4 corners as a win — but not once a missed
+        // claim has raised the requirement, or corners would bypass the penalty
+        if (this.stake === 10 && extraLinesRequired === 0 && grid[0] && grid[4] && grid[20] && grid[24]) {
             return true;
         }
 

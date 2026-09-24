@@ -620,10 +620,6 @@ app.post('/api/mark-number', requireTelegramAuth, gameLimiter, async (req, res) 
         .filter(c => c.ownerId === telegramId && c.numbers.includes(number))
         .map(c => ({ cardId: c.cardId, markedNumbers: c.markedNumbers }));
 
-    // Open each affected card's claim window if this mark just completed the
-    // win requirement for the first time (anti-stalling rule — see engine.js)
-    await Promise.all(cardsMarks.map(m => engine.openWinWindowIfEligible(game._id, m.cardId, telegramId)));
-
     const tapped = cardsMarks.find(m => m.cardId === String(cardId));
     res.json({ success: true, cardsMarks, markedNumbers: tapped ? tapped.markedNumbers : [] });
 });
