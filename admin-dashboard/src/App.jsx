@@ -945,6 +945,7 @@ export default function App() {
                 <div className="bot-grid">
                   {botPlayers
                     .filter((b) => activeBotFilter === 'all' || b.botStake === activeBotFilter)
+                    .sort((a, b) => (a.username || 'Unnamed').localeCompare(b.username || 'Unnamed', undefined, { sensitivity: 'base', numeric: true }))
                     .map((b) => (
                       <div key={b.telegramId} className="bot-card" title={`Telegram ID: ${b.telegramId}`}>
                         <div className="bot-card-main">

@@ -8,6 +8,7 @@ const Withdrawal = require('../models/Withdrawal');
 const Game = require('../models/Game');
 const BotRoomConfig = require('../models/BotRoomConfig');
 const BotName = require('../models/BotName');
+const { syncBotPool } = require('../services/botManager');
 const bot = require('../bot/index');
 const walletService = require('../services/walletService');
 
@@ -653,7 +654,11 @@ router.put('/bot-config/:stake', async (req, res) => {
             { upsert: true, new: true, setDefaultsOnInsert: true }
         );
 
-        res.json({ success: true, config });
+        // Make the robot accounts match the saved count right now (unique names)
+        const engines = req.app.locals.engines || {};
+        const sync = await syncBotPool(stake, engines[stake]);
+
+        res.json({ success: true, config, sync });
     } catch (err) {
         res.status(500).json({ error: err.message });
     }

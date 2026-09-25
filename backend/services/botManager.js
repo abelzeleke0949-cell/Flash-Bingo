@@ -53,25 +53,133 @@ function randomDelayMs(minMs, maxMs) {
     return minMs + Math.floor(Math.random() * (maxMs - minMs));
 }
 
-async function pickBotName() {
-    const names = await BotName.find({ active: true });
-    if (names.length === 0) return `Player${crypto.randomInt(1000, 9999)}`;
-    return names[Math.floor(Math.random() * names.length)].name;
+const normName = (n) => String(n || '').trim().toLowerCase();
+
+// Pool changes (naming, creating, trimming) run one at a time. Two rooms
+// starting their countdown together would otherwise both pick "the free name"
+// at once and hand out the same one.
+let poolLock = Promise.resolve();
+function withPoolLock(fn) {
+    const run = poolLock.then(() => fn());
+    poolLock = run.catch(() => {});
+    return run;
 }
 
-// Bot pools are dedicated per stake room and persisted (not recreated on
-// every server restart) by looking them up via botStake before creating
-// new ones.
-async function ensureBotPool(stake, targetCount) {
-    const bots = await User.find({ isBot: true, botStake: stake });
+// Picks a roster name no other robot uses (across ALL rooms) and reserves it
+// in `usedNames`. Once the roster runs out, it makes a unique variant like
+// "Abebe K. 42" so every robot still gets its own name.
+async function pickUniqueBotName(usedNames) {
+    const roster = (await BotName.find({ active: true })).map(n => n.name);
+    const free = roster.filter(n => !usedNames.has(normName(n)));
+
+    let name;
+    if (free.length > 0) {
+        name = free[Math.floor(Math.random() * free.length)];
+    } else {
+        const base = roster.length > 0 ? roster[Math.floor(Math.random() * roster.length)] : 'Player';
+        for (let i = 0; i < 100 && !name; i++) {
+            const candidate = `${base} ${crypto.randomInt(2, 100)}`;
+            if (!usedNames.has(normName(candidate))) name = candidate;
+        }
+        while (!name || usedNames.has(normName(name))) {
+            name = `Player${crypto.randomInt(1000, 99999)}`;
+        }
+    }
+
+    usedNames.add(normName(name));
+    return name;
+}
+
+// Renames robots that share a name (or have none) so every robot is unique.
+async function dedupeBotNamesUnlocked() {
+    const bots = await User.find({ isBot: true }).sort({ _id: 1 });
+    const seen = new Set();
+    const dupes = [];
+    for (const b of bots) {
+        if (!b.username || seen.has(normName(b.username))) dupes.push(b);
+        else seen.add(normName(b.username));
+    }
+    for (const b of dupes) {
+        b.username = await pickUniqueBotName(seen);
+        await b.save();
+    }
+    return dupes.length;
+}
+
+function dedupeBotNames() {
+    return withPoolLock(dedupeBotNamesUnlocked);
+}
+
+// Creates missing robots for a room, each with its own unique name.
+async function fillBotPoolUnlocked(stake, targetCount) {
+    const bots = await User.find({ isBot: true, botStake: stake }).sort({ _id: 1 });
     const needed = targetCount - bots.length;
+    if (needed <= 0) return bots;
+
+    const all = await User.find({ isBot: true }).select('username');
+    const used = new Set(all.map(b => normName(b.username)));
+
     for (let i = 0; i < needed; i++) {
-        const username = await pickBotName();
+        const username = await pickUniqueBotName(used);
         const telegramId = `bot_${crypto.randomBytes(6).toString('hex')}`;
         const bot = await User.create({ telegramId, username, isBot: true, botStake: stake, balance: 0 });
         bots.push(bot);
     }
     return bots;
+}
+
+// Bot pools are dedicated per stake room and persisted (not recreated on
+// every server restart) by looking them up via botStake before creating
+// new ones.
+function ensureBotPool(stake, targetCount) {
+    return withPoolLock(async () => {
+        await dedupeBotNamesUnlocked();
+        return fillBotPoolUnlocked(stake, targetCount);
+    });
+}
+
+// Makes a room's robot accounts match its saved settings right away: exactly
+// the configured count (same floor as the round logic), all uniquely named.
+// Extra robots are removed, but never one holding a card in a round that has
+// already started. Does nothing for a disabled room.
+function syncBotPool(stake, engine) {
+    return withPoolLock(async () => {
+        await dedupeBotNamesUnlocked();
+
+        const config = await BotRoomConfig.findOne({ stake });
+        if (!config || !config.enabled || config.botCount <= 0) {
+            return { created: 0, removed: 0 };
+        }
+
+        const target = Math.max(config.botCount, MIN_BOTS_PER_ROUND);
+        const before = await User.countDocuments({ isBot: true, botStake: stake });
+        const bots = await fillBotPoolUnlocked(stake, target);
+        const created = Math.max(0, bots.length - before);
+
+        let removed = 0;
+        let excess = bots.length - target;
+        if (excess > 0) {
+            const game = engine && engine.currentGameId
+                ? await Game.findById(engine.currentGameId).select('status cards.ownerId')
+                : null;
+            const started = game && game.status !== 'waiting' ? game : null;
+            const busy = new Set(started ? started.cards.map(c => c.ownerId) : []);
+            const inWaitingRound = game && game.status === 'waiting'
+                ? new Set(game.cards.map(c => c.ownerId))
+                : new Set();
+
+            for (const b of [...bots].reverse()) {
+                if (excess <= 0) break;
+                if (busy.has(b.telegramId)) continue;
+                if (inWaitingRound.has(b.telegramId)) await engine.removeBotCard(b.telegramId);
+                await User.deleteOne({ telegramId: b.telegramId });
+                excess--;
+                removed++;
+            }
+        }
+
+        return { created, removed };
+    });
 }
 
 class BotManager {
@@ -255,7 +363,22 @@ class BotManager {
 }
 
 function initBotManager(io, engines) {
-    return new BotManager(io, engines);
+    const manager = new BotManager(io, engines);
+
+    // On every start: give any robots that share a name their own, and top
+    // each enabled room up to its configured count so the accounts list
+    // matches the settings without waiting for a round to begin.
+    (async () => {
+        const renamed = await dedupeBotNames();
+        if (renamed > 0) console.log(`[BotManager] renamed ${renamed} robot(s) with duplicate names`);
+
+        const configs = await BotRoomConfig.find({ enabled: true, botCount: { $gt: 0 } });
+        for (const c of configs) {
+            await ensureBotPool(c.stake, Math.max(c.botCount, MIN_BOTS_PER_ROUND));
+        }
+    })().catch(err => console.error('[BotManager] startup pool sync error:', err.message));
+
+    return manager;
 }
 
-module.exports = { initBotManager };
+module.exports = { initBotManager, syncBotPool, dedupeBotNames };
