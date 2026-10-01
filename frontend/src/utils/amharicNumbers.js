@@ -45,17 +45,94 @@ export function numberToAmharic(bingoNumber) {
   return `${LETTER_NAMES[letter]} ${AMHARIC_NUMBERS[num]}`;
 }
 
+// ---------------------------------------------------------------------------
+// Instant playback: every number's voice is downloaded and decoded ONCE into
+// memory, so when a number is called the voice starts at the same moment the
+// number pops on screen (instead of waiting for a fresh download each call).
+// ---------------------------------------------------------------------------
+const ALL_NUMBERS = [
+  ...Array.from({ length: 15 }, (_, i) => `B${i + 1}`),
+  ...Array.from({ length: 15 }, (_, i) => `I${i + 16}`),
+  ...Array.from({ length: 15 }, (_, i) => `N${i + 31}`),
+  ...Array.from({ length: 15 }, (_, i) => `G${i + 46}`),
+  ...Array.from({ length: 15 }, (_, i) => `O${i + 61}`),
+];
+
+let audioCtx = null;
+const decodedVoices = new Map();
+let preloadStarted = false;
+
+function getAudioContext() {
+  if (audioCtx) return audioCtx;
+  const Ctx = window.AudioContext || window.webkitAudioContext;
+  if (!Ctx) return null;
+  audioCtx = new Ctx();
+
+  // Phones only allow sound after the player has touched the screen once —
+  // wake the audio engine up on the first tap/click anywhere.
+  const unlock = () => {
+    if (audioCtx && audioCtx.state === 'suspended') audioCtx.resume().catch(() => {});
+  };
+  ['pointerdown', 'touchstart', 'keydown'].forEach(evt =>
+    window.addEventListener(evt, unlock, { passive: true })
+  );
+  return audioCtx;
+}
+
+/**
+ * Download and decode all 75 number voices into memory, in the background.
+ * Safe to call more than once — only the first call does any work.
+ */
+export function preloadNumberSounds() {
+  if (preloadStarted) return;
+  preloadStarted = true;
+  const ctx = getAudioContext();
+  if (!ctx) return;
+
+  ALL_NUMBERS.forEach(num => {
+    fetch(`/sounds/numbers/${num}.wav`)
+      .then(res => (res.ok ? res.arrayBuffer() : Promise.reject(new Error(res.status))))
+      .then(buf => new Promise((ok, fail) => ctx.decodeAudioData(buf, ok, fail)))
+      .then(decoded => decodedVoices.set(num, decoded))
+      .catch(() => { /* falls back to the normal player for this number */ });
+  });
+}
+
+function playDecoded(bingoNumber, volume) {
+  const ctx = audioCtx;
+  const buffer = decodedVoices.get(bingoNumber);
+  if (!ctx || !buffer) return null;
+  if (ctx.state === 'suspended') ctx.resume().catch(() => {});
+  if (ctx.state === 'closed') return null;
+
+  return new Promise(resolve => {
+    const source = ctx.createBufferSource();
+    const gain = ctx.createGain();
+    gain.gain.value = volume;
+    source.buffer = buffer;
+    source.connect(gain).connect(ctx.destination);
+    source.onended = () => resolve();
+    source.start(0);
+  });
+}
+
 /**
  * Speak a bingo number using pre-recorded audio files
  * Audio files should be placed in /public/sounds/numbers/
  * Supports formats: .mp3, .m4a, .ogg, .wav
  * Expected filenames: B1.mp3 (or B1.m4a), B2.mp3, ..., O75.mp3
- * 
+ *
  * @param {string} bingoNumber - Format: "B15", "N42", etc.
  * @param {number} volume - Volume level (0-1, default 0.8)
  * @returns {Promise<void>}
  */
 export function speakNumber(bingoNumber, volume = 0.8) {
+  if (bingoNumber && bingoNumber !== 'FREE') {
+    const instant = playDecoded(bingoNumber, volume);
+    if (instant) return instant;
+  }
+
+  // Not preloaded yet (or no Web Audio support) — stream the file as before
   return new Promise((resolve, reject) => {
     if (!bingoNumber || bingoNumber === 'FREE') {
       return resolve();

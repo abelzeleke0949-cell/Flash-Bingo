@@ -6,7 +6,7 @@ import CardSelection from './components/CardSelection';
 import RoomSelection from './components/RoomSelection';
 import WinnerCard from './components/WinnerCard';
 import { getAuthHeaders } from './utils/auth';
-import { speakNumber } from './utils/amharicNumbers';
+import { speakNumber, preloadNumberSounds } from './utils/amharicNumbers';
 import { playGameStart, playGameEnd } from './utils/gameSounds';
 
 // Initialize socket outside component to prevent re-creation
@@ -64,6 +64,12 @@ function App() {
   // After a mini-app reload all client state is gone. Once the user is known,
   // ask the server whether they still hold cards in a live game and, if so,
   // put them straight back in that game room instead of the room list.
+  // Load all number voices into memory early so each call plays the instant
+  // the number appears, instead of downloading the file at call time.
+  useEffect(() => {
+    if (soundEnabled) preloadNumberSounds();
+  }, [soundEnabled]);
+
   const sessionRestoredRef = useRef(false);
   useEffect(() => {
     if (!user || sessionRestoredRef.current) return;
