@@ -330,11 +330,11 @@ function App() {
   const handleMarkNumber = useCallback((cardId, number) => {
     if (!user) return;
 
-    // Board is frozen once someone bingos — marking then would just
-    // flash the cell and snap back when the server rejects it.
-    // Only block on the frozen/ended states; the server validates everything else.
+    // Marking still works while another player's BINGO is being settled, so a
+    // player who completed a line on the same number can tap it and claim too.
+    // The server validates everything else.
     const status = gameStateRef.current?.status;
-    if (status === 'settling' || status === 'finished') return;
+    if (status === 'finished') return;
 
     // The number may appear on several of this player's cards — mark them all
     const targetIds = myCardsRef.current

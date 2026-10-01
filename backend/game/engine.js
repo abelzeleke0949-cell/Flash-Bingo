@@ -9,6 +9,9 @@ const { addBalance, creditWin } = require('../services/walletService');
 const SETTLEMENT_WINDOW_MS = 1200;
 const NUMBER_CALL_INTERVAL_MS = 4000; // gap between called numbers (was 3000)
 const WIN_CLAIM_GRACE_MS = 1000; // extra time (4s call gap + 1s = 5s total) to press BINGO before the next number when a claim window is open
+// Full time a human gets to claim after a number is called — also how long a
+// tie stays open for a real player when a robot claimed first
+const HUMAN_CLAIM_WINDOW_MS = NUMBER_CALL_INTERVAL_MS + WIN_CLAIM_GRACE_MS;
 
 const round2 = (n) => Math.round(n * 100) / 100;
 
@@ -263,6 +266,7 @@ class GameEngine extends EventEmitter {
         // card's one-call claim window opens (before the number is announced).
         await this.openWinWindowsFromDrawn();
 
+        this.lastCallAt = Date.now();
         this.io.to(`room-${this.stake}`).emit('numberCalled', { number, drawnNumbers: game.drawnNumbers });
         this.emit('numberCalled', { gameId: this.currentGameId, number, drawnNumbers: game.drawnNumbers });
 
@@ -491,9 +495,9 @@ class GameEngine extends EventEmitter {
             this.timer = null;
         }
 
-        // (Re)start the short settlement window so near-simultaneous claims can join
+        // (Re)start the settlement window so near-simultaneous claims can join
         clearTimeout(this.settleTimer);
-        this.settleTimer = setTimeout(() => this.finalizeSettlement(), SETTLEMENT_WINDOW_MS);
+        this.settleTimer = setTimeout(() => this.finalizeSettlement(), this.settlementDelayMs(updatedGame));
 
         // Instantly broadcast the winner's card to the whole room so every
         // player can see exactly how the bingo was made (marks + winning line)
@@ -507,6 +511,24 @@ class GameEngine extends EventEmitter {
         });
 
         return { success: true, message: 'BINGO!', pendingSettlement: true };
+    }
+
+    // Robots press BINGO in under a second; a human needs a few seconds to tap
+    // the number and press BINGO. If a real player's card ALSO completed on the
+    // called numbers and they haven't claimed yet, keep the window open for the
+    // same claim time a human normally gets (measured from the call), so a tie
+    // between a human and a robot is shared instead of always going to the robot.
+    settlementDelayMs(game) {
+        const claimed = new Set((game.winners || []).map(w => w.userId));
+        const humanStillToClaim = (game.cards || []).some(c =>
+            !c.ownerId.startsWith('bot_') &&
+            c.winWindowStartDrawCount != null &&
+            !claimed.has(c.ownerId)
+        );
+        if (!humanStillToClaim || !this.lastCallAt) return SETTLEMENT_WINDOW_MS;
+
+        const untilHumanDeadline = this.lastCallAt + HUMAN_CLAIM_WINDOW_MS - Date.now();
+        return Math.max(SETTLEMENT_WINDOW_MS, untilHumanDeadline);
     }
 
     // Build and broadcast the final results (all winners + their cards)

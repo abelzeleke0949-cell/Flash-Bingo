@@ -587,7 +587,10 @@ app.post('/api/mark-number', requireTelegramAuth, gameLimiter, async (req, res) 
     }
 
     const game = await Game.findById(engine.currentGameId);
-    if (!game || game.status !== 'active') {
+    // 'settling' is allowed: no new numbers come during it, and a player who
+    // also completed a line must be able to tap the last called number so they
+    // can claim and share the win.
+    if (!game || !['active', 'settling'].includes(game.status)) {
         return res.status(400).json({ error: 'Game not active' });
     }
 

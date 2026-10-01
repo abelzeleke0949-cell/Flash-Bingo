@@ -273,14 +273,21 @@ class BotManager {
 
         // Rule: a bot may only ever hold exactly 1 card per room — never more.
         const cardIds = pickFreeCardIds(cardRangeForStake(stake), 1, game.cards.map(c => c.cardId));
-        if (cardIds.length === 0) return;
+        if (cardIds.length === 0) {
+            console.warn(`[BotManager] ${stake} birr room is full (${cardRangeForStake(stake)} cards) — bot ${botId} sits this round out`);
+            return;
+        }
 
         const totalCost = game.stakePerCard * cardIds.length;
 
         let bot = await User.findOne({ telegramId: botId });
         if (!bot) return;
         if ((bot.balance || 0) < totalCost) {
-            await walletService.topUpBotBalance(botId, config.topUpAmount);
+            // Always top up at least enough to cover the card — a top-up amount
+            // set lower than a pricier room's card would otherwise leave every
+            // robot there unable to buy in.
+            const shortfall = totalCost - (bot.balance || 0);
+            await walletService.topUpBotBalance(botId, Math.max(config.topUpAmount || 0, shortfall));
         }
 
         const result = await walletService.deductBalance(botId, totalCost);
