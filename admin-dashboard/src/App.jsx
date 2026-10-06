@@ -447,7 +447,7 @@ export default function App() {
             <span className="nav-icon">💰</span> Profit Report
           </div>
           <div className={`nav-item ${activeTab === 'bots' ? 'active' : ''}`} onClick={() => handleNavClick('bots')}>
-            <span className="nav-icon">🤖</span> Robot Players
+            <span className="nav-icon">🤖</span> RPS
           </div>
           <div className={`nav-item ${activeTab === 'botProfit' ? 'active' : ''}`} onClick={() => handleNavClick('botProfit')}>
             <span className="nav-icon">🎲</span> Bot-Only Room Profit
