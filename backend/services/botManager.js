@@ -26,13 +26,10 @@ const MIN_BOTS_PER_ROUND = 2; // floor so a misconfigured botCount can never str
 const BOT_MARK_DELAY_MS = [150, 600];
 const BOT_CLAIM_DELAY_MS = [50, 250];
 
-// Share of robots (each round) that buy more than one card — 0.2 = 2 in 10
-const MULTI_CARD_BOT_SHARE = 0.2;
-
-// Same per-player card limit real players get (see /api/buy-cards in index.js)
-function maxCardsForStake(stake) {
-    return stake === 10 ? 6 : 4;
-}
+// Share of robots (each round) that buy more than one card — 0.1 = 1 in 10
+const MULTI_CARD_BOT_SHARE = 0.1;
+// Most cards any robot may hold in one round
+const MAX_BOT_CARDS = 3;
 
 // Every room has 500 cards
 function cardRangeForStake() {
@@ -286,11 +283,9 @@ class BotManager {
             return;
         }
 
-        // Most robots take 1 card; about 2 in every 10 take more (up to the
-        // same per-player limit a real player has in this room).
-        const maxForRoom = maxCardsForStake(stake);
-        const cardCount = maxForRoom > 1 && Math.random() < MULTI_CARD_BOT_SHARE
-            ? 2 + Math.floor(Math.random() * (maxForRoom - 1))
+        // Most robots take 1 card; about 1 in every 10 takes 2 or 3
+        const cardCount = Math.random() < MULTI_CARD_BOT_SHARE
+            ? 2 + Math.floor(Math.random() * (MAX_BOT_CARDS - 1))
             : 1;
         const cardIds = pickFreeCardIds(cardRangeForStake(stake), cardCount, game.cards.map(c => c.cardId));
         if (cardIds.length === 0) {

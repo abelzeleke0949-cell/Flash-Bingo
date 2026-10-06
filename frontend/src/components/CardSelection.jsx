@@ -121,7 +121,8 @@ export default function CardSelection({ gameState, user, roomStake, socket, onBu
 
   return (
     <div className="glass-panel" style={{ display: 'flex', flexDirection: 'column', maxHeight: '80vh' }}>
-      {/* Three equal boxes, label on top and value below, so they never squeeze together */}
+      {/* Countdown on the left, players on the right — the card preview pop-up
+          appears in the middle of the screen, so it never covers either one */}
       <div className="selection-stats">
         <div className="selection-stat">
           <span className="selection-stat-label">ቆጠራ</span>
@@ -130,10 +131,6 @@ export default function CardSelection({ gameState, user, roomStake, socket, onBu
         <div className="selection-stat">
           <span className="selection-stat-label">ተጫዋቾች</span>
           <span className="selection-stat-value">{gameState?.playersCount ?? 0}</span>
-        </div>
-        <div className="selection-stat">
-          <span className="selection-stat-label">ለአንድ ካርድ</span>
-          <span className="selection-stat-value">{gameState?.stakePerCard || roomStake} ብር</span>
         </div>
       </div>
       

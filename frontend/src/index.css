@@ -859,10 +859,12 @@ body {
 }
 
 /* ── Card selection live preview ── */
-/* Card selection: countdown / players / price as three equal boxes */
+/* Card selection: countdown pinned left, players pinned right, the middle
+   left clear for the card preview pop-up */
 .selection-stats {
-  display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
+  display: flex;
+  justify-content: space-between;
+  align-items: stretch;
   gap: 8px;
   margin-bottom: 12px;
 }
@@ -872,6 +874,8 @@ body {
   flex-direction: column;
   align-items: center;
   gap: 2px;
+  width: 30%;
+  min-width: 90px;
   padding: 8px 4px;
   border: 1px solid var(--glass-border);
   border-radius: 10px;
