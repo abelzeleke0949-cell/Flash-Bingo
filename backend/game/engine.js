@@ -460,7 +460,7 @@ class GameEngine extends EventEmitter {
 
         if (!this.fullCheckWin(card.numbers, card.markedNumbers, card.extraLinesRequired || 0)) {
             console.log(`[BINGO MISS] userId=${userId} cardId=${cardId} - invalid claim, game continues.`);
-            return { success: false, message: 'ካሸነፉ በኋላ ሌላ ቁጥር ተጠርቷል! ሁለተኛ ዝግ ይጠብቁ' };
+            return { success: false, message: '1 ዝግ ይዝጉ' };
         }
 
         // Valid bingo. Atomically either open the settlement window (first winner)
@@ -720,7 +720,7 @@ class GameEngine extends EventEmitter {
             if (existing.timeout) clearTimeout(existing.timeout); // Clear old timeout if migrating
         }
         
-        const limit = this.stake === 10 ? 4 : this.stake === 30 ? 3 : (this.stake === 50 || this.stake === 100) ? 2 : 1;
+        const limit = this.stake === 10 ? 6 : 4;
         let count = 0;
         for (const [_, lock] of this.softLocks) {
             if (lock.userId === userId) count++;

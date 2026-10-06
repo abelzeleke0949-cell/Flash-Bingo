@@ -859,6 +859,41 @@ body {
 }
 
 /* ── Card selection live preview ── */
+/* Card selection: countdown / players / price as three equal boxes */
+.selection-stats {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 8px;
+  margin-bottom: 12px;
+}
+
+.selection-stat {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 2px;
+  padding: 8px 4px;
+  border: 1px solid var(--glass-border);
+  border-radius: 10px;
+  background: var(--chip-bg);
+  text-align: center;
+  min-width: 0;
+}
+
+.selection-stat-label {
+  font-size: 12px;
+  color: var(--text-muted);
+  line-height: 1.2;
+}
+
+.selection-stat-value {
+  font-size: 16px;
+  font-weight: 800;
+  color: var(--text-color);
+  line-height: 1.2;
+  white-space: nowrap;
+}
+
 /* Card number picker: 10 per row, so 100 cards fit on one phone screen */
 .card-picker-grid {
   flex: 1;

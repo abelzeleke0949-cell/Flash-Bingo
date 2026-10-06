@@ -465,8 +465,8 @@ app.post('/api/buy-cards', requireTelegramAuth, financialLimiter, async (req, re
     const { cardIds, stake } = req.body;
     
     // Validate input
-    if (!Array.isArray(cardIds) || cardIds.length < 1 || cardIds.length > 4) {
-        return res.status(400).json({ error: 'Invalid card selection (1-4 cards required)' });
+    if (!Array.isArray(cardIds) || cardIds.length < 1 || cardIds.length > 6) {
+        return res.status(400).json({ error: 'Invalid card selection (1-6 cards required)' });
     }
     
     const engine = engines[stake];
@@ -508,7 +508,7 @@ app.post('/api/buy-cards', requireTelegramAuth, financialLimiter, async (req, re
 
     // Check max card limit per user per game
     const userExistingCards = game.cards.filter(c => c.ownerId === telegramId).length;
-    const maxCards = game.stakePerCard === 10 ? 4 : game.stakePerCard === 30 ? 3 : (game.stakePerCard === 50 || game.stakePerCard === 100) ? 2 : 1;
+    const maxCards = game.stakePerCard === 10 ? 6 : 4;
     if (userExistingCards + cardIds.length > maxCards) {
         await walletService.addBalance(telegramId, totalCost);
         return res.status(400).json({ error: `Maximum ${maxCards} cards per player per game` });

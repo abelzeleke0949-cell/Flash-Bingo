@@ -31,16 +31,12 @@ const MULTI_CARD_BOT_SHARE = 0.2;
 
 // Same per-player card limit real players get (see /api/buy-cards in index.js)
 function maxCardsForStake(stake) {
-    if (stake === 10) return 4;
-    if (stake === 30) return 3;
-    if (stake === 50 || stake === 100) return 2;
-    return 1;
+    return stake === 10 ? 6 : 4;
 }
 
-function cardRangeForStake(stake) {
-    if (stake === 100) return 50;
-    if (stake === 50) return 100;
-    return 500; // stake 10 and 30
+// Every room has 500 cards
+function cardRangeForStake() {
+    return 500;
 }
 
 // Uniform-random subset of `count` distinct free card IDs out of 1..total,

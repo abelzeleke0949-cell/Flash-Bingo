@@ -4,8 +4,8 @@ const ROOMS = [
   {
     stake: 10,
     label: '10 ብር',
-    maxCards: 4,
-    description: 'ወደ Light Bingo እንኳን በደህና መጡ! እስከ 4 ካርዶች — አሁን በመግባት እድልዎን ይሞክሩ።',
+    maxCards: 6,
+    description: 'ወደ Light Bingo እንኳን በደህና መጡ! እስከ 6 ካርዶች — አሁን በመግባት እድልዎን ይሞክሩ።',
   },
   // {
   //   stake: 20,
@@ -16,20 +16,20 @@ const ROOMS = [
   {
     stake: 30,
     label: '30 ብር',
-    maxCards: 3,
-    description: 'እስከ 3 ካርዶች — ለፈጣን ድል ዝግጁ ይሁኑ።',
+    maxCards: 4,
+    description: 'እስከ 4 ካርዶች — ለፈጣን ድል ዝግጁ ይሁኑ።',
   },
   {
     stake: 50,
     label: '50 ብር',
-    maxCards: 2,
-    description: 'እስከ 2 ካርዶች — ለከፍተኛ ድርሻ ተጫዋቾች።',
+    maxCards: 4,
+    description: 'እስከ 4 ካርዶች — ለከፍተኛ ድርሻ ተጫዋቾች።',
   },
   {
     stake: 100,
     label: '100 ብር',
-    maxCards: 2,
-    description: 'እስከ 2 ካርዶች — ከፍተኛ ሽልማት።',
+    maxCards: 4,
+    description: 'እስከ 4 ካርዶች — ከፍተኛ ሽልማት።',
   },
 ];
 

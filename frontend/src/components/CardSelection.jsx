@@ -62,7 +62,7 @@ export default function CardSelection({ gameState, user, roomStake, socket, onBu
         socket.emit('release-card', { cardNum: num, stake: roomStake, userId: user.telegramId });
       }
     } else {
-      const limit = roomStake === 10 ? 4 : roomStake === 30 ? 3 : (roomStake === 50 || roomStake === 100) ? 2 : 1;
+      const limit = roomStake === 10 ? 6 : 4;
       if (selectedCards.length < limit) {
         setSelectedCards([...selectedCards, num]);
         setPreviewCard(num);
@@ -70,13 +70,7 @@ export default function CardSelection({ gameState, user, roomStake, socket, onBu
           socket.emit('reserve-card', { cardNum: num, stake: roomStake, userId: user.telegramId });
         }
       } else {
-        setError(roomStake === 10
-          ? "ቢበዛ እስከ 4 ካርዶችን ብቻ መምረጥ ይችላሉ!"
-          : roomStake === 30
-          ? "ቢበዛ እስከ 3 ካርዶችን ብቻ መምረጥ ይችላሉ!"
-          : (roomStake === 50 || roomStake === 100)
-          ? "ቢበዛ እስከ 2 ካርዶችን ብቻ መምረጥ ይችላሉ!"
-          : "ለዚህ ክፍል 1 ካርድ ብቻ መምረጥ ይችላሉ!");
+        setError(`ቢበዛ እስከ ${limit} ካርዶችን ብቻ መምረጥ ይችላሉ!`);
       }
     }
   };
@@ -122,19 +116,29 @@ export default function CardSelection({ gameState, user, roomStake, socket, onBu
   const totalCost = selectedCards.length * (gameState?.stakePerCard || roomStake || 10);
   const canAfford = user.balance >= totalCost;
   const countdownActive = gameState?.countdown > 0;
-  const maxCards = roomStake === 10 ? 4 : roomStake === 30 ? 3 : (roomStake === 50 || roomStake === 100) ? 2 : 1;
-  const totalCards = roomStake === 100 ? 50 : roomStake === 50 ? 100 : 500;
+  const maxCards = roomStake === 10 ? 6 : 4;
+  const totalCards = 500;
 
   return (
     <div className="glass-panel" style={{ display: 'flex', flexDirection: 'column', maxHeight: '80vh' }}>
-      <div className="top-bar-info">
-        <span>ቆጠራ: {gameState?.countdown || 0} ሰከንዶች</span>
-        <span>ተጫዋቾች: {gameState?.playersCount ?? 0}</span>
-        <span>ለአንድ ካርድ ውርርድ: {gameState?.stakePerCard || roomStake} ብር</span>
+      {/* Three equal boxes, label on top and value below, so they never squeeze together */}
+      <div className="selection-stats">
+        <div className="selection-stat">
+          <span className="selection-stat-label">ቆጠራ</span>
+          <span className="selection-stat-value">{gameState?.countdown || 0} ሰከንድ</span>
+        </div>
+        <div className="selection-stat">
+          <span className="selection-stat-label">ተጫዋቾች</span>
+          <span className="selection-stat-value">{gameState?.playersCount ?? 0}</span>
+        </div>
+        <div className="selection-stat">
+          <span className="selection-stat-label">ለአንድ ካርድ</span>
+          <span className="selection-stat-value">{gameState?.stakePerCard || roomStake} ብር</span>
+        </div>
       </div>
       
       <h2 style={{ textAlign: 'center', marginBottom: 5 }}>
-        {maxCards === 4 ? 'እስከ 4 ካርዶችን ይምረጡ' : maxCards === 3 ? 'እስከ 3 ካርዶችን ይምረጡ' : maxCards === 2 ? 'እስከ 2 ካርዶችን ይምረጡ' : '1 ካርድ ይምረጡ'}
+        {`እስከ ${maxCards} ካርዶችን ይምረጡ`}
       </h2>
       <p style={{ textAlign: 'center', color: 'var(--text-muted)', marginBottom: 10 }}>
         የተመረጠው: {selectedCards.length}/{maxCards}
