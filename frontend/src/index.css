@@ -113,14 +113,25 @@ body {
   .app-container {
     padding: 10px;
   }
+  /* Less empty space between the app header and the page on phones.
+     Scoped under .app-container so it wins over the base .app-header rule below. */
+  .app-container .app-header {
+    margin-bottom: 12px;
+  }
 }
 
 .cards-container {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(320px, 1fr));
-  gap: 20px;
+  grid-template-columns: repeat(auto-fit, minmax(300px, 1fr));
+  gap: 12px;
   width: 100%;
   justify-items: center;
+}
+
+/* Inside the game room the grid gap does the spacing, not the card's own margin */
+.cards-container .bingo-card {
+  margin: 0;
+  max-width: 340px;
 }
 
 /* Multi-card layout (2-4 cards) is deliberately more compact than the

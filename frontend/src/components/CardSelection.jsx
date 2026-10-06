@@ -129,6 +129,7 @@ export default function CardSelection({ gameState, user, roomStake, socket, onBu
     <div className="glass-panel" style={{ display: 'flex', flexDirection: 'column', maxHeight: '80vh' }}>
       <div className="top-bar-info">
         <span>ቆጠራ: {gameState?.countdown || 0} ሰከንዶች</span>
+        <span>ተጫዋቾች: {gameState?.playersCount ?? 0}</span>
         <span>ለአንድ ካርድ ውርርድ: {gameState?.stakePerCard || roomStake} ብር</span>
       </div>
       

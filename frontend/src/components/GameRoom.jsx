@@ -93,7 +93,7 @@ export default function GameRoom({ gameState, isPlay, myCards, onMarkNumber, onC
   return (
     <div className="game-room" style={!isPlay ? { display: 'flex', flexDirection: 'column', height: 'calc(100vh - 80px)', gap: 0 } : undefined}>
       {/* Top bar */}
-      <div className="top-bar-info" style={{ flexWrap: 'wrap', alignItems: 'center', gap: '10px', marginBottom: !isPlay ? 0 : 15 }}>
+      <div className="top-bar-info" style={{ flexWrap: 'wrap', alignItems: 'center', justifyContent: 'flex-start', gap: '6px 14px', marginBottom: 8 }}>
         <span>ተጫዋቾች: {gameState.playersCount}</span>
         <span>ደራሽ: {gameState.totalStake} ብር</span>
         {isPlay && hasCards && onToggleAutoPlay && (
@@ -105,7 +105,7 @@ export default function GameRoom({ gameState, isPlay, myCards, onMarkNumber, onC
             title="Auto: marks numbers and presses BINGO for you"
           >
             <span className="auto-play-knob" />
-            ራስ-ሰር {autoPlay ? 'ON' : 'OFF'}
+            Auto {autoPlay ? 'ON' : 'OFF'}
           </button>
         )}
         {!isPlay && currentNumber && (
@@ -121,7 +121,7 @@ export default function GameRoom({ gameState, isPlay, myCards, onMarkNumber, onC
       </div>
 
       {!isPlay && (
-        <div style={{ textAlign: 'center', margin: '8px 0 10px 0', color: 'var(--text-color)', fontWeight: 600 }}>
+        <div style={{ textAlign: 'center', margin: '0 0 8px 0', color: 'var(--text-color)', fontWeight: 600 }}>
           <small>ተመልካች ሁነታ — ቁጥሮች ሲጠሩ ይከታተሉ</small>
         </div>
       )}
@@ -129,7 +129,7 @@ export default function GameRoom({ gameState, isPlay, myCards, onMarkNumber, onC
       {/* ── LIVE NUMBERS AREA ── */}
       {isPlay ? (
         /* Play mode or waiting: full live numbers area */
-        <div className="glass-panel live-numbers-area" style={{ padding: isMultiCard ? '8px 12px' : '12px 15px', margin: '8px 0', minHeight: isPlay ? (isMultiCard ? '130px' : '210px') : '60px' }}>
+        <div className="glass-panel live-numbers-area" style={{ padding: isMultiCard ? '8px 12px' : '10px 14px', margin: '0 0 8px', minHeight: isMultiCard ? '130px' : '190px' }}>
           {currentNumber ? (
             <div style={{ textAlign: 'center', marginBottom: isPlay ? (isMultiCard ? '4px' : '10px') : 0 }}>
               <span style={{ fontSize: isMultiCard ? '11px' : '14px', color: 'var(--text-muted)', display: 'block', marginBottom: '2px' }}>
@@ -205,7 +205,7 @@ export default function GameRoom({ gameState, isPlay, myCards, onMarkNumber, onC
 
       {/* Cancel & Refund button — only during countdown with cards purchased and no other players */}
       {isPlay && isWaiting && hasCards && noOtherPlayers && (
-        <div style={{ textAlign: 'center', margin: '8px 0' }}>
+        <div style={{ textAlign: 'center', margin: '0 0 8px' }}>
           <button
             onClick={handleCancelRefund}
             disabled={cancelling}
@@ -225,7 +225,7 @@ export default function GameRoom({ gameState, isPlay, myCards, onMarkNumber, onC
       {/* Global Message Area for Errors and Info */}
       {cancelMsg && (
         <div style={{
-          margin: '8px 16px',
+          margin: '0 0 8px',
           padding: '10px 14px',
           borderRadius: '8px',
           background: cancelMsg.startsWith('✅') ? 'rgba(76,209,55,0.15)' : (cancelMsg.startsWith('⚠️') ? 'rgba(255,165,0,0.15)' : 'rgba(244,63,94,0.15)'),
@@ -298,7 +298,7 @@ export default function GameRoom({ gameState, isPlay, myCards, onMarkNumber, onC
         </div>
       ) : (
         /* Watch mode: full 75-number reference board — 5 columns, all numbers listed */
-        <div style={{ display: 'flex', gap: '10px', padding: '0 14px', flex: 1, minHeight: 0 }}>
+        <div style={{ display: 'flex', gap: '6px', padding: 0, flex: 1, minHeight: 0 }}>
           {['B', 'I', 'N', 'G', 'O'].map(letter => (
             <div key={letter} style={{ flex: 1, minWidth: 0, display: 'flex', flexDirection: 'column' }}>
               <div style={{
