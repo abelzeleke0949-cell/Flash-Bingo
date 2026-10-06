@@ -16,6 +16,8 @@ export default function App() {
   const [stats, setStats] = useState(null);
   const [users, setUsers] = useState([]);
   const [searchQuery, setSearchQuery] = useState('');
+  const [depositFilter, setDepositFilter] = useState('all');
+  const [usersTotal, setUsersTotal] = useState(null);
   const [withdrawals, setWithdrawals] = useState([]);
   const [transactions, setTransactions] = useState([]);
   const [gamesData, setGamesData] = useState({ activeRooms: [], recentFinished: [] });
@@ -104,6 +106,11 @@ export default function App() {
     }
   }, [activeTab, isAuth]);
 
+  // Reload the player list as soon as the deposit filter changes
+  useEffect(() => {
+    if (isAuth && activeTab === 'players') loadTabData('players');
+  }, [depositFilter]);
+
   // On phones the tables turn into stacked cards (see App.css). Each cell needs
   // its column's header text as a label, so copy it over after every render.
   useEffect(() => {
@@ -128,7 +135,12 @@ export default function App() {
         const data = await apiFetch('/stats');
         setStats(data);
       } else if (tab === 'players') {
-        const data = await apiFetch(`/users${searchQuery ? `?search=${searchQuery}` : ''}`);
+        const params = new URLSearchParams();
+        if (searchQuery) params.set('search', searchQuery);
+        if (depositFilter !== 'all') params.set('deposit', depositFilter);
+        const qs = params.toString();
+        const data = await apiFetch(`/users${qs ? `?${qs}` : ''}`);
+        setUsersTotal(typeof data.total === 'number' ? data.total : null);
         setUsers(data.users || (Array.isArray(data) ? data : []));
       } else if (tab === 'withdrawals') {
         const data = await apiFetch('/withdrawals');
@@ -536,6 +548,26 @@ export default function App() {
               <button className="btn-primary" onClick={() => loadTabData('players')}>Search</button>
             </div>
 
+            {/* Filter: who has put in real money */}
+            <div className="bot-filter-row" style={{ alignItems: 'center' }}>
+              {[
+                { key: 'all', label: 'All players' },
+                { key: 'real', label: '💰 Real depositors' },
+                { key: 'none', label: 'Never deposited' }
+              ].map((f) => (
+                <button
+                  key={f.key}
+                  className={`bot-filter-chip ${depositFilter === f.key ? 'active' : ''}`}
+                  onClick={() => setDepositFilter(f.key)}
+                >
+                  {f.label}
+                  {depositFilter === f.key && usersTotal !== null && (
+                    <span className="bot-filter-count">{usersTotal}</span>
+                  )}
+                </button>
+              ))}
+            </div>
+
             <div className="glass-panel table-container">
               <table className="data-table">
                 <thead>
@@ -544,6 +576,7 @@ export default function App() {
                     <th>Username / Name</th>
                     <th>Phone Number</th>
                     <th>Total Balance</th>
+                    <th>Real Deposits</th>
                     <th>Referred Users</th>
                     <th>Actions</th>
                   </tr>
@@ -555,6 +588,11 @@ export default function App() {
                       <td style={{ fontWeight: 600 }}>{u.username || 'Unknown'}</td>
                       <td>{u.phoneNumber || <span style={{ color: 'var(--text-muted)' }}>Not shared</span>}</td>
                       <td><span className="badge badge-success" style={{ fontSize: '0.9rem' }}>{u.balance} ETB</span></td>
+                      <td>
+                        {u.totalDeposited > 0
+                          ? <strong style={{ color: 'var(--emerald)' }}>{u.totalDeposited} ETB</strong>
+                          : <span style={{ color: 'var(--text-muted)' }}>None</span>}
+                      </td>
                       <td>{u.referralCount || 0} users</td>
                       <td style={{ display: 'flex', gap: '8px', flexWrap: 'wrap' }}>
                         <button
@@ -576,7 +614,7 @@ export default function App() {
                     </tr>
                   ))}
                   {users.length === 0 && (
-                    <tr><td colSpan="6" style={{ textAlign: 'center', padding: '32px', color: 'var(--text-muted)' }}>No players found matching your search.</td></tr>
+                    <tr><td colSpan="7" style={{ textAlign: 'center', padding: '32px', color: 'var(--text-muted)' }}>No players found matching your search.</td></tr>
                   )}
                 </tbody>
               </table>

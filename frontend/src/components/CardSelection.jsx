@@ -139,19 +139,6 @@ export default function CardSelection({ gameState, user, roomStake, socket, onBu
         የተመረጠው: {selectedCards.length}/{maxCards}
       </p>
 
-      {/* Live preview — appears when a card is selected, disappears on deselect */}
-      {selectedCards.length > 0 && (
-        <div className="card-preview-area">
-          <div className="card-preview-hint">👀 የተመረጡ ካርዶዎች — ከማረጋገጫው በፊት ይመልከቱ</div>
-          <div className={`cards-container ${selectedCards.length > 1 ? 'multi-cards' : ''}`}>
-            {[...selectedCards].sort((a, b) => a - b).map(id => (
-              <BingoPreview key={id} id={id} />
-            ))}
-          </div>
-        </div>
-      )}
-      
-      
       {/* Error display */}
       {error && (
         <div style={{ 
@@ -182,15 +169,8 @@ export default function CardSelection({ gameState, user, roomStake, socket, onBu
         </div>
       )}
       
-      <div style={{ 
-        flex: 1, 
-        overflowY: 'auto', 
-        display: 'grid', 
-        gridTemplateColumns: 'repeat(auto-fill, minmax(60px, 1fr))', 
-        gap: '10px', 
-        padding: '5px',
-        marginBottom: '20px'
-      }}>
+      {/* 10 per row, small square buttons — 100 cards fit on screen without scrolling */}
+      <div className="card-picker-grid">
         {Array.from({ length: totalCards }, (_, i) => i + 1).map(num => {
           const isSelected = selectedCards.includes(num);
           // It's truly 'taken' (unavailable) only if the server says it's taken AND we haven't selected it ourselves locally
@@ -214,15 +194,11 @@ export default function CardSelection({ gameState, user, roomStake, socket, onBu
             <button
               key={num}
               onClick={() => toggleCard(num)}
+              className="card-picker-btn"
               style={{
-                padding: '10px 5px',
                 background: bg,
                 color: color,
-                border: '1px solid var(--glass-border)',
-                borderRadius: '8px',
                 cursor: isUnavailable ? 'not-allowed' : 'pointer',
-                fontWeight: 'bold',
-                transition: 'all 0.2s',
                 opacity: isUnavailable ? 0.7 : 1
               }}
               disabled={isUnavailable}

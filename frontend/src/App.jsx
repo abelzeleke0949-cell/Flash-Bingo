@@ -1,12 +1,12 @@
 import { useState, useEffect, useCallback, useRef } from 'react';
 import { io } from 'socket.io-client';
-import Lobby from './components/Lobby';
 import GameRoom from './components/GameRoom';
 import CardSelection from './components/CardSelection';
 import RoomSelection from './components/RoomSelection';
 import WinnerCard from './components/WinnerCard';
 import { getAuthHeaders } from './utils/auth';
 import { speakNumber, preloadNumberSounds } from './utils/amharicNumbers';
+import { hasBingo } from './utils/bingoWin';
 import { playGameStart, playGameEnd } from './utils/gameSounds';
 
 // Initialize socket outside component to prevent re-creation
@@ -31,6 +31,9 @@ function App() {
   const [theme, setTheme] = useState(() => {
     try { return localStorage.getItem('lightBingoTheme') || 'dark'; } catch { return 'dark'; }
   });
+  const [autoPlay, setAutoPlay] = useState(() => {
+    try { return localStorage.getItem('lightBingoAutoPlay') === 'true'; } catch { return false; }
+  });
   const [soundEnabled, setSoundEnabled] = useState(() => {
     try { return localStorage.getItem('lightBingoSound') !== 'false'; } catch { return true; }
   });
@@ -44,6 +47,14 @@ function App() {
 
   const toggleTheme = useCallback(() => {
     setTheme(prev => (prev === 'light' ? 'dark' : 'light'));
+  }, []);
+
+  const toggleAutoPlay = useCallback(() => {
+    setAutoPlay(prev => {
+      const next = !prev;
+      try { localStorage.setItem('lightBingoAutoPlay', String(next)); } catch { /* noop */ }
+      return next;
+    });
   }, []);
 
   const toggleSound = useCallback(() => {
@@ -218,7 +229,8 @@ function App() {
       } else {
         setWinnerInfo({ winners: [] });
       }
-      setView('lobby');
+      // Straight back to picking cards for the next round in the same room
+      setView(prev => (prev === 'roomSelection' ? prev : 'selectCards'));
       setMyCards([]);
     };
 
@@ -323,6 +335,15 @@ function App() {
     }
   }, [gameState?.state]); // Only depends on game state
 
+  // Right after choosing a stake: once that room's state arrives, go straight
+  // to card selection, or to watch mode if a game is already being played.
+  useEffect(() => {
+    if (view !== 'joining' || !gameState || gameState.stakePerCard !== roomStake) return;
+    const inProgress = gameState.state === 'PLAYING' || gameState.state === 'SETTLING' ||
+      gameState.status === 'active' || gameState.status === 'settling';
+    setView(inProgress ? 'watch' : 'selectCards');
+  }, [view, gameState, roomStake]);
+
   // ============================================
   // CALLBACKS
   // ============================================
@@ -334,13 +355,13 @@ function App() {
   }, []);
 
   const handleMarkNumber = useCallback((cardId, number) => {
-    if (!user) return;
+    if (!user) return Promise.resolve(false);
 
     // Marking still works while another player's BINGO is being settled, so a
     // player who completed a line on the same number can tap it and claim too.
     // The server validates everything else.
     const status = gameStateRef.current?.status;
-    if (status === 'finished') return;
+    if (status === 'finished') return Promise.resolve(false);
 
     // The number may appear on several of this player's cards — mark them all
     const targetIds = myCardsRef.current
@@ -360,8 +381,9 @@ function App() {
         : c
     ));
 
-    // Non-blocking server call for persistence
-    fetch('/api/mark-number', {
+    // Server call for persistence. Taps don't wait on it; auto-play does
+    // (resolves true once the server has saved the mark).
+    return fetch('/api/mark-number', {
       method: 'POST',
       headers: getAuthHeaders(),
       body: JSON.stringify({ telegramId: user.telegramId, cardId, number, stake: roomStake })
@@ -374,11 +396,15 @@ function App() {
           const m = data.cardsMarks.find(x => x.cardId === c.cardId);
           return m ? { ...c, markedNumbers: m.markedNumbers } : c;
         }));
-      } else {
-        revert();
+        return true;
       }
+      revert();
+      return false;
     })
-    .catch(revert);
+    .catch(() => {
+      revert();
+      return false;
+    });
   }, [user, roomStake]);
 
   const claimBingo = useCallback((cardId) => {
@@ -402,9 +428,68 @@ function App() {
     });
   }, [user, roomStake]);
 
+  // ============================================
+  // AUTO-PLAY: when the player turns it on, every called number is marked on
+  // their cards and BINGO is pressed the moment a card wins. Same server
+  // endpoints and checks as tapping by hand.
+  // ============================================
+  const autoDoneRef = useRef({ gameId: null, marked: new Set(), claimTries: new Set() });
+
+  useEffect(() => {
+    if (!autoPlay || view !== 'play' || !gameState || !user) return;
+    const status = gameState.status;
+    if (status !== 'active' && status !== 'settling') return;
+
+    // Fresh round → forget what was done last round
+    if (autoDoneRef.current.gameId !== gameState.id) {
+      autoDoneRef.current = { gameId: gameState.id, marked: new Set(), claimTries: new Set() };
+    }
+    const done = autoDoneRef.current;
+    const drawn = gameState.drawnNumbers || [];
+    const cards = myCardsRef.current || [];
+    if (cards.length === 0 || drawn.length === 0) return;
+
+    // Mark every called number that's on a card and not marked yet. Turning
+    // auto-play on mid-game catches up on numbers called before.
+    const pending = [];
+    for (const number of drawn) {
+      if (done.marked.has(number)) continue;
+      const card = cards.find(c => c.numbers?.includes(number) && !c.markedNumbers?.includes(number));
+      if (!card) continue;
+      done.marked.add(number);
+      pending.push(
+        handleMarkNumber(card.cardId, number).then(ok => {
+          if (!ok) done.marked.delete(number); // let a later pass retry it
+          return ok;
+        })
+      );
+    }
+
+    Promise.all(pending).then(() => {
+      if (autoDoneRef.current !== done) return;
+      const calledMarks = new Set(['FREE', ...drawn]);
+      for (const card of cards) {
+        // Claim with what's actually marked on the server-synced card plus
+        // what we just marked (called numbers on this card)
+        const marks = (card.numbers || []).filter(n => calledMarks.has(n));
+        if (!hasBingo(card.numbers || [], marks, roomStake)) continue;
+
+        // One attempt per card per called number — if the server says no
+        // (e.g. a missed-claim penalty needs another line), try again next call
+        const tryKey = `${card.cardId}:${drawn.length}`;
+        if (done.claimTries.has(tryKey)) continue;
+        done.claimTries.add(tryKey);
+        claimBingo(card.cardId);
+      }
+    });
+  }, [autoPlay, view, gameState?.id, gameState?.status, gameState?.drawnNumbers, user, roomStake, handleMarkNumber, claimBingo]);
+
   const handleSelectRoom = useCallback((stake) => {
+    // Clear the previous room's state so we route on this room's state only
+    gameStateRef.current = null;
+    setGameState(null);
     setRoomStake(stake);
-    setView('lobby');
+    setView('joining');
   }, []);
 
   const handleBackToRooms = useCallback(() => {
@@ -476,24 +561,20 @@ function App() {
         <RoomSelection onSelectRoom={handleSelectRoom} />
       )}
 
-      {view === 'lobby' && (
-        <Lobby 
-          gameState={gameState} 
-          roomStake={roomStake}
-          onWatch={() => setView('watch')}
-          onPlay={() => setView('selectCards')}
-          onBack={handleBackToRooms}
-        />
+      {view === 'joining' && (
+        <div className="glass-panel" style={{ textAlign: 'center', padding: '30px 16px' }}>
+          <p>ከአገልጋዩ ጋር በመገናኘት ላይ...</p>
+        </div>
       )}
 
       {view === 'selectCards' && (
-        <CardSelection 
+        <CardSelection
           gameState={gameState}
           user={user}
           roomStake={roomStake}
           socket={socket}
           onBuy={handleBuyCards}
-          onCancel={() => setView('lobby')}
+          onCancel={handleBackToRooms}
         />
       )}
 
@@ -503,8 +584,10 @@ function App() {
           isPlay={view === 'play'}
           myCards={myCards}
           onMarkNumber={handleMarkNumber}
+          autoPlay={autoPlay}
+          onToggleAutoPlay={toggleAutoPlay}
           onClaimBingo={claimBingo}
-          onClose={() => setView('lobby')}
+          onClose={() => setView('selectCards')}
           onRefund={(newBalance) => {
             setUser(prev => prev ? { ...prev, balance: newBalance } : prev);
             setMyCards([]);

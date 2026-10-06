@@ -668,12 +668,13 @@ class GameEngine extends EventEmitter {
         const game = await Game.findById(this.currentGameId);
         if (!game) return;
 
-        const card = game.cards.find(c => c.ownerId === telegramId);
-        if (!card) return;
+        // A robot can hold several cards — pull all of them and reduce the pot by each
+        const cardCount = game.cards.filter(c => c.ownerId === telegramId).length;
+        if (cardCount === 0) return;
 
         await Game.findOneAndUpdate(
             { _id: this.currentGameId },
-            { $pull: { cards: { ownerId: telegramId } }, $inc: { totalStake: -game.stakePerCard } }
+            { $pull: { cards: { ownerId: telegramId } }, $inc: { totalStake: -game.stakePerCard * cardCount } }
         );
 
         this.io.to(`room-${this.stake}`).emit('gameState', await this.getGameState());

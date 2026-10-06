@@ -548,6 +548,62 @@ body {
   background: #c0392b;
 }
 
+/* Auto-play on/off switch (game room top bar) */
+.auto-play-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  margin-left: auto;
+  padding: 5px 12px 5px 5px;
+  border-radius: 999px;
+  border: 1px solid rgba(0, 200, 255, 0.35);
+  background: rgba(0, 20, 60, 0.45);
+  color: var(--text-muted);
+  font-size: 13px;
+  font-weight: 700;
+  cursor: pointer;
+  touch-action: manipulation;
+  transition: all 0.2s;
+}
+.auto-play-knob {
+  position: relative;
+  width: 30px;
+  height: 18px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.18);
+  transition: background 0.2s;
+}
+.auto-play-knob::after {
+  content: '';
+  position: absolute;
+  top: 2px;
+  left: 2px;
+  width: 14px;
+  height: 14px;
+  border-radius: 50%;
+  background: #fff;
+  transition: transform 0.2s;
+}
+.auto-play-toggle.is-on {
+  color: #4cd137;
+  border-color: rgba(76, 209, 55, 0.6);
+}
+.auto-play-toggle.is-on .auto-play-knob {
+  background: #4cd137;
+}
+.auto-play-toggle.is-on .auto-play-knob::after {
+  transform: translateX(12px);
+}
+[data-theme="light"] .auto-play-toggle {
+  background: #fff;
+  color: #000;
+  border-color: rgba(0, 0, 0, 0.25);
+}
+[data-theme="light"] .auto-play-toggle.is-on {
+  color: #1e7e14;
+  border-color: #1e7e14;
+}
+
 /* Lobby */
 .lobby-status {
   text-align: center;
@@ -792,27 +848,34 @@ body {
 }
 
 /* ── Card selection live preview ── */
-.card-preview-area {
-  margin: 4px 0 12px 0;
-  max-height: 38vh;
+/* Card number picker: 10 per row, so 100 cards fit on one phone screen */
+.card-picker-grid {
+  flex: 1;
+  min-height: 0;
   overflow-y: auto;
-  border: 1px dashed rgba(0, 200, 255, 0.35);
-  border-radius: 12px;
-  padding: 8px;
-  background: rgba(0, 20, 60, 0.35);
-  animation: previewIn 0.25s ease;
+  display: grid;
+  grid-template-columns: repeat(10, minmax(0, 1fr));
+  gap: 4px;
+  padding: 4px;
+  margin: 0 auto 12px;
+  width: 100%;
+  max-width: 560px;
 }
 
-[data-theme="light"] .card-preview-area {
-  background: #ffffff;
-  border: 1px dashed var(--glass-border);
-}
-
-.card-preview-hint {
-  text-align: center;
-  font-size: 0.85rem;
-  color: var(--text-muted);
-  margin-bottom: 8px;
+.card-picker-btn {
+  aspect-ratio: 1 / 1;
+  min-width: 0;
+  padding: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  border: 1px solid var(--glass-border);
+  border-radius: 6px;
+  font-weight: 700;
+  font-size: clamp(10px, 2.8vw, 15px);
+  line-height: 1;
+  transition: all 0.2s;
+  touch-action: manipulation;
 }
 
 @keyframes previewIn {

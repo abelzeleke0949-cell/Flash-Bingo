@@ -10,7 +10,7 @@ const hapticImpact = (style) => {
   try { window.Telegram?.WebApp?.HapticFeedback?.impactOccurred(style); } catch { /* noop */ }
 };
 
-export default function GameRoom({ gameState, isPlay, myCards, onMarkNumber, onClaimBingo, onClose, user, roomStake, onRefund }) {
+export default function GameRoom({ gameState, isPlay, myCards, onMarkNumber, onClaimBingo, onClose, user, roomStake, onRefund, autoPlay, onToggleAutoPlay }) {
   // All 75 bingo numbers grouped by letter for the watch-mode reference display
   const allBingoColumns = useMemo(() => ({
     B: Array.from({ length: 15 }, (_, i) => `B${i + 1}`),
@@ -96,6 +96,18 @@ export default function GameRoom({ gameState, isPlay, myCards, onMarkNumber, onC
       <div className="top-bar-info" style={{ flexWrap: 'wrap', alignItems: 'center', gap: '10px', marginBottom: !isPlay ? 0 : 15 }}>
         <span>ተጫዋቾች: {gameState.playersCount}</span>
         <span>ደራሽ: {gameState.totalStake} ብር</span>
+        {isPlay && hasCards && onToggleAutoPlay && (
+          <button
+            type="button"
+            className={`auto-play-toggle ${autoPlay ? 'is-on' : ''}`}
+            onClick={onToggleAutoPlay}
+            aria-pressed={!!autoPlay}
+            title="Auto: marks numbers and presses BINGO for you"
+          >
+            <span className="auto-play-knob" />
+            ራስ-ሰር {autoPlay ? 'ON' : 'OFF'}
+          </button>
+        )}
         {!isPlay && currentNumber && (
           <span style={{ display: 'inline-flex', alignItems: 'baseline', gap: '2px', marginLeft: 8 }}>
             <span style={{ color: 'var(--text-color)', fontWeight: 900, fontSize: 22 }}>

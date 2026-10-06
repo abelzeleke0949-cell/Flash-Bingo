@@ -106,10 +106,13 @@ router.get('/stats', async (req, res) => {
 // Get users with pagination
 router.get('/users', async (req, res) => {
     try {
-        const { search, page = 1, limit = 100 } = req.query;
+        const { search, deposit, page = 1, limit = 100 } = req.query;
         const skip = (parseInt(page) - 1) * parseInt(limit);
 
         let query = { isBot: { $ne: true } };
+        // deposit=real → players who have put in real money; deposit=none → never deposited
+        if (deposit === 'real') query.totalDeposited = { $gt: 0 };
+        if (deposit === 'none') query.totalDeposited = { $not: { $gt: 0 } };
         if (search) {
             const safeSearch = search.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
             query.$or = [
@@ -119,8 +122,13 @@ router.get('/users', async (req, res) => {
             ];
         }
         
+        // Depositors are listed biggest depositor first
+        const sort = deposit === 'real'
+            ? { totalDeposited: -1, registeredAt: -1 }
+            : { balance: -1, registeredAt: -1 };
+
         const users = await User.find(query)
-            .sort({ balance: -1, registeredAt: -1 })
+            .sort(sort)
             .skip(skip)
             .limit(parseInt(limit))
             .lean();

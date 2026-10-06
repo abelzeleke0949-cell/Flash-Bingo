@@ -26,6 +26,17 @@ const MIN_BOTS_PER_ROUND = 2; // floor so a misconfigured botCount can never str
 const BOT_MARK_DELAY_MS = [150, 600];
 const BOT_CLAIM_DELAY_MS = [50, 250];
 
+// Share of robots (each round) that buy more than one card — 0.2 = 2 in 10
+const MULTI_CARD_BOT_SHARE = 0.2;
+
+// Same per-player card limit real players get (see /api/buy-cards in index.js)
+function maxCardsForStake(stake) {
+    if (stake === 10) return 4;
+    if (stake === 30) return 3;
+    if (stake === 50 || stake === 100) return 2;
+    return 1;
+}
+
 function cardRangeForStake(stake) {
     if (stake === 100) return 50;
     if (stake === 50) return 100;
@@ -47,6 +58,16 @@ function pickFreeCardIds(total, count, takenIds) {
         [pool[i], pool[j]] = [pool[j], pool[i]];
     }
     return pool.slice(0, limit).map(String);
+}
+
+// Random order copy — so each round different robots join, in a mixed order
+function shuffled(list) {
+    const arr = [...list];
+    for (let i = arr.length - 1; i > 0; i--) {
+        const j = Math.floor(Math.random() * (i + 1));
+        [arr[i], arr[j]] = [arr[j], arr[i]];
+    }
+    return arr;
 }
 
 function randomDelayMs(minMs, maxMs) {
@@ -224,8 +245,7 @@ class BotManager {
         }
 
         const bots = await ensureBotPool(stake, targetCount);
-        const candidates = bots
-            .filter(b => !seededSet.has(b.telegramId))
+        const candidates = shuffled(bots.filter(b => !seededSet.has(b.telegramId)))
             .slice(0, targetCount - seededSet.size);
 
         // Staggered, human-like buy-in timing across the countdown window
@@ -251,8 +271,7 @@ class BotManager {
         if (seededSet.size >= targetCount) return;
 
         const bots = await ensureBotPool(stake, targetCount);
-        const remaining = bots
-            .filter(b => !seededSet.has(b.telegramId))
+        const remaining = shuffled(bots.filter(b => !seededSet.has(b.telegramId)))
             .slice(0, targetCount - seededSet.size);
         for (const bot of remaining) {
             await this.buyCardsForBot(stake, engine, gameId, bot.telegramId, config, seededSet);
@@ -271,8 +290,13 @@ class BotManager {
             return;
         }
 
-        // Rule: a bot may only ever hold exactly 1 card per room — never more.
-        const cardIds = pickFreeCardIds(cardRangeForStake(stake), 1, game.cards.map(c => c.cardId));
+        // Most robots take 1 card; about 2 in every 10 take more (up to the
+        // same per-player limit a real player has in this room).
+        const maxForRoom = maxCardsForStake(stake);
+        const cardCount = maxForRoom > 1 && Math.random() < MULTI_CARD_BOT_SHARE
+            ? 2 + Math.floor(Math.random() * (maxForRoom - 1))
+            : 1;
+        const cardIds = pickFreeCardIds(cardRangeForStake(stake), cardCount, game.cards.map(c => c.cardId));
         if (cardIds.length === 0) {
             console.warn(`[BotManager] ${stake} birr room is full (${cardRangeForStake(stake)} cards) — bot ${botId} sits this round out`);
             return;
