@@ -772,23 +772,45 @@ export default function App() {
                   <tr>
                     <th>Game ID</th>
                     <th>Room Stake</th>
-                    <th>Winner Name</th>
+                    <th>Winner(s)</th>
                     <th>Prize Payout</th>
                     <th>Date / Time</th>
                   </tr>
                 </thead>
                 <tbody>
                   {gamesData.recentFinished && gamesData.recentFinished.map((g) => {
-                    const winner = g.winners && g.winners[0];
-                    return (
-                      <tr key={g._id}>
-                        <td><code style={{ fontSize: '0.85rem' }}>{g._id}</code></td>
-                        <td><strong>{g.stakePerCard} Birr Room</strong></td>
-                        <td style={{ color: 'var(--accent-secondary)', fontWeight: 700 }}>{winner ? winner.name : 'Unknown'}</td>
-                        <td><span className="badge badge-success">+{winner ? winner.amount : 0} ETB</span></td>
-                        <td style={{ fontSize: '0.85rem', color: 'var(--text-secondary)' }}>{new Date(g.startTime).toLocaleString()}</td>
+                    const winners = g.winners || [];
+                    if (winners.length === 0) {
+                      return (
+                        <tr key={g._id}>
+                          <td><code style={{ fontSize: '0.85rem' }}>{g._id.slice(-8)}</code></td>
+                          <td><strong>{g.stakePerCard} Birr</strong></td>
+                          <td style={{ color: 'var(--text-muted)', fontStyle: 'italic' }}>No winner</td>
+                          <td>—</td>
+                          <td style={{ fontSize: '0.85rem', color: 'var(--text-secondary)' }}>{new Date(g.startTime).toLocaleString()}</td>
+                        </tr>
+                      );
+                    }
+                    
+                    // For games with multiple winners, show them all
+                    return winners.map((winner, idx) => (
+                      <tr key={`${g._id}-${idx}`}>
+                        {idx === 0 && (
+                          <>
+                            <td rowSpan={winners.length}><code style={{ fontSize: '0.85rem' }}>{g._id.slice(-8)}</code></td>
+                            <td rowSpan={winners.length}><strong>{g.stakePerCard} Birr</strong></td>
+                          </>
+                        )}
+                        <td style={{ color: 'var(--accent-secondary)', fontWeight: 700 }}>
+                          {winner.name || 'Unknown'}
+                          {winners.length > 1 && <span style={{ color: 'var(--text-muted)', fontSize: '0.85rem', marginLeft: '8px' }}>({idx + 1}/{winners.length})</span>}
+                        </td>
+                        <td><span className="badge badge-success">+{winner.amount || 0} ETB</span></td>
+                        {idx === 0 && (
+                          <td rowSpan={winners.length} style={{ fontSize: '0.85rem', color: 'var(--text-secondary)' }}>{new Date(g.startTime).toLocaleString()}</td>
+                        )}
                       </tr>
-                    );
+                    ));
                   })}
                   {(!gamesData.recentFinished || gamesData.recentFinished.length === 0) && (
                     <tr><td colSpan="5" style={{ textAlign: 'center', padding: '32px', color: 'var(--text-muted)' }}>No game winner history available yet.</td></tr>

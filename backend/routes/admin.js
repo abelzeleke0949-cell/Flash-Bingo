@@ -449,8 +449,21 @@ router.post('/transactions/:id/claim', async (req, res) => {
 
 router.get('/games', async (req, res) => {
     try {
-        const activeRooms = await Game.find({ status: { $in: ['waiting', 'active'] } })
-            .sort({ stakePerCard: 1 });
+        // Get the MOST RECENT active/waiting game for each stake level
+        // (should only be one per stake, but this handles any duplicates)
+        const allActiveGames = await Game.find({ status: { $in: ['waiting', 'active'] } })
+            .sort({ stakePerCard: 1, createdAt: -1 });
+        
+        // Deduplicate by stake - keep only the latest game per stake
+        const seenStakes = new Set();
+        const activeRooms = [];
+        for (const game of allActiveGames) {
+            if (!seenStakes.has(game.stakePerCard)) {
+                seenStakes.add(game.stakePerCard);
+                activeRooms.push(game);
+            }
+        }
+        
         const recentFinished = await Game.find({ status: 'finished', winners: { $exists: true, $ne: [] } })
             .sort({ startTime: -1 })
             .limit(20);
