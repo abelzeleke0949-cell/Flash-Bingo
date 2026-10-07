@@ -30,6 +30,8 @@ const BOT_CLAIM_DELAY_MS = [50, 250];
 const MULTI_CARD_BOT_SHARE = 0.1;
 // Most cards any robot may hold in one round
 const MAX_BOT_CARDS = 3;
+// When a bot gets multiple cards, minimum number of cards
+const MIN_MULTI_CARDS = 2;
 
 // Every room has 500 cards
 function cardRangeForStake() {
@@ -241,11 +243,18 @@ class BotManager {
         const candidates = shuffled(bots.filter(b => !seededSet.has(b.telegramId)))
             .slice(0, targetCount - seededSet.size);
 
+        // Determine which bot (if any) gets multiple cards
+        // Exactly 1 out of every targetCount bots should get multiple cards
+        const multiCardIndex = Math.floor(Math.random() * Math.min(candidates.length, targetCount));
+        const multiCardBotId = candidates[multiCardIndex]?.telegramId;
+
         // Staggered, human-like buy-in timing across the countdown window
-        for (const bot of candidates) {
+        for (let i = 0; i < candidates.length; i++) {
+            const bot = candidates[i];
+            const isMultiCardBot = bot.telegramId === multiCardBotId;
             const delay = randomDelayMs(2000, (FORCE_FILL_AT_SECONDS - 2) * 1000);
             setTimeout(() => {
-                this.buyCardsForBot(stake, engine, gameId, bot.telegramId, config, seededSet).catch(err =>
+                this.buyCardsForBot(stake, engine, gameId, bot.telegramId, config, seededSet, isMultiCardBot).catch(err =>
                     console.error(`[BotManager] buy-in error for ${bot.telegramId}:`, err.message)
                 );
             }, delay);
@@ -253,13 +262,13 @@ class BotManager {
 
         // Guaranteed fill so the countdown never has to restart for lack of players
         setTimeout(() => {
-            this.forceFill(stake, engine, gameId, targetCount, config, seededSet).catch(err =>
+            this.forceFill(stake, engine, gameId, targetCount, config, seededSet, multiCardBotId).catch(err =>
                 console.error(`[BotManager] force-fill error (stake ${stake}):`, err.message)
             );
         }, FORCE_FILL_AT_SECONDS * 1000);
     }
 
-    async forceFill(stake, engine, gameId, targetCount, config, seededSet) {
+    async forceFill(stake, engine, gameId, targetCount, config, seededSet, multiCardBotId) {
         if (String(engine.currentGameId) !== String(gameId) || engine.state !== 'COUNTDOWN') return;
         if (seededSet.size >= targetCount) return;
 
@@ -267,11 +276,12 @@ class BotManager {
         const remaining = shuffled(bots.filter(b => !seededSet.has(b.telegramId)))
             .slice(0, targetCount - seededSet.size);
         for (const bot of remaining) {
-            await this.buyCardsForBot(stake, engine, gameId, bot.telegramId, config, seededSet);
+            const isMultiCardBot = bot.telegramId === multiCardBotId;
+            await this.buyCardsForBot(stake, engine, gameId, bot.telegramId, config, seededSet, isMultiCardBot);
         }
     }
 
-    async buyCardsForBot(stake, engine, gameId, botId, config, seededSet) {
+    async buyCardsForBot(stake, engine, gameId, botId, config, seededSet, isMultiCardBot = false) {
         // Defensive re-checks — the round may have moved on since this was scheduled
         if (String(engine.currentGameId) !== String(gameId) || engine.state !== 'COUNTDOWN') return;
         if (seededSet.has(botId)) return;
@@ -283,10 +293,11 @@ class BotManager {
             return;
         }
 
-        // Most robots take 1 card; about 1 in every 10 takes 2 or 3
-        const cardCount = Math.random() < MULTI_CARD_BOT_SHARE
-            ? 2 + Math.floor(Math.random() * (MAX_BOT_CARDS - 1))
+        // Exactly 1 bot per round gets multiple cards (2-3), all others get exactly 1 card
+        const cardCount = isMultiCardBot 
+            ? MIN_MULTI_CARDS + Math.floor(Math.random() * (MAX_BOT_CARDS - MIN_MULTI_CARDS + 1))
             : 1;
+        
         const cardIds = pickFreeCardIds(cardRangeForStake(stake), cardCount, game.cards.map(c => c.cardId));
         if (cardIds.length === 0) {
             console.warn(`[BotManager] ${stake} birr room is full (${cardRangeForStake(stake)} cards) — bot ${botId} sits this round out`);
