@@ -28,6 +28,8 @@ function App() {
   const [winWindowNotice, setWinWindowNotice] = useState(false);
   const [playerCount, setPlayerCount] = useState(null);
   const [isDisconnected, setIsDisconnected] = useState(false);
+  // Per-room live status for the room-list badges ({ [stake]: { state, playing } })
+  const [roomStatuses, setRoomStatuses] = useState(null);
   const [theme, setTheme] = useState(() => {
     try { return localStorage.getItem('lightBingoTheme') || 'dark'; } catch { return 'dark'; }
   });
@@ -266,6 +268,12 @@ function App() {
       }
     };
 
+    // All-rooms snapshot used by the room list, which isn't joined to any
+    // single room and so never sees that room's 'gameState'.
+    const handleRoomsStatus = (statuses) => {
+      setRoomStatuses(statuses || {});
+    };
+
     // Register listeners
     socket.on('connect', handleConnect);
     socket.on('disconnect', handleDisconnect);
@@ -274,6 +282,7 @@ function App() {
     socket.on('gameEnded', handleGameEnded);
     socket.on('balanceUpdate', handleBalanceUpdate);
     socket.on('winWindowExpired', handleWinWindowExpired);
+    socket.on('roomsStatus', handleRoomsStatus);
 
     return () => {
       console.log('🔌 Cleaning up socket listeners...');
@@ -284,6 +293,7 @@ function App() {
       socket.off('gameEnded', handleGameEnded);
       socket.off('balanceUpdate', handleBalanceUpdate);
       socket.off('winWindowExpired', handleWinWindowExpired);
+      socket.off('roomsStatus', handleRoomsStatus);
     };
   }, [soundEnabled]); // Re-run when soundEnabled changes to update the handler closure
 
@@ -558,7 +568,7 @@ function App() {
       </div>
 
       {view === 'roomSelection' && (
-        <RoomSelection onSelectRoom={handleSelectRoom} />
+        <RoomSelection onSelectRoom={handleSelectRoom} roomStatuses={roomStatuses} />
       )}
 
       {view === 'joining' && (

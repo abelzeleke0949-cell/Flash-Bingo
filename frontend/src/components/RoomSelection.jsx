@@ -33,7 +33,7 @@ const ROOMS = [
   },
 ];
 
-export default function RoomSelection({ onSelectRoom }) {
+export default function RoomSelection({ onSelectRoom, roomStatuses }) {
   return (
     <div style={{
       textAlign: 'center',
@@ -57,7 +57,12 @@ export default function RoomSelection({ onSelectRoom }) {
         width: '100%',
         maxWidth: '500px'
       }}>
-      {ROOMS.map(({ stake, label, maxCards, description }) => (
+      {ROOMS.map(({ stake, label, maxCards, description }) => {
+        // undefined until the first 'roomsStatus' arrives — keep the badge
+        // slot in the layout but blank so the cards don't jump when it lands.
+        const status = roomStatuses ? roomStatuses[stake] : null;
+        const isPlaying = !!status?.playing;
+        return (
         <button
           key={stake}
           onClick={() => onSelectRoom(stake)}
@@ -70,6 +75,11 @@ export default function RoomSelection({ onSelectRoom }) {
             ⚡
           </div>
 
+          <div className={`room-status-badge ${!status ? 'is-unknown' : isPlaying ? 'is-playing' : 'is-waiting'}`}>
+            <span className="room-status-dot" />
+            {status ? (isPlaying ? 'በጨዋታ ላይ' : 'በመጠባበቅ') : '\u00a0'}
+          </div>
+
           <div className="premium-room-card-label">
             {label}
           </div>
@@ -78,7 +88,9 @@ export default function RoomSelection({ onSelectRoom }) {
             እስከ {maxCards} ካርድ{maxCards > 1 ? 'ዎች' : ''}
           </div>
         </button>
-      ))}
+        );
+      })}
+
       </div>
     </div>
   );

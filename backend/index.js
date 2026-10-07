@@ -182,6 +182,36 @@ require('./services/botManager').initBotManager(io, engines);
 // out of whatever round it's currently in via engine.removeBotCard().
 app.locals.engines = engines;
 
+// ============================================
+// ROOM STATUS SNAPSHOT (room-list badges)
+// ============================================
+// The room list is shown before a socket has joined any room, so the
+// per-room 'gameState' events never reach it. Push a tiny all-rooms
+// snapshot instead, built from in-memory engine state only (no DB reads),
+// and only when it actually changes so idle rooms cost nothing.
+function buildRoomsStatus() {
+    const snapshot = {};
+    for (const stake of STAKES) {
+        const engine = engines[stake];
+        if (!engine) continue;
+        snapshot[stake] = {
+            state: engine.state,
+            playing: engine.state === 'PLAYING' || engine.state === 'SETTLING'
+        };
+    }
+    return snapshot;
+}
+
+let lastRoomsStatus = '';
+setInterval(() => {
+    const snapshot = buildRoomsStatus();
+    const serialized = JSON.stringify(snapshot);
+    if (serialized === lastRoomsStatus) return;
+    lastRoomsStatus = serialized;
+    io.emit('roomsStatus', snapshot);
+}, 1000);
+
+
 // Track disconnects for auto-refunding
 const disconnectTimeouts = new Map();
 
@@ -209,6 +239,9 @@ io.use((socket, next) => {
 // WebSocket Connections
 io.on('connection', (socket) => {
     console.log('🔌 User connected:', socket.id);
+
+    // Room-list badges need a status snapshot before any room is joined
+    socket.emit('roomsStatus', buildRoomsStatus());
     
     // If they reconnected, clear any pending auto-refund timeout
     if (socket.user && socket.user.telegramId) {
