@@ -1,7 +1,9 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
+import { io } from 'socket.io-client';
 import './App.css';
 
 const API_BASE = import.meta.env.VITE_API_URL || '/api/admin';
+const SOCKET_URL = import.meta.env.VITE_SOCKET_URL || window.location.origin;
 
 export default function App() {
   const [adminKey, setAdminKey] = useState(localStorage.getItem('light_admin_key') || '');
@@ -40,6 +42,11 @@ export default function App() {
   const [broadcastMsg, setBroadcastMsg] = useState('');
   const [broadcastStatus, setBroadcastStatus] = useState('');
 
+  // Socket.IO reference and connection status
+  const socketRef = useRef(null);
+  const [socketConnected, setSocketConnected] = useState(false);
+  const STAKES = [10, 30, 50, 100];
+
   // Helper for API calls
   const apiFetch = async (endpoint, options = {}) => {
     try {
@@ -66,6 +73,83 @@ export default function App() {
       throw err;
     }
   };
+
+  // Socket.IO real-time connection for live updates
+  useEffect(() => {
+    if (!isAuth) return;
+
+    // Initialize Socket.IO connection
+    const socket = io(SOCKET_URL, {
+      transports: ['websocket', 'polling'],
+      reconnection: true,
+      reconnectionDelay: 1000,
+      reconnectionAttempts: 5
+    });
+
+    socketRef.current = socket;
+
+    socket.on('connect', () => {
+      console.log('✅ Admin Dashboard connected to Socket.IO');
+      setSocketConnected(true);
+      // Join all stake rooms to receive updates from all games
+      STAKES.forEach(stake => {
+        socket.emit('joinRoom', stake);
+      });
+    });
+
+    socket.on('disconnect', () => {
+      console.log('❌ Admin Dashboard disconnected from Socket.IO');
+      setSocketConnected(false);
+    });
+
+    // Listen for game state changes in all rooms
+    socket.on('gameState', (gameState) => {
+      // Update active rooms data when game state changes
+      if (activeTab === 'rooms' || activeTab === 'overview') {
+        loadTabData('rooms');
+      }
+    });
+
+    // Listen for game ended events to update winners
+    socket.on('gameEnded', ({ winners }) => {
+      if (activeTab === 'rooms' || activeTab === 'profit') {
+        loadTabData('rooms');
+        if (activeTab === 'profit') loadTabData('profit');
+      }
+    });
+
+    // Listen for number calls (indicates active game)
+    socket.on('numberCalled', () => {
+      if (activeTab === 'rooms') {
+        loadTabData('rooms');
+      }
+    });
+
+    // Listen for balance updates
+    socket.on('balanceUpdate', ({ userId, balance }) => {
+      if (activeTab === 'players') {
+        // Update the specific user's balance without full reload
+        setUsers(prevUsers => 
+          prevUsers.map(u => 
+            u.telegramId === userId ? { ...u, balance } : u
+          )
+        );
+      }
+      if (activeTab === 'overview') {
+        loadTabData('overview');
+      }
+    });
+
+    return () => {
+      // Cleanup: disconnect when component unmounts or auth changes
+      STAKES.forEach(stake => {
+        socket.emit('leaveRoom', stake);
+      });
+      socket.disconnect();
+      socketRef.current = null;
+      setSocketConnected(false);
+    };
+  }, [isAuth, activeTab]);
 
   useEffect(() => {
     if (adminKey) {
@@ -481,8 +565,9 @@ export default function App() {
               {activeTab === 'botProfit' && 'Bot-Only Room Profit — Rounds With No Real Players'}
               {activeTab === 'broadcast' && 'Community Telegram Broadcaster'}
             </h1>
-            <span style={{ color: 'var(--text-secondary)', fontSize: '0.9rem' }}>
-              <span className="pulse-indicator"></span> Real-time Backend Sync Active
+            <span style={{ color: socketConnected ? 'var(--emerald)' : 'var(--text-secondary)', fontSize: '0.9rem' }}>
+              <span className="pulse-indicator" style={{ background: socketConnected ? 'var(--emerald)' : 'var(--text-muted)' }}></span> 
+              {socketConnected ? 'Live Updates Active' : 'Connecting...'}
             </span>
           </div>
           <button className="btn-ghost" onClick={() => loadTabData(activeTab)}>
