@@ -122,7 +122,7 @@ export default function GameRoom({ gameState, isPlay, myCards, onMarkNumber, onC
 
       {!isPlay && (
         <div style={{ textAlign: 'center', margin: '0 0 8px 0', color: 'var(--text-color)', fontWeight: 600 }}>
-          <small>ተመልካች ሁነታ — ቁጥሮች ሲጠሩ ይከታተሉ</small>
+          <small>በተመልካች ሀኔታ ላይ ነወት ይሄ ዙር እስኪያልቅ ይጠብቁ</small>
         </div>
       )}
 

@@ -3,7 +3,16 @@ import { io } from 'socket.io-client';
 import './App.css';
 
 const API_BASE = import.meta.env.VITE_API_URL || '/api/admin';
-const SOCKET_URL = import.meta.env.VITE_SOCKET_URL || window.location.origin;
+// The dashboard is deployed separately from the game backend (admin.lightb.tech
+// vs lightb.tech), so the socket has to follow the admin API's origin rather
+// than this page's own. A relative VITE_API_URL keeps it same-origin.
+const SOCKET_URL = import.meta.env.VITE_SOCKET_URL || (() => {
+  try {
+    return new URL(API_BASE, window.location.origin).origin;
+  } catch {
+    return window.location.origin;
+  }
+})();
 
 export default function App() {
   const [adminKey, setAdminKey] = useState(localStorage.getItem('light_admin_key') || '');
@@ -45,7 +54,16 @@ export default function App() {
   // Socket.IO reference and connection status
   const socketRef = useRef(null);
   const [socketConnected, setSocketConnected] = useState(false);
-  const STAKES = [10, 30, 50, 100];
+
+  // The socket handlers must see the current tab and the current loader without
+  // tearing the connection down on every tab switch, so they read these refs
+  // instead of closing over the values.
+  const activeTabRef = useRef(activeTab);
+  activeTabRef.current = activeTab;
+  const loadTabDataRef = useRef(null);
+  // Every called number fires an event in each watched room, so coalesce the
+  // reloads they trigger instead of hitting the API several times a second.
+  const roomsReloadRef = useRef(0);
 
   // Helper for API calls
   const apiFetch = async (endpoint, options = {}) => {
@@ -76,14 +94,25 @@ export default function App() {
 
   // Socket.IO real-time connection for live updates
   useEffect(() => {
-    if (!isAuth) return;
+    if (!isAuth || !adminKey) return;
 
-    // Initialize Socket.IO connection
+    const reload = (tab) => loadTabDataRef.current?.(tab);
+    // At most one /games refresh per second, however many rooms reported in
+    const reloadRooms = () => {
+      const now = Date.now();
+      if (now - roomsReloadRef.current < 1000) return;
+      roomsReloadRef.current = now;
+      reload('rooms');
+    };
+
+    // Initialize Socket.IO connection. The dashboard isn't a Telegram WebApp,
+    // so it authenticates with the admin key instead of Telegram initData.
     const socket = io(SOCKET_URL, {
       transports: ['websocket', 'polling'],
       reconnection: true,
       reconnectionDelay: 1000,
-      reconnectionAttempts: 5
+      reconnectionAttempts: 5,
+      auth: { adminKey }
     });
 
     socketRef.current = socket;
@@ -91,10 +120,14 @@ export default function App() {
     socket.on('connect', () => {
       console.log('✅ Admin Dashboard connected to Socket.IO');
       setSocketConnected(true);
-      // Join all stake rooms to receive updates from all games
-      STAKES.forEach(stake => {
-        socket.emit('joinRoom', stake);
-      });
+      // A player socket can only sit in one room, so ask for the admin-only
+      // watch that subscribes to every room at once.
+      socket.emit('adminWatch');
+    });
+
+    socket.on('connect_error', (err) => {
+      console.error('❌ Admin Dashboard socket auth/connection failed:', err.message);
+      setSocketConnected(false);
     });
 
     socket.on('disconnect', () => {
@@ -103,53 +136,50 @@ export default function App() {
     });
 
     // Listen for game state changes in all rooms
-    socket.on('gameState', (gameState) => {
-      // Update active rooms data when game state changes
-      if (activeTab === 'rooms' || activeTab === 'overview') {
-        loadTabData('rooms');
+    socket.on('gameState', () => {
+      const tab = activeTabRef.current;
+      if (tab === 'rooms' || tab === 'overview') {
+        reloadRooms();
       }
     });
 
     // Listen for game ended events to update winners
-    socket.on('gameEnded', ({ winners }) => {
-      if (activeTab === 'rooms' || activeTab === 'profit') {
-        loadTabData('rooms');
-        if (activeTab === 'profit') loadTabData('profit');
-      }
+    socket.on('gameEnded', () => {
+      const tab = activeTabRef.current;
+      if (tab === 'rooms') reloadRooms();
+      if (tab === 'profit') reload('profit');
     });
 
     // Listen for number calls (indicates active game)
     socket.on('numberCalled', () => {
-      if (activeTab === 'rooms') {
-        loadTabData('rooms');
+      if (activeTabRef.current === 'rooms') {
+        reloadRooms();
       }
     });
 
     // Listen for balance updates
     socket.on('balanceUpdate', ({ userId, balance }) => {
-      if (activeTab === 'players') {
+      const tab = activeTabRef.current;
+      if (tab === 'players') {
         // Update the specific user's balance without full reload
-        setUsers(prevUsers => 
-          prevUsers.map(u => 
+        setUsers(prevUsers =>
+          prevUsers.map(u =>
             u.telegramId === userId ? { ...u, balance } : u
           )
         );
       }
-      if (activeTab === 'overview') {
-        loadTabData('overview');
+      if (tab === 'overview') {
+        reload('overview');
       }
     });
 
     return () => {
       // Cleanup: disconnect when component unmounts or auth changes
-      STAKES.forEach(stake => {
-        socket.emit('leaveRoom', stake);
-      });
       socket.disconnect();
       socketRef.current = null;
       setSocketConnected(false);
     };
-  }, [isAuth, activeTab]);
+  }, [isAuth, adminKey]);
 
   useEffect(() => {
     if (adminKey) {
@@ -262,6 +292,10 @@ export default function App() {
       setLoading(false);
     }
   };
+
+  // Socket handlers above reload through this ref so they always call the
+  // current closure (fresh filters, fresh admin key) without re-subscribing.
+  loadTabDataRef.current = loadTabData;
 
   const handleAdjustBalance = async (e) => {
     e.preventDefault();

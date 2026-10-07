@@ -17,6 +17,7 @@ const helmet = require('helmet');
 const http = require('http');
 const { Server } = require('socket.io');
 const path = require('path');
+const crypto = require('crypto');
 
 const bot = require('./bot/index');
 const { GameEngine, generateCard } = require('./game/engine');
@@ -215,10 +216,35 @@ setInterval(() => {
 // Track disconnects for auto-refunding
 const disconnectTimeouts = new Map();
 
+// Timing-safe ADMIN_KEY check, mirroring the one in routes/admin.js
+function adminKeyMatches(candidate) {
+    const expectedKey = process.env.ADMIN_KEY;
+    if (!expectedKey) return false;
+    try {
+        const a = Buffer.from(String(candidate), 'utf8');
+        const b = Buffer.from(expectedKey, 'utf8');
+        return a.length === b.length && crypto.timingSafeEqual(a, b);
+    } catch (e) {
+        return false;
+    }
+}
+
 // WebSocket Authentication Middleware
 io.use((socket, next) => {
     // In development mode or if skipping auth, bypass
     if (process.env.NODE_ENV === 'development' || process.env.SKIP_AUTH === 'true') {
+        return next();
+    }
+
+    // The admin dashboard is not a Telegram WebApp, so it has no initData. It
+    // authenticates with the same ADMIN_KEY the /api/admin routes use and joins
+    // purely as an observer (see the 'adminWatch' handler below).
+    const adminKey = socket.handshake.auth?.adminKey;
+    if (adminKey) {
+        if (!adminKeyMatches(adminKey)) {
+            return next(new Error('Authentication error: Invalid admin key'));
+        }
+        socket.isAdmin = true;
         return next();
     }
 
@@ -261,6 +287,26 @@ io.on('connection', (socket) => {
         
         if (engines[stake]) {
             socket.join(`room-${stake}`);
+            socket.emit('gameState', await engines[stake].getGameState());
+        }
+    });
+
+    // Admin dashboard observer: watches every room at once. Players can only be
+    // in one room (joinRoom above leaves the others first), so the dashboard
+    // needs its own join that keeps all of them.
+    socket.on('adminWatch', async () => {
+        const isAdmin = socket.isAdmin || adminKeyMatches(socket.handshake.auth?.adminKey);
+        if (!isAdmin) return;
+
+        for (const stake of STAKES) {
+            if (!engines[stake]) continue;
+            socket.join(`room-${stake}`);
+        }
+        socket.emit('adminWatching', STAKES.filter(s => !!engines[s]));
+
+        // Send the current state of every room so the dashboard starts populated
+        for (const stake of STAKES) {
+            if (!engines[stake]) continue;
             socket.emit('gameState', await engines[stake].getGameState());
         }
     });
