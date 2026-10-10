@@ -22,6 +22,53 @@ export default function GameRoom({ gameState, isPlay, myCards, onMarkNumber, onC
   const [cancelling, setCancelling] = useState(false);
   const [claimingId, setClaimingId] = useState(null);
   const [cancelMsg, setCancelMsg] = useState('');
+  const [showWinPatterns, setShowWinPatterns] = useState(false);
+
+  // Get winning pattern cells based on stake
+  const getWinningPatterns = useCallback(() => {
+    const patterns = [];
+    
+    // Rows (0-4, 5-9, 10-14, 15-19, 20-24)
+    for (let row = 0; row < 5; row++) {
+      patterns.push({
+        type: 'row',
+        cells: Array.from({ length: 5 }, (_, i) => row * 5 + i),
+        label: `Row ${row + 1}`
+      });
+    }
+    
+    // Columns (0,5,10,15,20 etc)
+    for (let col = 0; col < 5; col++) {
+      patterns.push({
+        type: 'col',
+        cells: Array.from({ length: 5 }, (_, i) => col + i * 5),
+        label: `Col ${col + 1}`
+      });
+    }
+    
+    // Diagonals
+    patterns.push({
+      type: 'diag',
+      cells: [0, 6, 12, 18, 24],
+      label: 'Diagonal \\'
+    });
+    patterns.push({
+      type: 'diag',
+      cells: [4, 8, 12, 16, 20],
+      label: 'Diagonal /'
+    });
+    
+    // 4 Corners (only for 10 Birr)
+    if (roomStake === 10) {
+      patterns.push({
+        type: 'corners',
+        cells: [0, 4, 20, 24],
+        label: '4 Corners'
+      });
+    }
+    
+    return patterns;
+  }, [roomStake]);
 
   const handleCancelRefund = useCallback(async () => {
     if (!user || !roomStake) return;
@@ -289,7 +336,67 @@ export default function GameRoom({ gameState, isPlay, myCards, onMarkNumber, onC
            called ball and the spectator notice (right). Both columns size by
            proportional flex-grow against a 0% basis — percentage widths would
            sum to 100% PLUS the row gap and overflow. */
-        <div style={{ display: 'flex', gap: '8px', flex: 1, minHeight: 0 }}>
+        <div style={{ display: 'flex', flexDirection: 'column', gap: '8px', flex: 1, minHeight: 0 }}>
+          
+          {/* Back Button */}
+          <button
+            onClick={onClose}
+            style={{
+              alignSelf: 'flex-start',
+              padding: '8px 16px',
+              background: 'var(--glass-bg)',
+              border: '1px solid var(--glass-border)',
+              borderRadius: '8px',
+              color: 'var(--text-color)',
+              fontWeight: '600',
+              fontSize: '14px',
+              cursor: 'pointer',
+              display: 'flex',
+              alignItems: 'center',
+              gap: '6px',
+              transition: 'all 0.2s'
+            }}
+          >
+            ← Back to Rooms
+          </button>
+
+          {/* Current Called Number - Compact */}
+          {currentNumber && (
+            <div style={{
+              background: 'var(--card-bg)',
+              border: '1px solid var(--glass-border)',
+              borderRadius: '10px',
+              padding: '8px 12px',
+              display: 'flex',
+              alignItems: 'center',
+              justifyContent: 'center',
+              gap: '8px'
+            }}>
+              <span style={{ fontSize: '12px', color: 'var(--text-muted)', fontWeight: '600' }}>
+                Current:
+              </span>
+              <div
+                className="called-ball"
+                style={{
+                  '--ball-color': LETTER_COLORS[currentLetter] || '#4fc3f7',
+                  width: '50px',
+                  height: '50px',
+                  fontSize: '14px'
+                }}
+                role="img"
+                aria-label={`ወቅታዊ ቁጥር ${currentLetter} ${currentNum}`}
+              >
+                <span className="called-ball-inset" aria-hidden="true">
+                  <span className="called-ball-text">
+                    <span className="called-ball-letter" style={{ fontSize: '12px' }}>{currentLetter}</span>
+                    <span className="called-ball-digit" style={{ fontSize: '18px' }}>{currentNum}</span>
+                  </span>
+                </span>
+              </div>
+            </div>
+          )}
+
+          <div style={{ display: 'flex', gap: '8px', flex: 1, minHeight: 0 }}>
 
           {/* ── LEFT: full 75-number reference board ── */}
           <div style={{ flex: '58 1 0%', minWidth: 0, display: 'flex', gap: '4px' }}>
@@ -355,7 +462,7 @@ export default function GameRoom({ gameState, isPlay, myCards, onMarkNumber, onC
             ))}
           </div>
 
-          {/* ── RIGHT: called ball + spectator notice ── */}
+          {/* ── RIGHT: spectator notice ── */}
           <div style={{
             flex: '42 1 0%',
             minWidth: 0,
@@ -372,44 +479,190 @@ export default function GameRoom({ gameState, isPlay, myCards, onMarkNumber, onC
             border: '1px solid var(--glass-border)',
             borderRadius: '10px'
           }}>
-            {/* Mounted unconditionally for the same reason as play mode: a live
-                region inserted at the same moment as its first content is
-                commonly not announced. */}
-            <span className="called-ball-live" aria-live="polite" aria-atomic="true">
-              {currentNumber ? `${currentLetter} ${currentNum}` : ''}
-            </span>
-
-            {currentNumber ? (
-              <div className="called-ball-stage is-watch">
-                {/* key={currentNumber} remounts the ball on every call so the
-                    entrance animation replays. */}
-                <div
-                  key={currentNumber}
-                  className="called-ball"
-                  style={{ '--ball-color': LETTER_COLORS[currentLetter] || '#4fc3f7' }}
-                  role="img"
-                  aria-label={`ወቅታዊ ቁጥር ${currentLetter} ${currentNum}`}
-                >
-                  <span className="called-ball-inset" aria-hidden="true">
-                    <span className="called-ball-text">
-                      <span className="called-ball-letter">{currentLetter}</span>
-                      <span className="called-ball-digit">{currentNum}</span>
-                    </span>
-                  </span>
-                </div>
-              </div>
-            ) : (
-              <div style={{ textAlign: 'center', color: 'var(--text-muted)', fontSize: '13px' }}>
-                ቁጥሮች ሲጠሩ ይታያሉ
-              </div>
-            )}
-
             {/* Gold via a class, not inline: the colour needs a light-theme
                 override and inline styles can't carry one. */}
             <div className="watch-notice" style={{ textAlign: 'center', fontWeight: 600, lineHeight: 1.45 }}>
-              <small>በተመልካች ሀኔታ ላይ ነወት ይሄ ዙር እስኪያልቅ ይጠብቁ</small>
+              <small>በተመልካች ሀኔታ ላይ ነወት<br />ይሄ ዙር እስኪያልቅ ይጠብቁ</small>
+            </div>
+            
+            {/* Called numbers in watch mode */}
+            {allCalledReversed.length > 0 && (
+              <div style={{ width: '100%' }}>
+                <div style={{ fontSize: '11px', color: 'var(--text-muted)', textAlign: 'center', marginBottom: '6px' }}>
+                  Called ({drawnNumbers.length})
+                </div>
+                <div style={{
+                  display: 'flex',
+                  flexWrap: 'wrap',
+                  gap: '4px',
+                  justifyContent: 'center',
+                  maxHeight: '120px',
+                  overflowY: 'auto',
+                  padding: '4px'
+                }}>
+                  {allCalledReversed.slice(0, 15).map((n, i) => {
+                    const { letter, num } = parseNumber(n);
+                    return (
+                      <div key={i} style={{
+                        padding: '2px 6px',
+                        fontWeight: '700',
+                        fontSize: '11px',
+                        borderRadius: '4px',
+                        background: `${LETTER_COLORS[letter]}30`,
+                        border: `1px solid ${LETTER_COLORS[letter]}60`,
+                        color: 'var(--text-color)'
+                      }}>
+                        {letter}{num}
+                      </div>
+                    );
+                  })}
+                </div>
+              </div>
+            )}
+          </div>
+        </div>
+        
+        {/* Eye Toggle Button - Bottom Right */}
+        <button
+          onClick={() => {
+            hapticImpact('light');
+            setShowWinPatterns(!showWinPatterns);
+          }}
+          style={{
+            position: 'fixed',
+            bottom: '20px',
+            right: '20px',
+            width: '56px',
+            height: '56px',
+            borderRadius: '50%',
+            background: showWinPatterns ? 'var(--accent-primary)' : 'var(--glass-bg)',
+            border: `2px solid ${showWinPatterns ? 'var(--accent-primary)' : 'var(--glass-border)'}`,
+            color: showWinPatterns ? '#fff' : 'var(--text-color)',
+            fontSize: '24px',
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'center',
+            cursor: 'pointer',
+            boxShadow: '0 4px 12px rgba(0,0,0,0.3)',
+            zIndex: 100,
+            transition: 'all 0.3s'
+          }}
+          aria-label="Show winning patterns"
+        >
+          👁️
+        </button>
+        
+        {/* Winning Patterns Modal */}
+        {showWinPatterns && (
+          <div
+            style={{
+              position: 'fixed',
+              inset: 0,
+              background: 'rgba(0,0,0,0.85)',
+              zIndex: 999,
+              display: 'flex',
+              alignItems: 'center',
+              justifyContent: 'center',
+              padding: '20px'
+            }}
+            onClick={() => setShowWinPatterns(false)}
+          >
+            <div
+              style={{
+                background: 'var(--card-bg)',
+                borderRadius: '16px',
+                padding: '20px',
+                maxWidth: '400px',
+                width: '100%',
+                maxHeight: '80vh',
+                overflowY: 'auto',
+                position: 'relative'
+              }}
+              onClick={(e) => e.stopPropagation()}
+            >
+              <h3 style={{ margin: '0 0 16px', textAlign: 'center', fontSize: '18px', fontWeight: '700' }}>
+                Winning Patterns for {roomStake} Birr
+              </h3>
+              
+              <div style={{ fontSize: '13px', color: 'var(--text-muted)', marginBottom: '16px', textAlign: 'center' }}>
+                {roomStake === 10 && 'Complete 1 line OR 4 corners to win'}
+                {roomStake === 30 && 'Complete any 2 lines to win'}
+                {(roomStake === 50 || roomStake === 100) && 'Complete any 3 lines to win'}
+              </div>
+              
+              <div style={{ display: 'grid', gap: '16px' }}>
+                {getWinningPatterns().map((pattern, idx) => (
+                  <div key={idx} style={{
+                    background: 'var(--card-header-bg)',
+                    borderRadius: '10px',
+                    padding: '12px'
+                  }}>
+                    <div style={{ fontSize: '12px', fontWeight: '600', marginBottom: '8px', textAlign: 'center' }}>
+                      {pattern.label}
+                    </div>
+                    
+                    {/* Mini Bingo Card showing pattern */}
+                    <div style={{
+                      display: 'grid',
+                      gridTemplateColumns: 'repeat(5, 1fr)',
+                      gap: '3px',
+                      background: 'var(--card-bg)',
+                      padding: '8px',
+                      borderRadius: '6px'
+                    }}>
+                      {Array.from({ length: 25 }).map((_, cellIdx) => {
+                        const isHighlighted = pattern.cells.includes(cellIdx);
+                        const isFree = cellIdx === 12;
+                        return (
+                          <div
+                            key={cellIdx}
+                            style={{
+                              aspectRatio: '1',
+                              display: 'flex',
+                              alignItems: 'center',
+                              justifyContent: 'center',
+                              borderRadius: '4px',
+                              fontSize: '10px',
+                              fontWeight: '700',
+                              background: isHighlighted 
+                                ? 'var(--accent-primary)' 
+                                : (isFree ? 'var(--glass-bg)' : 'var(--card-cell-bg)'),
+                              border: isHighlighted 
+                                ? '2px solid var(--accent-secondary)' 
+                                : '1px solid var(--glass-border)',
+                              color: isHighlighted ? '#fff' : 'var(--text-color)',
+                              boxShadow: isHighlighted ? '0 0 8px var(--accent-primary)' : 'none'
+                            }}
+                          >
+                            {isFree ? '★' : ''}
+                          </div>
+                        );
+                      })}
+                    </div>
+                  </div>
+                ))}
+              </div>
+              
+              <button
+                onClick={() => setShowWinPatterns(false)}
+                style={{
+                  width: '100%',
+                  marginTop: '16px',
+                  padding: '12px',
+                  background: 'var(--glass-bg)',
+                  border: '1px solid var(--glass-border)',
+                  borderRadius: '8px',
+                  color: 'var(--text-color)',
+                  fontWeight: '600',
+                  fontSize: '14px',
+                  cursor: 'pointer'
+                }}
+              >
+                Close
+              </button>
             </div>
           </div>
+        )}
         </div>
       )}
     </div>
