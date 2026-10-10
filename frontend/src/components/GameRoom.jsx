@@ -1,4 +1,4 @@
-﻿import { useState, useEffect, useCallback, useMemo } from 'react';
+import { useState, useEffect, useCallback, useMemo } from 'react';
 import { getAuthHeaders } from '../utils/auth';
 import { parseNumber } from '../utils/bingoFormat';
 
@@ -62,7 +62,7 @@ export default function GameRoom({ gameState, isPlay, myCards, onMarkNumber, onC
     }
   }, [onClaimBingo]);
 
-  // Handle phone call / app focus interruption ΓÇö re-join room on visibility restore
+  // Handle phone call / app focus interruption — re-join room on visibility restore
   useEffect(() => {
     const handleVisibilityChange = () => {
       if (document.visibilityState === 'visible') {
@@ -87,7 +87,7 @@ export default function GameRoom({ gameState, isPlay, myCards, onMarkNumber, onC
 
   const isWaiting = gameState.state === 'COUNTDOWN' || gameState.status === 'waiting';
   const hasCards = myCards && myCards.length > 0;
-  // 2-4 cards means a 2-row grid below ΓÇö shrink the live-numbers panel so the
+  // 2-4 cards means a 2-row grid below — shrink the live-numbers panel so the
   // whole screen (panel + cards) fits without scrolling, which is what
   // actually keeps the cards from appearing to drift down mid-game.
   const isMultiCard = myCards && myCards.length > 1;
@@ -113,7 +113,7 @@ export default function GameRoom({ gameState, isPlay, myCards, onMarkNumber, onC
         )}
       </div>
 
-      {/* ΓöÇΓöÇ LIVE NUMBERS AREA ΓöÇΓöÇ */}
+      {/* ── LIVE NUMBERS AREA ── */}
       {isPlay ? (
         /* Play mode or waiting: full live numbers area */
         <div className="glass-panel live-numbers-area" style={{ padding: isMultiCard ? '8px 12px' : '10px 14px', margin: '0 0 8px', minHeight: isMultiCard ? '130px' : '190px' }}>
@@ -150,11 +150,11 @@ export default function GameRoom({ gameState, isPlay, myCards, onMarkNumber, onC
             </div>
           )}
 
-          {/* Called numbers list ΓÇö only in play mode. Height-capped + scrollable
+          {/* Called numbers list — only in play mode. Height-capped + scrollable
               so this list growing (up to 75 numbers over a game) never pushes
               the cards below it down the page. Shrunk further for 2-4 cards,
               where the card grid below needs the extra room to fit on screen
-              without scrolling ΓÇö that's what actually keeps cards from
+              without scrolling — that's what actually keeps cards from
               appearing to drift down mid-game. */}
           {isPlay && allCalledReversed.length > 0 && (
             <div>
@@ -191,7 +191,7 @@ export default function GameRoom({ gameState, isPlay, myCards, onMarkNumber, onC
         </div>
       ) : null}
 
-      {/* Cancel & Refund button ΓÇö only during countdown with cards purchased and no other players */}
+      {/* Cancel & Refund button — only during countdown with cards purchased and no other players */}
       {isPlay && isWaiting && hasCards && noOtherPlayers && (
         <div style={{ textAlign: 'center', margin: '0 0 8px' }}>
           <button
@@ -233,7 +233,7 @@ export default function GameRoom({ gameState, isPlay, myCards, onMarkNumber, onC
           {myCards.map((card, idx) => (
             <div key={idx} className="bingo-card">
               <div className="card-header">
-                <span>ßè½ßê¡ßï╡ #{card.cardId}</span>
+                <span>ካርድ #{card.cardId}</span>
                 <button
                   className="bingo-btn"
                   onClick={() => handleClaimBingo(card.cardId)}
@@ -287,11 +287,11 @@ export default function GameRoom({ gameState, isPlay, myCards, onMarkNumber, onC
       ) : (
         /* Watch mode: 75-number reference board (left, narrow + tall) beside the
            called ball and the spectator notice (right). Both columns size by
-           proportional flex-grow against a 0% basis ΓÇö percentage widths would
+           proportional flex-grow against a 0% basis — percentage widths would
            sum to 100% PLUS the row gap and overflow. */
         <div style={{ display: 'flex', gap: '8px', flex: 1, minHeight: 0 }}>
 
-          {/* ΓöÇΓöÇ LEFT: full 75-number reference board ΓöÇΓöÇ */}
+          {/* ── LEFT: full 75-number reference board ── */}
           <div style={{ flex: '58 1 0%', minWidth: 0, display: 'flex', gap: '4px' }}>
             {['B', 'I', 'N', 'G', 'O'].map(letter => (
               <div key={letter} style={{ flex: 1, minWidth: 0, display: 'flex', flexDirection: 'column' }}>
@@ -325,7 +325,7 @@ export default function GameRoom({ gameState, isPlay, myCards, onMarkNumber, onC
                 }}>
                   {allBingoColumns[letter].map(num => {
                     const isDrawn = gameState.drawnNumbers?.includes(num);
-                    // Number only ("13", not "B13") ΓÇö the header above carries the
+                    // Number only ("13", not "B13") — the header above carries the
                     // letter. Same idiom as the play-mode cards below.
                     const { num: numPart } = parseNumber(num);
                     return (
@@ -355,7 +355,7 @@ export default function GameRoom({ gameState, isPlay, myCards, onMarkNumber, onC
             ))}
           </div>
 
-          {/* ΓöÇΓöÇ RIGHT: called ball + spectator notice ΓöÇΓöÇ */}
+          {/* ── RIGHT: called ball + spectator notice ── */}
           <div style={{
             flex: '42 1 0%',
             minWidth: 0,
