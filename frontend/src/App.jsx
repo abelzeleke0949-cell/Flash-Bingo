@@ -401,10 +401,20 @@ function App() {
     .then(res => res.json())
     .then(data => {
       if (data.success && Array.isArray(data.cardsMarks)) {
-        // Sync every card with server truth
+        // Sync every card with server truth, as a UNION rather than a replace.
+        // Marks fly in parallel — auto-play catch-up fires one request per
+        // pending number at once, and a fast tapper does the same by hand — so
+        // responses can land out of order. Each response carries the server's
+        // snapshot as of ITS own write, so replacing wholesale lets an older
+        // response erase a newer mark and the number pops back to unmarked.
+        // The server uses $addToSet, so marks only ever accumulate; unioning
+        // can never show a mark the server doesn't have.
         setMyCards(cards => cards.map(c => {
           const m = data.cardsMarks.find(x => x.cardId === c.cardId);
-          return m ? { ...c, markedNumbers: m.markedNumbers } : c;
+          if (!m) return c;
+          const merged = new Set(c.markedNumbers || []);
+          for (const n of m.markedNumbers) merged.add(n);
+          return { ...c, markedNumbers: Array.from(merged) };
         }));
         return true;
       }
