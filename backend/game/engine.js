@@ -340,6 +340,15 @@ class GameEngine extends EventEmitter {
         }
     }
 
+    // Rooms where the 4 corners count as a win in their own right. Kept as one
+    // predicate because three places need it in step: the win rule below, the
+    // winning-pattern highlighter, and the client's copy in utils/bingoWin.js —
+    // if they ever disagree a claim validates but highlights nothing, or the
+    // auto-play button fires on a pattern the server rejects.
+    get cornersCountAsWin() {
+        return this.stake === 10 || this.stake === 30;
+    }
+
     fullCheckWin(cardNumbers, markedNumbers, extraLinesRequired = 0) {
         const grid = Array(25).fill(false);
         markedNumbers.forEach(num => {
@@ -372,7 +381,7 @@ class GameEngine extends EventEmitter {
 
         // Stake-specific win conditions:
         // 10 birr: 1 line OR 4 corners
-        // 30 birr: 2 lines (any combination)
+        // 30 birr: 2 lines OR 4 corners
         // 50/100 birr: 3 lines (any combination)
         
         // extraLinesRequired is an anti-stalling penalty: it goes up by 1 each
@@ -384,9 +393,9 @@ class GameEngine extends EventEmitter {
             return true;
         }
 
-        // 10 birr only: also allow 4 corners as a win — but not once a missed
+        // 10 and 30 birr: also allow 4 corners as a win — but not once a missed
         // claim has raised the requirement, or corners would bypass the penalty
-        if (this.stake === 10 && extraLinesRequired === 0 && grid[0] && grid[4] && grid[20] && grid[24]) {
+        if (this.cornersCountAsWin && extraLinesRequired === 0 && grid[0] && grid[4] && grid[20] && grid[24]) {
             return true;
         }
 
@@ -427,8 +436,9 @@ class GameEngine extends EventEmitter {
         if(diag2.every(j => grid[j])) {
             diag2.forEach(idx => allPatternIndexes.add(idx));
         }
-        // 4 corners (10 birr only)
-        if (this.stake === 10) {
+        // 4 corners (only the rooms where corners win — otherwise a corners
+        // win would validate but highlight nothing on the winner card)
+        if (this.cornersCountAsWin) {
             const corners = [0,4,20,24];
             if(corners.every(j => grid[j])) {
                 corners.forEach(idx => allPatternIndexes.add(idx));
