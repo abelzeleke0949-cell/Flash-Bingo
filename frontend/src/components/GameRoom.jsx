@@ -36,13 +36,13 @@ export default function GameRoom({ gameState, isPlay, myCards, onMarkNumber, onC
       const data = await res.json();
       if (data.success) {
         if (onRefund) onRefund(data.newBalance);
-        setCancelMsg(`Γ£à ßë░ßê░ßê¡ßïƒßêì! ${data.refundAmount} ßëÑßê¡ ßïêßï░ ßêéßê│ßëÑßïÄ ßë░ßêÿßêìßê╖ßêìßìó ßèáßï▓ßê▒ ßêéßê│ßëÑ: ${data.newBalance} ßëÑßê¡`);
+        setCancelMsg(`✅ ተሰርዟል! ${data.refundAmount} ብር ወደ ሂሳብዎ ተመልሷል። አዲሱ ሂሳብ: ${data.newBalance} ብር`);
         setTimeout(() => onClose(), 2500);
       } else {
-        setCancelMsg(`Γ¥î ${data.error || data.message || 'ßêÿßê░ßê¿ßï¥ ßèáßêìßë░ßë╗ßêêßê¥'}`);
+        setCancelMsg(`❌ ${data.error || data.message || 'መሰረዝ አልተቻለም'}`);
       }
     } catch (e) {
-      setCancelMsg('Γ¥î ßîìßèòßèÖßèÉßë╡ ßê╡ßêàßë░ßë╡ ßë░ßìêßîÑßê»ßêì');
+      setCancelMsg('❌ ግንኙነት ስህተት ተፈጥሯል');
     }
     setCancelling(false);
   }, [user, roomStake, onClose]);
@@ -53,11 +53,11 @@ export default function GameRoom({ gameState, isPlay, myCards, onMarkNumber, onC
     const res = await onClaimBingo(cardId);
     setClaimingId(null);
     if (res && !res.success) {
-      setCancelMsg(`Γ¥î ${res.message || 'ßë╡ßè¡ßè¡ßêêßè¢ BINGO ßèáßï¡ßï░ßêêßê¥!'}`);
+      setCancelMsg(`❌ ${res.message || 'ትክክለኛ BINGO አይደለም!'}`);
       setTimeout(() => setCancelMsg(''), 4000);
     } else if (res && res.success) {
-      // Short settlement window ΓÇö final results + instant payout arrive via 'gameEnded' in ~3s
-      setCancelMsg('Γ£à BINGO! ßïìßîñßë▒ ßëáßêÿßïêßê░ßèò ßêïßï¡...');
+      // Short settlement window — final results + instant payout arrive via 'gameEnded' in ~3s
+      setCancelMsg('✅ BINGO! ውጤቱ በመወሰን ላይ...');
       setTimeout(() => setCancelMsg(''), 4000);
     }
   }, [onClaimBingo]);
@@ -97,8 +97,8 @@ export default function GameRoom({ gameState, isPlay, myCards, onMarkNumber, onC
     <div className="game-room" style={!isPlay ? { display: 'flex', flexDirection: 'column', height: 'calc(100vh - 80px)', gap: 0 } : undefined}>
       {/* Top bar */}
       <div className="top-bar-info" style={{ flexWrap: 'wrap', alignItems: 'center', justifyContent: 'flex-start', gap: '6px 14px', marginBottom: 8 }}>
-        <span>ßë░ßî½ßïïßë╛ßë╜: {gameState.playersCount}</span>
-        <span>ßï░ßê½ßê╜: {gameState.totalStake} ßëÑßê¡</span>
+        <span>ተጫዋቾች: {gameState.playersCount}</span>
+        <span>ደራሽ: {gameState.totalStake} ብር</span>
         {isPlay && hasCards && onToggleAutoPlay && (
           <button
             type="button"
@@ -134,7 +134,7 @@ export default function GameRoom({ gameState, isPlay, myCards, onMarkNumber, onC
                 className="called-ball"
                 style={{ '--ball-color': LETTER_COLORS[currentLetter] || '#4fc3f7' }}
                 role="img"
-                aria-label={`ßïêßëàßë│ßïè ßëüßîÑßê¡ ${currentLetter} ${currentNum}`}
+                aria-label={`ወቅታዊ ቁጥር ${currentLetter} ${currentNum}`}
               >
                 <span className="called-ball-inset" aria-hidden="true">
                   <span className="called-ball-text">
@@ -146,7 +146,7 @@ export default function GameRoom({ gameState, isPlay, myCards, onMarkNumber, onC
             </div>
           ) : (
             <div style={{ textAlign: 'center', padding: '16px 0', color: 'var(--text-muted)', fontSize: '15px' }}>
-              {isWaiting ? `ΓÅ│ ßî¿ßïïßë│ßïì ßëá ${gameState.countdown} ßê░ßè¿ßèòßï╡ ßï¡ßîÇßê¥ßê½ßêì...` : 'ßëüßîÑßê«ßë╜ ßê▓ßîáßê⌐ ßï¡ßë│ßï½ßêë'}
+              {isWaiting ? `⏳ ጨዋታው በ ${gameState.countdown} ሰከንድ ይጀምራል...` : 'ቁጥሮች ሲጠሩ ይታያሉ'}
             </div>
           )}
 
@@ -159,7 +159,7 @@ export default function GameRoom({ gameState, isPlay, myCards, onMarkNumber, onC
           {isPlay && allCalledReversed.length > 0 && (
             <div>
               <div style={{ fontSize: isMultiCard ? '10px' : '12px', color: 'var(--text-muted)', textAlign: 'center', marginBottom: '4px' }}>
-                ßï¿ßë░ßîáßê⌐ ßëüßîÑßê«ßë╜ ({drawnNumbers.length})
+                የተጠሩ ቁጥሮች ({drawnNumbers.length})
               </div>
               <div style={{
                 display: 'flex',
@@ -205,7 +205,7 @@ export default function GameRoom({ gameState, isPlay, myCards, onMarkNumber, onC
               opacity: cancelling ? 0.7 : 1
             }}
           >
-            {cancelling ? 'ΓÅ│ ßëáßêÿßê░ßê¿ßï¥ ßêïßï¡...' : 'Γ¥î ßî¿ßïïßë│ ßê░ßê¡ßï¥ ßèÑßèô ßîêßèòßïÿßëÑ ßêÿßêìßê╡'}
+            {cancelling ? '⏳ በመሰረዝ ላይ...' : '❌ ጨዋታ ሰርዝ እና ገንዘብ መልስ'}
           </button>
         </div>
       )}
@@ -216,8 +216,8 @@ export default function GameRoom({ gameState, isPlay, myCards, onMarkNumber, onC
           margin: '0 0 8px',
           padding: '10px 14px',
           borderRadius: '8px',
-          background: cancelMsg.startsWith('Γ£à') ? 'rgba(76,209,55,0.15)' : (cancelMsg.startsWith('ΓÜá∩╕Å') ? 'rgba(255,165,0,0.15)' : 'rgba(244,63,94,0.15)'),
-          color: cancelMsg.startsWith('Γ£à') ? '#4cd137' : (cancelMsg.startsWith('ΓÜá∩╕Å') ? '#ffa502' : '#ff6b6b'),
+          background: cancelMsg.startsWith('✅') ? 'rgba(76,209,55,0.15)' : (cancelMsg.startsWith('⚠️') ? 'rgba(255,165,0,0.15)' : 'rgba(244,63,94,0.15)'),
+          color: cancelMsg.startsWith('✅') ? '#4cd137' : (cancelMsg.startsWith('⚠️') ? '#ffa502' : '#ff6b6b'),
           fontSize: '14px',
           fontWeight: '700',
           textAlign: 'center',
@@ -240,7 +240,7 @@ export default function GameRoom({ gameState, isPlay, myCards, onMarkNumber, onC
                   disabled={claimingId === card.cardId}
                   style={{ opacity: claimingId === card.cardId ? 0.5 : 1 }}
                 >
-                  {claimingId === card.cardId ? 'ΓÅ│...' : 'BINGO!'}
+                  {claimingId === card.cardId ? '⏳...' : 'BINGO!'}
                 </button>
               </div>
 
@@ -388,7 +388,7 @@ export default function GameRoom({ gameState, isPlay, myCards, onMarkNumber, onC
                   className="called-ball"
                   style={{ '--ball-color': LETTER_COLORS[currentLetter] || '#4fc3f7' }}
                   role="img"
-                  aria-label={`ßïêßëàßë│ßïè ßëüßîÑßê¡ ${currentLetter} ${currentNum}`}
+                  aria-label={`ወቅታዊ ቁጥር ${currentLetter} ${currentNum}`}
                 >
                   <span className="called-ball-inset" aria-hidden="true">
                     <span className="called-ball-text">
@@ -400,14 +400,14 @@ export default function GameRoom({ gameState, isPlay, myCards, onMarkNumber, onC
               </div>
             ) : (
               <div style={{ textAlign: 'center', color: 'var(--text-muted)', fontSize: '13px' }}>
-                ßëüßîÑßê«ßë╜ ßê▓ßîáßê⌐ ßï¡ßë│ßï½ßêë
+                ቁጥሮች ሲጠሩ ይታያሉ
               </div>
             )}
 
             {/* Gold via a class, not inline: the colour needs a light-theme
                 override and inline styles can't carry one. */}
             <div className="watch-notice" style={{ textAlign: 'center', fontWeight: 600, lineHeight: 1.45 }}>
-              <small>ßëáßë░ßêÿßêìßè½ßë╜ ßêÇßèößë│ ßêïßï¡ ßèÉßïêßë╡ ßï¡ßêä ßïÖßê¡ ßèÑßê╡ßè¬ßï½ßêìßëà ßï¡ßîáßëÑßëü</small>
+              <small>በተመልካች ሀኔታ ላይ ነወት ይሄ ዙር እስኪያልቅ ይጠብቁ</small>
             </div>
           </div>
         </div>
