@@ -55,6 +55,15 @@ async function main() {
         if (current) {
             const botCards = current.cards.filter(c => c.ownerId.startsWith('bot_')).length;
             console.log(`Current round (${current.status}): ${botCards} robot cards, ${current.cards.length - botCards} real-player cards`);
+
+            // Card totals alone can't tell 3 robots on 2 cards from 1 robot on 3,
+            // so group by owner to check the multi-card quota (1 per 10 robots)
+            const byOwner = new Map();
+            for (const c of current.cards.filter(x => x.ownerId.startsWith('bot_'))) {
+                byOwner.set(c.ownerId, (byOwner.get(c.ownerId) || 0) + 1);
+            }
+            const multi = [...byOwner.values()].filter(n => n > 1);
+            console.log(`  Robots with >1 card: ${multi.length} (cards each: ${multi.join(', ') || 'none'})`);
         } else {
             console.log('Current round: none found');
         }

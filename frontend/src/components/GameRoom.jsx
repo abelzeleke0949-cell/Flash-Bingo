@@ -78,6 +78,9 @@ export default function GameRoom({ gameState, isPlay, myCards, onMarkNumber, onC
 
   const drawnNumbers = gameState.drawnNumbers || [];
   const currentNumber = drawnNumbers.length > 0 ? drawnNumbers[drawnNumbers.length - 1] : null;
+  // Letter/number of the called number, driving the billiard ball below.
+  // parseNumber(null) safely yields { letter: '', num: null }.
+  const { letter: currentLetter, num: currentNum } = parseNumber(currentNumber);
 
   // All drawn numbers reversed so most recent is first
   const allCalledReversed = [...drawnNumbers].reverse();
@@ -130,29 +133,30 @@ export default function GameRoom({ gameState, isPlay, myCards, onMarkNumber, onC
       {isPlay ? (
         /* Play mode or waiting: full live numbers area */
         <div className="glass-panel live-numbers-area" style={{ padding: isMultiCard ? '8px 12px' : '10px 14px', margin: '0 0 8px', minHeight: isMultiCard ? '130px' : '190px' }}>
+          {/* Screen-reader channel for the called number. Mounted
+              unconditionally: a live region inserted into the DOM at the same
+              moment as its first content is commonly not announced, which would
+              silently drop the first number of every game. */}
+          <span className="called-ball-live" aria-live="polite" aria-atomic="true">
+            {currentNumber ? `${currentLetter} ${currentNum}` : ''}
+          </span>
+
           {currentNumber ? (
-            <div style={{ textAlign: 'center', marginBottom: isPlay ? (isMultiCard ? '4px' : '10px') : 0 }}>
-              <span style={{ fontSize: isMultiCard ? '11px' : '14px', color: 'var(--text-muted)', display: 'block', marginBottom: '2px' }}>
-                ወቅታዊ ቁጥር
-              </span>
-              <div style={{ display: 'inline-flex', alignItems: 'baseline', gap: '2px', lineHeight: 1 }}>
-                <span style={{
-                  fontSize: isPlay ? (isMultiCard ? '40px' : '72px') : '36px',
-                  fontWeight: '900',
-                  color: 'var(--text-color)',
-                  textShadow: '0 0 20px rgba(255,255,255,0.6)',
-                  letterSpacing: '-2px'
-                }}>
-                  {parseNumber(currentNumber).letter}
-                </span>
-                <span style={{
-                  fontSize: isPlay ? (isMultiCard ? '40px' : '72px') : '36px',
-                  fontWeight: '900',
-                  color: '#ff3b3b',
-                  textShadow: '0 0 20px rgba(255,60,60,0.7)',
-                  letterSpacing: '-2px'
-                }}>
-                  {parseNumber(currentNumber).num}
+            <div className={`called-ball-stage ${isMultiCard ? 'is-compact' : ''}`}>
+              {/* key={currentNumber} remounts the ball on every new call so the
+                  CSS entrance animation replays. One element, so it's free. */}
+              <div
+                key={currentNumber}
+                className="called-ball"
+                style={{ '--ball-color': LETTER_COLORS[currentLetter] || '#4fc3f7' }}
+                role="img"
+                aria-label={`ወቅታዊ ቁጥር ${currentLetter} ${currentNum}`}
+              >
+                <span className="called-ball-inset" aria-hidden="true">
+                  <span className="called-ball-text">
+                    <span className="called-ball-letter">{currentLetter}</span>
+                    <span className="called-ball-digit">{currentNum}</span>
+                  </span>
                 </span>
               </div>
             </div>

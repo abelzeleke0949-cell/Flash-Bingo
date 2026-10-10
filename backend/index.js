@@ -190,6 +190,12 @@ app.locals.engines = engines;
 // per-room 'gameState' events never reach it. Push a tiny all-rooms
 // snapshot instead, built from in-memory engine state only (no DB reads),
 // and only when it actually changes so idle rooms cost nothing.
+//
+// Because the pool is in here, the snapshot now changes up to once a second
+// while a countdown is selling cards (it used to change almost never). Idle
+// and playing rooms still emit nothing: an idle pot is 0 and a playing pot is
+// frozen. Don't add countdown/playersCount here — the countdown decrements
+// every second regardless, which would defeat the change-detection entirely.
 function buildRoomsStatus() {
     const snapshot = {};
     for (const stake of STAKES) {
@@ -197,7 +203,11 @@ function buildRoomsStatus() {
         if (!engine) continue;
         snapshot[stake] = {
             state: engine.state,
-            playing: engine.state === 'PLAYING' || engine.state === 'SETTLING'
+            playing: engine.state === 'PLAYING' || engine.state === 'SETTLING',
+            // Live prize pool (collected stake minus the 20% commission) for the
+            // room list's POSSIBLE WIN field. Read off the engine's cached value
+            // rather than recomputed, so this stays synchronous and DB-free.
+            pool: engine.lastPool || 0
         };
     }
     return snapshot;

@@ -1,96 +1,87 @@
 import React from 'react';
 
+// `stake` drives the socket/API calls; `label` is the already-formatted display
+// string. The old `description` was never rendered, and `maxCards` duplicated a
+// server-side rule it had already drifted from (the engine grants 6 cards in the
+// 10 birr room and 4 everywhere else) while the card-selection screen already
+// states the limit — so both fields are gone.
 const ROOMS = [
-  {
-    stake: 10,
-    label: '10 ብር',
-    maxCards: 6,
-    description: 'ወደ Light Bingo እንኳን በደህና መጡ! እስከ 6 ካርዶች — አሁን በመግባት እድልዎን ይሞክሩ።',
-  },
-  // {
-  //   stake: 20,
-  //   label: '20 ብር',
-  //   maxCards: 2,
-  //   description: 'እስከ 2 ካርዶች — ትንሽ ከፍ ያለ ድርሻ፣ ትልቅ ሽልማት።',
-  // },
-  {
-    stake: 30,
-    label: '30 ብር',
-    maxCards: 4,
-    description: 'እስከ 4 ካርዶች — ለፈጣን ድል ዝግጁ ይሁኑ።',
-  },
-  {
-    stake: 50,
-    label: '50 ብር',
-    maxCards: 4,
-    description: 'እስከ 4 ካርዶች — ለከፍተኛ ድርሻ ተጫዋቾች።',
-  },
-  {
-    stake: 100,
-    label: '100 ብር',
-    maxCards: 4,
-    description: 'እስከ 4 ካርዶች — ከፍተኛ ሽልማት።',
-  },
+  { stake: 10, label: '10 ብር' },
+  // { stake: 20, label: '20 ብር' },
+  { stake: 30, label: '30 ብር' },
+  { stake: 50, label: '50 ብር' },
+  { stake: 100, label: '100 ብር' },
 ];
+
+// Amounts elsewhere print as plain digits + ' ብር' (header balance, the in-game
+// ደራሽ, the card-selection total). Match that, but group thousands because the
+// 100 birr room can reach 40,000 (500 cards x 100 x 0.8). The decimal branch
+// can't fire with the current stakes — 10/30/50/100 x 0.8 are all integers —
+// it's only there so a future odd stake can't print 47.99999999.
+function formatBirr(amount) {
+  if (typeof amount !== 'number' || !Number.isFinite(amount)) return null;
+  const rounded = Math.round(amount * 100) / 100;
+  return Number.isInteger(rounded)
+    ? rounded.toLocaleString('en-US')
+    : rounded.toFixed(2);
+}
 
 export default function RoomSelection({ onSelectRoom, roomStatuses }) {
   return (
-    <div style={{
-      textAlign: 'center',
-      display: 'flex',
-      flexDirection: 'column',
-      alignItems: 'center',
-      justifyContent: 'flex-start',
-      padding: '20px',
-      paddingTop: '40px',
-      width: '100%',
-      minHeight: 'calc(100vh - 120px)'
-    }}>
+    <div className="room-selection-screen">
       <h2 className="room-selection-heading">
         ክፍል ይምረጡ (Choose Room)
       </h2>
 
-      <div style={{
-        display: 'grid',
-        gridTemplateColumns: 'repeat(auto-fit, minmax(140px, 1fr))',
-        gap: '12px',
-        width: '100%',
-        maxWidth: '500px'
-      }}>
-      {ROOMS.map(({ stake, label, maxCards, description }) => {
-        // undefined until the first 'roomsStatus' arrives — keep the badge
-        // slot in the layout but blank so the cards don't jump when it lands.
-        const status = roomStatuses ? roomStatuses[stake] : null;
-        const isPlaying = !!status?.playing;
-        return (
-        <button
-          key={stake}
-          onClick={() => onSelectRoom(stake)}
-          className="premium-room-card"
-        >
-          {/* Lightning glow */}
-          <div className="premium-room-card-glow" />
+      <div className="room-list">
+        {ROOMS.map(({ stake, label }) => {
+          // null until the first 'roomsStatus' arrives — the rows keep their
+          // full height and show placeholders so nothing jumps when it lands.
+          const status = roomStatuses ? roomStatuses[stake] : null;
+          const isPlaying = !!status?.playing;
+          // `pool` is absent when a cached bundle talks to a backend that
+          // predates it, so guard rather than printing 'undefined ብር'. A pool
+          // of 0 is a real value (nobody has bought in yet) and prints as such.
+          const pool = formatBirr(status?.pool);
 
-          <div className="premium-room-card-icon">
-            ⚡
-          </div>
+          return (
+            <div className="room-row" key={stake}>
+              <div className="room-fields">
+                <div className="room-field">
+                  <span className="room-field-label">BET</span>
+                  <span className="room-field-value is-bet">{label}</span>
+                </div>
 
-          <div className={`room-status-badge ${!status ? 'is-unknown' : isPlaying ? 'is-playing' : 'is-waiting'}`}>
-            <span className="room-status-dot" />
-            {status ? (isPlaying ? 'በጨዋታ ላይ' : 'በመጠባበቅ') : '\u00a0'}
-          </div>
+                <div className="room-field">
+                  <span className="room-field-label">POSSIBLE WIN</span>
+                  <span className="room-field-value">
+                    {pool !== null ? `${pool} ብር` : '—'}
+                  </span>
+                </div>
 
-          <div className="premium-room-card-label">
-            {label}
-          </div>
+                <div className="room-field">
+                  <span className="room-field-label">STATUS</span>
+                  {/* Unchanged from the shipped badge — same classes, same
+                      Amharic values — so the pill styling, the pulse and the
+                      light-theme colour exceptions all still apply. */}
+                  <div className={`room-status-badge ${!status ? 'is-unknown' : isPlaying ? 'is-playing' : 'is-waiting'}`}>
+                    <span className="room-status-dot" />
+                    {status ? (isPlaying ? 'በጨዋታ ላይ' : 'በመጠባበቅ') : '\u00a0'}
+                  </div>
+                </div>
+              </div>
 
-          <div className="premium-room-card-desc">
-            እስከ {maxCards} ካርድ{maxCards > 1 ? 'ዎች' : ''}
-          </div>
-        </button>
-        );
-      })}
-
+              <button
+                type="button"
+                className="btn btn-primary btn-join"
+                onClick={() => onSelectRoom(stake)}
+                aria-label={`${label} ክፍል ይቀላቀሉ`}
+              >
+                JOIN
+              </button>
+            </div>
+          );
+        })}
       </div>
     </div>
   );

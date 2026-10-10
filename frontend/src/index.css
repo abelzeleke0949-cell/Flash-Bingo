@@ -427,85 +427,117 @@ body {
   color: #000000;
 }
 
-.premium-room-card {
-  background: linear-gradient(145deg, rgba(0, 200, 255, 0.12) 0%, rgba(0, 10, 40, 0.85) 100%);
-  backdrop-filter: blur(15px);
-  -webkit-backdrop-filter: blur(15px);
-  border: 1px solid rgba(0, 200, 255, 0.35);
-  border-radius: 16px;
-  padding: 20px 12px;
-  box-shadow: 0 8px 20px rgba(0, 0, 0, 0.4), 0 0 20px rgba(0, 200, 255, 0.1);
-  position: relative;
-  overflow: hidden;
-  cursor: pointer;
-  transition: all 0.3s ease;
+/* Room list: one full-width row per stake, replacing the old 2-3-across card
+   grid. Each row carries three labelled fields (BET / POSSIBLE WIN / STATUS)
+   in a column on the left, with the JOIN button pinned right. */
+.room-selection-screen {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  width: 100%;
+  padding: 24px 12px 32px;
   text-align: center;
 }
 
-.premium-room-card:hover {
-  transform: translateY(-4px);
-  box-shadow: 0 12px 30px rgba(0, 200, 255, 0.5);
+.room-list {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  width: 100%;
+  max-width: 500px;
 }
 
-[data-theme="light"] .premium-room-card {
-  background: #ffffff;
-  backdrop-filter: none;
-  -webkit-backdrop-filter: none;
+/* One chip per room rather than one per field, so it reads as a list. Depth
+   comes from the shadow in dark mode and from the border plus --chip-bg alone
+   in light mode, where the blanket rule near the top of this file strips every
+   box-shadow with !important. */
+.room-row {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  width: 100%;
+  padding: 12px 14px;
   border: 1px solid var(--glass-border);
-  box-shadow: none;
+  border-radius: 14px;
+  background: var(--chip-bg);
+  box-shadow: 0 4px 14px rgba(0, 0, 0, 0.28);
+  text-align: left;
 }
 
-[data-theme="light"] .premium-room-card:hover {
-  transform: translateY(-4px);
-  box-shadow: none;
+.room-fields {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  flex: 1 1 auto;
+  min-width: 0; /* let the fields shrink rather than shove JOIN off the row */
 }
 
-.premium-room-card-glow {
-  position: absolute;
-  top: -50%;
-  left: -50%;
-  width: 200%;
-  height: 200%;
-  background: radial-gradient(circle, rgba(0, 200, 255, 0.08) 0%, transparent 60%);
-  z-index: -1;
-  pointer-events: none;
+.room-field {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  min-height: 20px; /* reserves the STATUS line before the first snapshot lands */
 }
 
-[data-theme="light"] .premium-room-card-glow {
-  background: none;
-}
-
-.premium-room-card-icon {
-  font-size: 32px;
-  margin-bottom: 8px;
-  filter: drop-shadow(0 0 12px rgba(0, 200, 255, 0.7));
-}
-
-[data-theme="light"] .premium-room-card-icon {
-  filter: none;
-}
-
-.premium-room-card-label {
-  font-size: 18px;
-  color: #00c8ff;
-  font-weight: 900;
-  text-shadow: 0 0 8px rgba(0, 200, 255, 0.5);
-  margin-bottom: 4px;
-}
-
-[data-theme="light"] .premium-room-card-label {
-  color: #000000;
-  text-shadow: none;
-}
-
-.premium-room-card-desc {
+/* Typography borrowed from the card-selection stat chips (.selection-stat-label
+   / -value) so the two screens read as one system, without inheriting that
+   component's fixed 30% width and column direction. */
+.room-field-label {
   font-size: 11px;
-  color: rgba(180, 220, 255, 0.8);
-  font-weight: 600;
+  font-weight: 700;
+  letter-spacing: 0.6px;
+  color: var(--text-muted);
+  line-height: 1.2;
+  white-space: nowrap;
 }
 
-[data-theme="light"] .premium-room-card-desc {
-  color: #000000;
+.room-field-value {
+  font-size: 15px;
+  font-weight: 800;
+  color: var(--text-color);
+  line-height: 1.2;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+/* The stake keeps the old card's cyan accent. --primary-color is #000000 in
+   light mode, so this needs no light-theme override. */
+.room-field-value.is-bet {
+  color: var(--primary-color);
+}
+
+/* The status pill centres itself with `margin: 0 auto 6px` for the old stacked
+   card; in a label/value row the auto margin would shove it and the 6px would
+   add phantom height. Scoped override so the shipped pill rules stay untouched. */
+.room-field .room-status-badge {
+  margin: 0;
+}
+
+/* Size-only modifier — .btn/.btn-primary already own the colours, the disabled
+   state and the light-theme variants. */
+.btn.btn-join {
+  flex: 0 0 auto;
+  padding: 10px 18px;
+  font-size: 14px;
+  letter-spacing: 0.5px;
+  border-radius: 10px;
+}
+
+[data-theme="light"] .room-row {
+  background: #ffffff;
+  border: 1px solid var(--glass-border);
+}
+
+/* Narrow phones (Telegram WebView at 320-360px): tighten padding, label size
+   and the button before anything wraps or clips. */
+@media (max-width: 400px) {
+  .room-selection-screen { padding: 16px 8px 24px; }
+  .room-row { gap: 8px; padding: 10px; }
+  .room-field-label { font-size: 10px; letter-spacing: 0.4px; }
+  .room-field-value { font-size: 14px; }
+  .btn.btn-join { padding: 10px 14px; font-size: 13px; }
 }
 
 /* Live room status pill, sitting above the stake amount on each room card.
@@ -1061,17 +1093,135 @@ body {
   margin: 20px 0;
 }
 
-.current-number {
-  font-size: 48px;
-  font-weight: 900;
-  color: var(--primary-color);
-  text-shadow: 0 0 24px var(--primary-glow), 0 0 48px rgba(0, 200, 255, 0.3);
-  margin: 10px 0;
-  animation: popIn 0.5s cubic-bezier(0.175, 0.885, 0.32, 1.275);
+/* Called-number billiard ball — the CURRENT called number only. The history
+   strip below it (.called-number-bubble, ~line 612) is deliberately untouched.
+
+   All sphere shading is radial-gradient, never box-shadow, because the
+   [data-theme="light"] * rule near the top of this file strips every
+   box-shadow with !important. The gradients survive, so the ball still reads
+   as a sphere in light mode; it loses only the cast shadow. */
+.called-ball-stage {
+  --ball-size: 92px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  margin-bottom: 8px;
 }
 
-[data-theme="light"] .current-number {
-  text-shadow: none;
+/* 2-4 cards: the panel's vertical budget is ~40% smaller (minHeight 130) */
+.called-ball-stage.is-compact {
+  --ball-size: 56px;
+  margin-bottom: 4px;
+}
+
+.called-ball {
+  --ball-color: #4fc3f7; /* overridden per letter from JSX */
+  position: relative;
+  flex: 0 0 auto;
+  width: var(--ball-size, 92px);
+  height: var(--ball-size, 92px);
+  border-radius: 50%;
+  display: grid;
+  place-items: center;
+  /* 1: tight specular hotspot   2: broad lit side (top-left)
+     3: bounce-light shadow      4: rim darkening   5: flat base colour */
+  background:
+    radial-gradient(circle at 30% 24%,
+      rgba(255, 255, 255, 0.95) 0%,
+      rgba(255, 255, 255, 0.40) 9%,
+      rgba(255, 255, 255, 0) 26%),
+    radial-gradient(circle at 34% 28%,
+      rgba(255, 255, 255, 0.42) 0%,
+      rgba(255, 255, 255, 0.10) 40%,
+      rgba(255, 255, 255, 0) 62%),
+    radial-gradient(circle at 72% 84%,
+      rgba(0, 0, 0, 0.40) 0%,
+      rgba(0, 0, 0, 0.16) 46%,
+      rgba(0, 0, 0, 0) 74%),
+    radial-gradient(circle at 50% 50%,
+      rgba(0, 0, 0, 0) 58%,
+      rgba(0, 0, 0, 0.16) 84%,
+      rgba(0, 0, 0, 0.34) 100%),
+    var(--ball-color);
+  /* box-sizing: border-box is global, so this 1px sits INSIDE the diameter and
+     costs no layout. It is also the ball's only edge in light mode. */
+  border: 1px solid rgba(0, 0, 0, 0.22);
+  box-shadow: 0 7px 16px rgba(0, 0, 0, 0.45); /* dark mode only */
+  transform-origin: 50% 100%; /* squash against the "floor" */
+  animation: called-ball-in 620ms cubic-bezier(0.33, 1, 0.68, 1) both;
+}
+
+/* The white circle inset: a domed white disc, classic billiard style */
+.called-ball-inset {
+  display: grid;
+  place-items: center;
+  width: calc(var(--ball-size, 92px) * 0.62);
+  height: calc(var(--ball-size, 92px) * 0.62);
+  border-radius: 50%;
+  background: radial-gradient(circle at 38% 30%,
+    #ffffff 0%, #f7f7f7 52%, #e4e4e4 100%);
+  border: 1px solid rgba(0, 0, 0, 0.10);
+  box-shadow: inset 0 -2px 3px rgba(0, 0, 0, 0.14); /* dark mode only */
+}
+
+/* Hard-coded near-black: var(--text-color) is #ffffff in dark mode and would
+   be invisible on the white inset. */
+.called-ball-text {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 1px;
+  line-height: 1;
+  color: #121212;
+  font-weight: 900;
+  letter-spacing: -0.5px;
+  white-space: nowrap;
+}
+
+.called-ball-letter { font-size: calc(var(--ball-size, 92px) * 0.17); }
+.called-ball-digit  { font-size: calc(var(--ball-size, 92px) * 0.30); }
+
+/* Drop in, land with a squash, one small rebound, settle. The bounce lives in
+   the keyframe stops, so the easing MUST stay monotone — an overshoot bezier
+   is applied between EVERY pair of stops and would turn this into a wobble.
+   Transforms and opacity only: no reflow, so nothing below the ball can move
+   while it plays. Treat that as load-bearing. */
+@keyframes called-ball-in {
+  0%   { opacity: 0; transform: translateY(-46%) scale(0.76); }
+  30%  { opacity: 1; }
+  48%  { transform: translateY(0) scale(1.07, 0.93); }
+  66%  { transform: translateY(-10%) scale(0.98, 1.03); }
+  84%  { transform: translateY(0) scale(1.03, 0.98); }
+  100% { opacity: 1; transform: translateY(0) scale(1); }
+}
+
+/* Light theme: box-shadow (incl. the inset one) is already stripped globally,
+   so the sphere survives on gradients alone. Firm up the outlines to keep a
+   crisp edge against the white panel — the only depth cue allowed through. */
+[data-theme="light"] .called-ball {
+  border-color: rgba(0, 0, 0, 0.35);
+}
+
+[data-theme="light"] .called-ball-inset {
+  border-color: rgba(0, 0, 0, 0.20);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .called-ball { animation: none; }
+}
+
+/* Visually hidden live region. Out of flow, so it adds nothing to the flex
+   column in .live-numbers-area. */
+.called-ball-live {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  margin: -1px;
+  padding: 0;
+  border: 0;
+  overflow: hidden;
+  clip: rect(0 0 0 0);
+  clip-path: inset(50%);
+  white-space: nowrap;
 }
 
 .recent-numbers {
@@ -1099,11 +1249,6 @@ body {
 [data-theme="light"] .recent-bubble {
   background: #ffffff;
   border: 1px solid var(--glass-border);
-}
-
-@keyframes popIn {
-  0% { transform: scale(0.5); opacity: 0; }
-  100% { transform: scale(1); opacity: 1; }
 }
 
 .top-bar-info {

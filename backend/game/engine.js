@@ -130,10 +130,21 @@ class GameEngine extends EventEmitter {
         this.availableNumbers = [];
         this.softLocks = new Map();
         this.creditedUsers = new Set(); // winner userIds already credited this game
+        // Prize pool from the last getGameState() call, cached so the all-rooms
+        // snapshot in index.js can read it synchronously without a DB hit.
+        // Always a number, never undefined — JSON.stringify drops undefined keys,
+        // which would make that snapshot's change-detection compare inconsistent
+        // object shapes between rooms.
+        this.lastPool = 0;
         this.setup();
     }
 
     async setup() {
+        // New round, new pot — don't let the room list advertise the finished
+        // round's pool. Deliberately only here: startCountdown() is also
+        // re-entered for the *same* game when a round restarts for lack of
+        // players, and zeroing there would blink a real pool to 0 every 45s.
+        this.lastPool = 0;
         const game = await ensureWaitingGame(this.stake);
         this.currentGameId = game._id;
         clearTimeout(this.settleTimer);
@@ -661,8 +672,7 @@ class GameEngine extends EventEmitter {
     // Admin-triggered: immediately pull a bot's card out of whatever round
     // it's currently sitting in (any state — waiting, active, or settling),
     // so deleting a bot from the dashboard takes effect right away instead
-    // of only applying to the next round. Bots only ever hold exactly 1
-    // card (see botManager.js), so this is a single-card removal.
+    // of only applying to the next round.
     async removeBotCard(telegramId) {
         if (!this.currentGameId) return;
         const game = await Game.findById(this.currentGameId);
@@ -766,12 +776,22 @@ class GameEngine extends EventEmitter {
         const hardTakenCards = game.cards ? game.cards.map(c => parseInt(c.cardId)) : [];
         const softTakenCards = Array.from(this.softLocks.keys()).map(c => parseInt(c));
         const takenCards = Array.from(new Set([...hardTakenCards, ...softTakenCards]));
+
+        // Cached for buildRoomsStatus() in index.js, which has to stay synchronous
+        // and DB-free. Every pot mutation is either followed by a getGameState()
+        // (bot buys, refunds, admin bot removal) or picked up by the 1s countdown
+        // tick (human buys), so this is at most 1s stale while cards are selling
+        // and exact once the round is playing, since purchases are gated on the
+        // game still being 'waiting'.
+        const pool = computeCommission(game.totalStake).pool;
+        this.lastPool = pool;
+
         return {
             id: game._id,
             status: game.status,
             state: this.state,
             countdown: this.countdown,
-            totalStake: computeCommission(game.totalStake).pool, // Display actual winning pot (stake minus 20% commission)
+            totalStake: pool, // Display actual winning pot (stake minus 20% commission)
             rawTotalStake: game.totalStake,
             playersCount: uniquePlayers,
             cardsCount: game.cards ? game.cards.length : 0, // Total cards bought this round, vs playersCount (unique buyers)
