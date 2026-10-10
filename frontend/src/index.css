@@ -249,15 +249,18 @@ body {
   box-shadow: none;
 }
 
+/* Sized down from 18px/2px tracking: at 320px the header needed ~379px of a
+   300px row, and .header-left is the only flex-shrink:1 side, so the logo was
+   the thing getting crushed. */
 .title {
-  font-size: 18px;
+  font-size: clamp(13px, 4.2vw, 15px);
   font-weight: 900;
   background: linear-gradient(90deg, #00c8ff, #0080ff);
   -webkit-background-clip: text;
   -webkit-text-fill-color: transparent;
   margin: 0;
   text-transform: uppercase;
-  letter-spacing: 2px;
+  letter-spacing: 1px;
   text-shadow: none;
   filter: drop-shadow(0 0 12px rgba(0, 200, 255, 0.5));
   white-space: nowrap;
@@ -275,7 +278,7 @@ body {
   display: flex;
   align-items: center;
   background: rgba(0, 30, 80, 0.6);
-  padding: 8px 16px;
+  padding: 6px 10px;
   border-radius: 20px;
   border: 1px solid var(--glass-border);
   box-shadow: 0 0 10px rgba(0, 200, 255, 0.1);
@@ -288,10 +291,14 @@ body {
   box-shadow: none;
 }
 
+/* Explicit size: this inherited the 16px browser default, which made the
+   balance the widest item in the header — and it grows with the amount. */
 .balance-amount {
+  font-size: clamp(11px, 3.6vw, 13px);
   font-weight: bold;
-  margin-right: 10px;
+  margin-right: 6px;
   color: var(--primary-color);
+  white-space: nowrap;
 }
 
 .eye-toggle {
@@ -506,6 +513,27 @@ body {
    light mode, so this needs no light-theme override. */
 .room-field-value.is-bet {
   color: var(--primary-color);
+}
+
+/* The prize amount gets the same gold the winner card uses for the amount won,
+   so the lobby and the win screen speak one language. Needs an explicit light
+   override: gold on white is about 1.4:1, unreadable — #a16207 is the amber
+   already used by the status pill's light theme, at roughly 4.9:1. */
+.room-field-value.is-win {
+  color: #ffd700;
+}
+
+[data-theme="light"] .room-field-value.is-win {
+  color: #a16207;
+}
+
+/* Spectator notice in watch mode — same gold/amber pair as the prize amount */
+.watch-notice {
+  color: #ffd700;
+}
+
+[data-theme="light"] .watch-notice {
+  color: #a16207;
 }
 
 /* The status pill centres itself with `margin: 0 auto 6px` for the old stacked
@@ -1112,6 +1140,16 @@ body {
 .called-ball-stage.is-compact {
   --ball-size: 56px;
   margin-bottom: 4px;
+}
+
+/* Watch/spectator mode: the ball shares a row with the 75-number reference
+   board and gets the right-hand 42% column, so it sizes off viewport WIDTH
+   rather than a fixed step. Capped at 104px because .app-container tops out at
+   700px — above ~400px viewport the column stops growing with vw, so an
+   uncapped 26vw would overflow it on desktop. */
+.called-ball-stage.is-watch {
+  --ball-size: clamp(68px, 26vw, 104px);
+  margin-bottom: 0; /* the right column spaces with gap, not margin */
 }
 
 .called-ball {

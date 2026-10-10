@@ -54,7 +54,9 @@ export default function RoomSelection({ onSelectRoom, roomStatuses }) {
 
                 <div className="room-field">
                   <span className="room-field-label">POSSIBLE WIN</span>
-                  <span className="room-field-value">
+                  {/* Gold only for a real amount — a gold em-dash would read as
+                      a broken value rather than "not available yet". */}
+                  <span className={`room-field-value ${pool !== null ? 'is-win' : ''}`}>
                     {pool !== null ? `${pool} ብር` : '—'}
                   </span>
                 </div>

@@ -111,23 +111,7 @@ export default function GameRoom({ gameState, isPlay, myCards, onMarkNumber, onC
             Auto {autoPlay ? 'ON' : 'OFF'}
           </button>
         )}
-        {!isPlay && currentNumber && (
-          <span style={{ display: 'inline-flex', alignItems: 'baseline', gap: '2px', marginLeft: 8 }}>
-            <span style={{ color: 'var(--text-color)', fontWeight: 900, fontSize: 22 }}>
-              {parseNumber(currentNumber).letter}
-            </span>
-            <span style={{ color: '#ff3b3b', fontWeight: 900, fontSize: 22, textShadow: '0 0 10px rgba(255,60,60,0.5)' }}>
-              {parseNumber(currentNumber).num}
-            </span>
-          </span>
-        )}
       </div>
-
-      {!isPlay && (
-        <div style={{ textAlign: 'center', margin: '0 0 8px 0', color: 'var(--text-color)', fontWeight: 600 }}>
-          <small>በተመልካች ሀኔታ ላይ ነወት ይሄ ዙር እስኪያልቅ ይጠብቁ</small>
-        </div>
-      )}
 
       {/* ── LIVE NUMBERS AREA ── */}
       {isPlay ? (
@@ -301,60 +285,131 @@ export default function GameRoom({ gameState, isPlay, myCards, onMarkNumber, onC
           ))}
         </div>
       ) : (
-        /* Watch mode: full 75-number reference board — 5 columns, all numbers listed */
-        <div style={{ display: 'flex', gap: '6px', padding: 0, flex: 1, minHeight: 0 }}>
-          {['B', 'I', 'N', 'G', 'O'].map(letter => (
-            <div key={letter} style={{ flex: 1, minWidth: 0, display: 'flex', flexDirection: 'column' }}>
-              <div style={{
-                textAlign: 'center',
-                fontWeight: '900',
-                fontSize: '20px',
-                color: LETTER_COLORS[letter],
-                textShadow: `0 0 12px ${LETTER_COLORS[letter]}80`,
-                padding: '12px 0',
-                background: 'var(--card-header-bg)',
-                borderRadius: '10px 10px 0 0',
-                borderBottom: `2px solid ${LETTER_COLORS[letter]}60`
-              }}>
-                {letter}
+        /* Watch mode: 75-number reference board (left, narrow + tall) beside the
+           called ball and the spectator notice (right). Both columns size by
+           proportional flex-grow against a 0% basis — percentage widths would
+           sum to 100% PLUS the row gap and overflow. */
+        <div style={{ display: 'flex', gap: '8px', flex: 1, minHeight: 0 }}>
+
+          {/* ── LEFT: full 75-number reference board ── */}
+          <div style={{ flex: '58 1 0%', minWidth: 0, display: 'flex', gap: '4px' }}>
+            {['B', 'I', 'N', 'G', 'O'].map(letter => (
+              <div key={letter} style={{ flex: 1, minWidth: 0, display: 'flex', flexDirection: 'column' }}>
+                <div style={{
+                  textAlign: 'center',
+                  fontWeight: '900',
+                  fontSize: '18px',
+                  color: LETTER_COLORS[letter],
+                  textShadow: `0 0 12px ${LETTER_COLORS[letter]}80`,
+                  padding: '8px 0',
+                  background: 'var(--card-header-bg)',
+                  borderRadius: '10px 10px 0 0',
+                  borderBottom: `2px solid ${LETTER_COLORS[letter]}60`
+                }}>
+                  {letter}
+                </div>
+                {/* overflow:hidden is load-bearing: the cells are flex 1 1 0 with
+                    minHeight 0, so on a very short viewport (landscape) they can
+                    shrink below their own line box and the text would spill out
+                    of the column. */}
+                <div style={{
+                  display: 'flex',
+                  flexDirection: 'column',
+                  gap: '3px',
+                  flex: 1,
+                  minHeight: 0,
+                  overflow: 'hidden',
+                  padding: '6px 3px',
+                  background: 'var(--card-bg)',
+                  borderRadius: '0 0 10px 10px'
+                }}>
+                  {allBingoColumns[letter].map(num => {
+                    const isDrawn = gameState.drawnNumbers?.includes(num);
+                    // Number only ("13", not "B13") — the header above carries the
+                    // letter. Same idiom as the play-mode cards below.
+                    const { num: numPart } = parseNumber(num);
+                    return (
+                      <div key={num} style={{
+                        flex: '1 1 0',
+                        minHeight: 0,
+                        display: 'flex',
+                        alignItems: 'center',
+                        justifyContent: 'center',
+                        textAlign: 'center',
+                        borderRadius: '8px',
+                        fontWeight: '700',
+                        fontSize: 'clamp(9px, 2.4vh, 15px)',
+                        lineHeight: 1,
+                        transition: 'all 0.3s',
+                        background: isDrawn ? `${LETTER_COLORS[letter]}30` : 'var(--card-cell-bg)',
+                        border: isDrawn ? `1px solid ${LETTER_COLORS[letter]}90` : '1px solid transparent',
+                        color: isDrawn ? 'var(--text-color)' : 'var(--text-muted)',
+                        textShadow: isDrawn ? `0 0 8px ${LETTER_COLORS[letter]}` : 'none'
+                      }}>
+                        {numPart}
+                      </div>
+                    );
+                  })}
+                </div>
               </div>
-              <div style={{
-                display: 'flex',
-                flexDirection: 'column',
-                gap: '3px',
-                flex: 1,
-                minHeight: 0,
-                overflow: 'hidden',
-                padding: '6px 4px',
-                background: 'var(--card-bg)',
-                borderRadius: '0 0 10px 10px'
-              }}>
-                {allBingoColumns[letter].map(num => {
-                  const isDrawn = gameState.drawnNumbers?.includes(num);
-                  return (
-                    <div key={num} style={{
-                      flex: '1 1 0',
-                      minHeight: 0,
-                      display: 'flex',
-                      alignItems: 'center',
-                      justifyContent: 'center',
-                      textAlign: 'center',
-                      borderRadius: '8px',
-                      fontWeight: '700',
-                      fontSize: 'clamp(9px, 2.4vh, 15px)',
-                      transition: 'all 0.3s',
-                      background: isDrawn ? `${LETTER_COLORS[letter]}30` : 'var(--card-cell-bg)',
-                      border: isDrawn ? `1px solid ${LETTER_COLORS[letter]}90` : '1px solid transparent',
-                      color: isDrawn ? 'var(--text-color)' : 'var(--text-muted)',
-                      textShadow: isDrawn ? `0 0 8px ${LETTER_COLORS[letter]}` : 'none'
-                    }}>
-                      {num}
-                    </div>
-                  );
-                })}
+            ))}
+          </div>
+
+          {/* ── RIGHT: called ball + spectator notice ── */}
+          <div style={{
+            flex: '42 1 0%',
+            minWidth: 0,
+            display: 'flex',
+            flexDirection: 'column',
+            alignItems: 'center',
+            justifyContent: 'center',
+            gap: '14px',
+            padding: '10px 8px',
+            background: 'var(--card-bg)',
+            /* border, never box-shadow: the [data-theme="light"] * rule strips
+               every shadow, and --card-bg is #ffffff in light mode, so this 1px
+               border is the column's only edge there. */
+            border: '1px solid var(--glass-border)',
+            borderRadius: '10px'
+          }}>
+            {/* Mounted unconditionally for the same reason as play mode: a live
+                region inserted at the same moment as its first content is
+                commonly not announced. */}
+            <span className="called-ball-live" aria-live="polite" aria-atomic="true">
+              {currentNumber ? `${currentLetter} ${currentNum}` : ''}
+            </span>
+
+            {currentNumber ? (
+              <div className="called-ball-stage is-watch">
+                {/* key={currentNumber} remounts the ball on every call so the
+                    entrance animation replays. */}
+                <div
+                  key={currentNumber}
+                  className="called-ball"
+                  style={{ '--ball-color': LETTER_COLORS[currentLetter] || '#4fc3f7' }}
+                  role="img"
+                  aria-label={`ወቅታዊ ቁጥር ${currentLetter} ${currentNum}`}
+                >
+                  <span className="called-ball-inset" aria-hidden="true">
+                    <span className="called-ball-text">
+                      <span className="called-ball-letter">{currentLetter}</span>
+                      <span className="called-ball-digit">{currentNum}</span>
+                    </span>
+                  </span>
+                </div>
               </div>
+            ) : (
+              <div style={{ textAlign: 'center', color: 'var(--text-muted)', fontSize: '13px' }}>
+                ቁጥሮች ሲጠሩ ይታያሉ
+              </div>
+            )}
+
+            {/* Gold via a class, not inline: the colour needs a light-theme
+                override and inline styles can't carry one. */}
+            <div className="watch-notice" style={{ textAlign: 'center', fontWeight: 600, lineHeight: 1.45 }}>
+              <small>በተመልካች ሀኔታ ላይ ነወት ይሄ ዙር እስኪያልቅ ይጠብቁ</small>
             </div>
-          ))}
+          </div>
         </div>
       )}
     </div>
