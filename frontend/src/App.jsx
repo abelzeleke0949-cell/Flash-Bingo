@@ -198,19 +198,20 @@ function App() {
     };
 
     const handleNumberCalled = ({ number, drawnNumbers }) => {
+      // Play sound IMMEDIATELY before state update to minimize delay
+      if (soundEnabled && number) {
+        speakNumber(number).catch(err => {
+          console.warn('TTS failed:', err.message);
+        });
+      }
+
+      // Then update state
       setGameState(prev => {
         if (!prev) return prev;
         const next = { ...prev, drawnNumbers };
         gameStateRef.current = next;
         return next;
       });
-
-      // Speak the number in Amharic if sound is enabled
-      if (soundEnabled && number) {
-        speakNumber(number).catch(err => {
-          console.warn('TTS failed:', err.message);
-        });
-      }
     };
 
     const handleGameEnded = ({ winners }) => {

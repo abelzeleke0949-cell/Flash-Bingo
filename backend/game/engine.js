@@ -379,10 +379,16 @@ class GameEngine extends EventEmitter {
             completedLines.push('diag2');
         }
 
+        // Check 4 corners and count it as a line for 30/50/100 birr rooms
+        const hasFourCorners = grid[0] && grid[4] && grid[20] && grid[24];
+        if (hasFourCorners) {
+            completedLines.push('corners');
+        }
+
         // Stake-specific win conditions:
-        // 10 birr: 1 line OR 4 corners
-        // 30 birr: 2 lines OR 4 corners
-        // 50/100 birr: 3 lines (any combination)
+        // 10 birr: 1 line OR 4 corners (standalone)
+        // 30 birr: 2 lines (4 corners counts as 1 line, need 1 more)
+        // 50/100 birr: 3 lines (4 corners counts as 1 line, need 2 more)
         
         // extraLinesRequired is an anti-stalling penalty: it goes up by 1 each
         // time a player lets a completed line's claim window lapse without
@@ -390,12 +396,6 @@ class GameEngine extends EventEmitter {
         const requiredLines = (this.stake === 10 ? 1 : this.stake === 30 ? 2 : 3) + extraLinesRequired;
 
         if (completedLines.length >= requiredLines) {
-            return true;
-        }
-
-        // 10 and 30 birr: also allow 4 corners as a win — but not once a missed
-        // claim has raised the requirement, or corners would bypass the penalty
-        if (this.cornersCountAsWin && extraLinesRequired === 0 && grid[0] && grid[4] && grid[20] && grid[24]) {
             return true;
         }
 
