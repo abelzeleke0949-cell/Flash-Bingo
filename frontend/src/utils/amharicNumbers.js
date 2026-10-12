@@ -58,8 +58,12 @@ const ALL_NUMBERS = [
   ...Array.from({ length: 15 }, (_, i) => `O${i + 61}`),
 ];
 
+// The recordings are .m4a today; the others stay as fallbacks in case files
+// are swapped for a different format later.
+const VOICE_FORMATS = ['m4a', 'wav', 'mp3', 'ogg'];
+
 let audioCtx = null;
-const decodedVoices = new Map();
+const decodedVoices = new Map(); // bingoNumber → { buffer, offset }
 let preloadStarted = false;
 
 function getAudioContext() {
@@ -90,18 +94,41 @@ export function preloadNumberSounds() {
   if (!ctx) return;
 
   ALL_NUMBERS.forEach(num => {
-    fetch(`/sounds/numbers/${num}.wav`)
-      .then(res => (res.ok ? res.arrayBuffer() : Promise.reject(new Error(res.status))))
-      .then(buf => new Promise((ok, fail) => ctx.decodeAudioData(buf, ok, fail)))
-      .then(decoded => decodedVoices.set(num, decoded))
+    loadVoice(ctx, num, 0)
+      .then(decoded => decodedVoices.set(num, { buffer: decoded, offset: speechStart(decoded) }))
       .catch(() => { /* falls back to the normal player for this number */ });
   });
 }
 
+function loadVoice(ctx, num, formatIndex) {
+  if (formatIndex >= VOICE_FORMATS.length) return Promise.reject(new Error('not found'));
+  return fetch(`/sounds/numbers/${num}.${VOICE_FORMATS[formatIndex]}`)
+    .then(res => (res.ok ? res.arrayBuffer() : Promise.reject(new Error(res.status))))
+    .then(buf => new Promise((ok, fail) => ctx.decodeAudioData(buf, ok, fail)))
+    .catch(() => loadVoice(ctx, num, formatIndex + 1));
+}
+
+// Recordings often begin with a short stretch of silence, which makes the
+// voice trail behind the number on screen. Find where the speech actually
+// starts so playback can skip straight to it.
+function speechStart(buffer) {
+  const threshold = 0.02;
+  const lead = Math.floor(buffer.sampleRate * 0.01); // keep 10ms so the first syllable isn't clipped
+  let first = buffer.length;
+  for (let c = 0; c < buffer.numberOfChannels; c++) {
+    const data = buffer.getChannelData(c);
+    for (let i = 0; i < first; i++) {
+      if (Math.abs(data[i]) > threshold) { first = i; break; }
+    }
+  }
+  if (first >= buffer.length) return 0;
+  return Math.max(0, first - lead) / buffer.sampleRate;
+}
+
 function playDecoded(bingoNumber, volume) {
   const ctx = audioCtx;
-  const buffer = decodedVoices.get(bingoNumber);
-  if (!ctx || !buffer) return null;
+  const voice = decodedVoices.get(bingoNumber);
+  if (!ctx || !voice) return null;
   if (ctx.state === 'suspended') ctx.resume().catch(() => {});
   if (ctx.state === 'closed') return null;
 
@@ -109,10 +136,10 @@ function playDecoded(bingoNumber, volume) {
     const source = ctx.createBufferSource();
     const gain = ctx.createGain();
     gain.gain.value = volume;
-    source.buffer = buffer;
+    source.buffer = voice.buffer;
     source.connect(gain).connect(ctx.destination);
     source.onended = () => resolve();
-    source.start(0);
+    source.start(0, voice.offset);
   });
 }
 
@@ -139,7 +166,7 @@ export function speakNumber(bingoNumber, volume = 0.8) {
     }
 
     // Try multiple formats in order of preference
-    const formats = ['wav', 'm4a', 'mp3', 'ogg'];
+    const formats = VOICE_FORMATS;
     let audio = null;
     let currentFormatIndex = 0;
 
