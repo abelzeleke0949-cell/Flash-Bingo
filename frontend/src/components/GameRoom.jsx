@@ -11,6 +11,29 @@ const hapticImpact = (style) => {
   try { window.Telegram?.WebApp?.HapticFeedback?.impactOccurred(style); } catch { /* noop */ }
 };
 
+// Small version of the called-number pool ball, for the recent-numbers strips
+function MiniBall({ number, size }) {
+  const { letter, num } = parseNumber(number);
+  return (
+    <div
+      className="called-ball is-mini"
+      style={{ '--ball-color': LETTER_COLORS[letter] || '#4fc3f7', '--ball-size': size }}
+      role="img"
+      aria-label={`${letter} ${num}`}
+    >
+      <span className="called-ball-inset" aria-hidden="true">
+        <span className="called-ball-text">
+          <span className="called-ball-letter">{letter}</span>
+          <span className="called-ball-digit">{num}</span>
+        </span>
+      </span>
+    </div>
+  );
+}
+
+// How many past numbers the watch-mode strip shows (2 rows of 4)
+const WATCH_RECENT_COUNT = 8;
+
 export default function GameRoom({ gameState, isPlay, myCards, onMarkNumber, onClaimBingo, onClose, user, roomStake, onRefund, autoPlay, onToggleAutoPlay }) {
   // All 75 bingo numbers grouped by letter for the watch-mode reference display
   const allBingoColumns = useMemo(() => ({
@@ -83,8 +106,9 @@ export default function GameRoom({ gameState, isPlay, myCards, onMarkNumber, onC
   // parseNumber(null) safely yields { letter: '', num: null }.
   const { letter: currentLetter, num: currentNum } = parseNumber(currentNumber);
 
-  // All drawn numbers reversed so most recent is first
-  const allCalledReversed = [...drawnNumbers].reverse();
+  // Earlier calls, most recent first. The current number is left out because
+  // the big ball right above already shows it.
+  const previousCalls = drawnNumbers.slice(0, -1).reverse();
 
   const isWaiting = gameState.state === 'COUNTDOWN' || gameState.status === 'waiting';
   const hasCards = myCards && myCards.length > 0;
@@ -157,7 +181,7 @@ export default function GameRoom({ gameState, isPlay, myCards, onMarkNumber, onC
               where the card grid below needs the extra room to fit on screen
               without scrolling — that's what actually keeps cards from
               appearing to drift down mid-game. */}
-          {isPlay && allCalledReversed.length > 0 && (
+          {isPlay && previousCalls.length > 0 && (
             <div>
               <div style={{ fontSize: isMultiCard ? '10px' : '12px', color: 'var(--text-muted)', textAlign: 'center', marginBottom: '4px' }}>
                 የተጠሩ ቁጥሮች ({drawnNumbers.length})
@@ -168,24 +192,12 @@ export default function GameRoom({ gameState, isPlay, myCards, onMarkNumber, onC
                 gap: isMultiCard ? '4px' : '6px',
                 justifyContent: 'center',
                 padding: '4px',
-                maxHeight: isMultiCard ? '54px' : '110px',
+                maxHeight: isMultiCard ? '64px' : '122px',
                 overflowY: 'auto'
               }}>
-                {allCalledReversed.map((n, i) => {
-                  const { letter, num } = parseNumber(n);
-                  const isCurrent = i === 0;
-                  return (
-                    <div key={i} className={`called-number-bubble ${isCurrent ? 'is-current' : ''}`} style={{
-                      padding: isMultiCard ? '2px 6px' : '3px 8px',
-                      fontWeight: '800',
-                      fontSize: isMultiCard ? (isCurrent ? '13px' : '11px') : (isCurrent ? '16px' : '13px'),
-                      transition: 'all 0.2s'
-                    }}>
-                      <span className="called-number-letter">{letter}</span>
-                      <span className="called-number-digit">{num}</span>
-                    </div>
-                  );
-                })}
+                {previousCalls.map(n => (
+                  <MiniBall key={n} number={n} size={isMultiCard ? '26px' : '32px'} />
+                ))}
               </div>
             </div>
           )}
@@ -402,6 +414,14 @@ export default function GameRoom({ gameState, isPlay, myCards, onMarkNumber, onC
             ) : (
               <div style={{ textAlign: 'center', color: 'var(--text-muted)', fontSize: '13px' }}>
                 ቁጥሮች ሲጠሩ ይታያሉ
+              </div>
+            )}
+
+            {previousCalls.length > 0 && (
+              <div style={{ display: 'flex', flexWrap: 'wrap', gap: '4px', justifyContent: 'center' }}>
+                {previousCalls.slice(0, WATCH_RECENT_COUNT).map(n => (
+                  <MiniBall key={n} number={n} size="26px" />
+                ))}
               </div>
             )}
 

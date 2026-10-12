@@ -1247,6 +1247,25 @@ body {
   .called-ball { animation: none; }
 }
 
+/* Mini ball for the recent-numbers strips (play + watch). --ball-size comes
+   from JSX. No drop-in animation: only the big current ball bounces, and a
+   whole strip re-bouncing on every call would be noise. The inset and text
+   take a bigger share of the ball so the number stays readable this small. */
+.called-ball.is-mini {
+  animation: none;
+  box-shadow: 0 2px 4px rgba(0, 0, 0, 0.4);
+}
+
+.called-ball.is-mini .called-ball-inset {
+  width: calc(var(--ball-size) * 0.76);
+  height: calc(var(--ball-size) * 0.76);
+  box-shadow: none;
+}
+
+.called-ball.is-mini .called-ball-text { letter-spacing: -0.3px; gap: 0; }
+.called-ball.is-mini .called-ball-letter { font-size: max(6px, calc(var(--ball-size) * 0.22)); }
+.called-ball.is-mini .called-ball-digit  { font-size: max(9px, calc(var(--ball-size) * 0.34)); }
+
 /* Visually hidden live region. Out of flow, so it adds nothing to the flex
    column in .live-numbers-area. */
 .called-ball-live {
