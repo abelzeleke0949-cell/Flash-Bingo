@@ -1,6 +1,7 @@
 import { useState, useEffect, useCallback, useMemo } from 'react';
 import { getAuthHeaders } from '../utils/auth';
 import { parseNumber } from '../utils/bingoFormat';
+import WinPatternViewer from './WinPatternViewer';
 
 // Letter color map
 const LETTER_COLORS = { B: '#4fc3f7', I: '#81c784', N: '#ffb74d', G: '#ba68c8', O: '#e57373' };
@@ -412,6 +413,8 @@ export default function GameRoom({ gameState, isPlay, myCards, onMarkNumber, onC
           </div>
         </div>
       )}
+
+      {!isPlay && <WinPatternViewer roomStake={roomStake} />}
     </div>
   );
 }

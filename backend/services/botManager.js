@@ -322,12 +322,28 @@ class BotManager {
             ? MIN_MULTI_CARDS + Math.floor(Math.random() * (MAX_BOT_CARDS - MIN_MULTI_CARDS + 1))
             : 1;
         
-        const cardIds = pickFreeCardIds(cardRangeForStake(stake), cardCount, game.cards.map(c => c.cardId));
+        // Skip cards already bought AND cards a player has selected but not yet
+        // paid for (those only live in the engine's softLocks, not the game doc).
+        const takenIds = [...game.cards.map(c => c.cardId), ...engine.softLocks.keys()];
+        const cardIds = pickFreeCardIds(cardRangeForStake(stake), cardCount, takenIds);
         if (cardIds.length === 0) {
             console.warn(`[BotManager] ${stake} birr room is full (${cardRangeForStake(stake)} cards) — bot ${botId} sits this round out`);
             return;
         }
 
+        // Hold the picked cards (same tick as the pick, so nothing can slip in
+        // between) while the robot pays, so a player can't select one mid-purchase.
+        for (const cardId of cardIds) engine.softLocks.set(cardId, { userId: botId, timeout: null });
+        try {
+            await this.purchaseBotCards(stake, engine, gameId, botId, config, seededSet, game, cardIds);
+        } finally {
+            for (const cardId of cardIds) {
+                if (engine.softLocks.get(cardId)?.userId === botId) engine.softLocks.delete(cardId);
+            }
+        }
+    }
+
+    async purchaseBotCards(stake, engine, gameId, botId, config, seededSet, game, cardIds) {
         const totalCost = game.stakePerCard * cardIds.length;
 
         let bot = await User.findOne({ telegramId: botId });

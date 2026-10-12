@@ -1366,3 +1366,88 @@ body {
   from { transform: translateX(-50%) translateY(-20px); opacity: 0; }
   to { transform: translateX(-50%) translateY(0); opacity: 1; }
 }
+
+/* Watch mode: eye button (bottom-right) that toggles a floating mini card
+   cycling through every winning shape. Floats over the board, so the 75
+   numbers and the called ball stay visible behind it. */
+.win-pattern-toggle {
+  position: fixed;
+  right: 16px;
+  bottom: 16px;
+  z-index: 7000;
+  width: 48px;
+  height: 48px;
+  border-radius: 50%;
+  border: 1px solid var(--glass-border);
+  background: var(--popup-bg);
+  font-size: 22px;
+  line-height: 1;
+  cursor: pointer;
+  touch-action: manipulation;
+  box-shadow: 0 6px 18px rgba(0, 0, 0, 0.35);
+}
+
+.win-pattern-card {
+  position: fixed;
+  right: 16px;
+  bottom: 74px;
+  z-index: 7000;
+  width: min(170px, 48vw);
+  padding: 8px;
+  background: var(--popup-bg);
+  border: 1px solid var(--glass-border);
+  border-radius: 12px;
+  box-shadow: 0 10px 30px rgba(0, 0, 0, 0.35);
+  animation: previewIn 0.15s ease;
+}
+
+.win-pattern-header,
+.win-pattern-grid {
+  display: grid;
+  grid-template-columns: repeat(5, 1fr);
+  gap: 3px;
+}
+
+.win-pattern-header {
+  margin-bottom: 3px;
+  text-align: center;
+  font-weight: 900;
+  font-size: 12px;
+  color: var(--primary-color);
+}
+
+.win-pattern-cell {
+  aspect-ratio: 1;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: 4px;
+  font-size: 11px;
+  color: var(--text-muted);
+  background: var(--card-cell-bg);
+  border: 1px solid var(--glass-border);
+  transition: background 0.35s ease, border-color 0.35s ease, color 0.35s ease;
+}
+
+.win-pattern-cell.is-lit {
+  background: linear-gradient(135deg, #00c8ff, #0057ff);
+  border-color: transparent;
+  color: #ffffff;
+}
+
+[data-theme="light"] .win-pattern-cell.is-lit {
+  background: #16a34a;
+}
+
+.win-pattern-label {
+  margin-top: 6px;
+  text-align: center;
+  font-weight: 700;
+  font-size: 13px;
+  color: var(--text-color);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .win-pattern-card { animation: none; }
+  .win-pattern-cell { transition: none; }
+}
