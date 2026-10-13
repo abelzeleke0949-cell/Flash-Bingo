@@ -1386,38 +1386,15 @@ body {
   to { transform: translateX(-50%) translateY(0); opacity: 1; }
 }
 
-/* Watch mode: eye button (bottom-right) that toggles a floating mini card
-   cycling through every winning shape. Floats over the board, so the 75
-   numbers and the called ball stay visible behind it. */
-.win-pattern-toggle {
-  position: fixed;
-  right: 16px;
-  bottom: 16px;
-  z-index: 7000;
-  width: 48px;
-  height: 48px;
-  border-radius: 50%;
-  border: 1px solid var(--glass-border);
-  background: var(--popup-bg);
-  font-size: 22px;
-  line-height: 1;
-  cursor: pointer;
-  touch-action: manipulation;
-  box-shadow: 0 6px 18px rgba(0, 0, 0, 0.35);
-}
-
+/* Watch mode: mini card in the right-hand column, always on, cycling
+   through every winning shape. */
 .win-pattern-card {
-  position: fixed;
-  right: 16px;
-  bottom: 74px;
-  z-index: 7000;
-  width: min(170px, 48vw);
-  padding: 8px;
+  width: 100%;
+  max-width: 150px;
+  padding: 6px;
   background: var(--popup-bg);
   border: 1px solid var(--glass-border);
-  border-radius: 12px;
-  box-shadow: 0 10px 30px rgba(0, 0, 0, 0.35);
-  animation: previewIn 0.15s ease;
+  border-radius: 10px;
 }
 
 .win-pattern-header,
@@ -1467,6 +1444,5 @@ body {
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .win-pattern-card { animation: none; }
   .win-pattern-cell { transition: none; }
 }

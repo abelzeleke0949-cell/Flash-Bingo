@@ -59,6 +59,43 @@ function getRandom(arr, n) {
     return getSeededRandom(arr, n, Math.random);
 }
 
+// Random call order for all 75 numbers in which the same letter is never
+// called twice in a row (players read runs like O74, O69, O63 as broken).
+// Which number comes out of each letter is still fully random.
+function scatteredCallOrder() {
+    const groups = {};
+    for (const letter in BINGO_NUMBERS) {
+        groups[letter] = getRandom(BINGO_NUMBERS[letter], BINGO_NUMBERS[letter].length).map(n => `${letter}${n}`);
+    }
+
+    const order = [];
+    let last = null;
+    for (;;) {
+        const letters = Object.keys(groups).filter(l => groups[l].length > 0);
+        if (letters.length === 0) break;
+        const remaining = letters.reduce((sum, l) => sum + groups[l].length, 0);
+
+        let choices = letters.filter(l => l !== last);
+        if (choices.length === 0) choices = letters; // only that letter is left — unavoidable
+        // A letter holding more than half of what's left has to go now, or it
+        // would be forced back-to-back near the end.
+        const crowded = choices.find(l => groups[l].length * 2 > remaining);
+        if (crowded) choices = [crowded];
+
+        // Pick a letter weighted by how many of its numbers are left
+        let r = Math.random() * choices.reduce((sum, l) => sum + groups[l].length, 0);
+        let pick = choices[choices.length - 1];
+        for (const l of choices) {
+            r -= groups[l].length;
+            if (r < 0) { pick = l; break; }
+        }
+
+        order.push(groups[pick].pop());
+        last = pick;
+    }
+    return order;
+}
+
 function generateCard(ownerId, ownerName, cardId) {
     let rng = Math.random;
     let finalCardId = cardId !== undefined ? cardId.toString() : Math.random().toString(36).substring(7);
@@ -214,13 +251,9 @@ class GameEngine extends EventEmitter {
         game.status = 'active';
         game.startTime = new Date();
 
-        // Populate available numbers
-        this.availableNumbers = [];
-        for (const letter in BINGO_NUMBERS) {
-            BINGO_NUMBERS[letter].forEach(n => this.availableNumbers.push(`${letter}${n}`));
-        }
-        // Shuffle
-        this.availableNumbers = getRandom(this.availableNumbers, this.availableNumbers.length);
+        // Populate available numbers. Reversed because callNextNumber() pops
+        // from the end, so the first number in the order is called first.
+        this.availableNumbers = scatteredCallOrder().reverse();
 
         await game.save();
 

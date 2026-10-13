@@ -11,10 +11,9 @@ const CORNERS_PATTERN = { label: '4 ማዕዘኖች', cells: [0, 4, 20, 24] };
 
 const STEP_MS = 1000;
 
-// Watch-mode helper: an eye button that opens a small floating card cycling
-// through every winning shape, so spectators learn what counts as a BINGO.
+// Watch-mode helper: a small card cycling through every winning shape, so
+// spectators learn what counts as a BINGO.
 export default function WinPatternViewer({ roomStake }) {
-  const [open, setOpen] = useState(false);
   const [step, setStep] = useState(0);
 
   // The 4 corners only win in the 10 and 30 birr rooms — keep in step with
@@ -25,42 +24,26 @@ export default function WinPatternViewer({ roomStake }) {
   );
 
   useEffect(() => {
-    if (!open) return;
-    setStep(0);
     const t = setInterval(() => setStep(s => (s + 1) % patterns.length), STEP_MS);
     return () => clearInterval(t);
-  }, [open, patterns.length]);
+  }, [patterns.length]);
 
   const current = patterns[step % patterns.length];
   const lit = new Set(current.cells);
 
   return (
-    <>
-      {open && (
-        <div className="win-pattern-card" role="img" aria-label={`የማሸነፊያ መስመር: ${current.label}`}>
-          <div className="win-pattern-header">
-            {['B', 'I', 'N', 'G', 'O'].map(l => <div key={l}>{l}</div>)}
+    <div className="win-pattern-card" role="img" aria-label={`የማሸነፊያ መስመር: ${current.label}`}>
+      <div className="win-pattern-header">
+        {['B', 'I', 'N', 'G', 'O'].map(l => <div key={l}>{l}</div>)}
+      </div>
+      <div className="win-pattern-grid">
+        {Array.from({ length: 25 }, (_, i) => (
+          <div key={i} className={`win-pattern-cell ${lit.has(i) ? 'is-lit' : ''}`}>
+            {i === 12 ? '★' : ''}
           </div>
-          <div className="win-pattern-grid">
-            {Array.from({ length: 25 }, (_, i) => (
-              <div key={i} className={`win-pattern-cell ${lit.has(i) ? 'is-lit' : ''}`}>
-                {i === 12 ? '★' : ''}
-              </div>
-            ))}
-          </div>
-          <div className="win-pattern-label">{current.label}</div>
-        </div>
-      )}
-      <button
-        type="button"
-        className="win-pattern-toggle"
-        onClick={() => setOpen(o => !o)}
-        aria-pressed={open}
-        aria-label={open ? 'Hide winning patterns' : 'Show winning patterns'}
-        title={open ? 'Hide winning patterns' : 'Show winning patterns'}
-      >
-        {open ? '🙈' : '👁️'}
-      </button>
-    </>
+        ))}
+      </div>
+      <div className="win-pattern-label">{current.label}</div>
+    </div>
   );
 }

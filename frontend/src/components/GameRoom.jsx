@@ -425,6 +425,8 @@ export default function GameRoom({ gameState, isPlay, myCards, onMarkNumber, onC
               </div>
             )}
 
+            <WinPatternViewer roomStake={roomStake} />
+
             {/* Gold via a class, not inline: the colour needs a light-theme
                 override and inline styles can't carry one. */}
             <div className="watch-notice" style={{ textAlign: 'center', fontWeight: 600, lineHeight: 1.45 }}>
@@ -433,8 +435,6 @@ export default function GameRoom({ gameState, isPlay, myCards, onMarkNumber, onC
           </div>
         </div>
       )}
-
-      {!isPlay && <WinPatternViewer roomStake={roomStake} />}
     </div>
   );
 }
