@@ -609,6 +609,7 @@ function App() {
           onToggleAutoPlay={toggleAutoPlay}
           onClaimBingo={claimBingo}
           onClose={() => setView('selectCards')}
+          onBackToRooms={handleBackToRooms}
           onRefund={(newBalance) => {
             setUser(prev => prev ? { ...prev, balance: newBalance } : prev);
             setMyCards([]);

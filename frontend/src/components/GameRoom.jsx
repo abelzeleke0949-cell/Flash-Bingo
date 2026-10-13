@@ -34,7 +34,7 @@ function MiniBall({ number, size }) {
 // How many past numbers the watch-mode strip shows (2 rows of 4)
 const WATCH_RECENT_COUNT = 8;
 
-export default function GameRoom({ gameState, isPlay, myCards, onMarkNumber, onClaimBingo, onClose, user, roomStake, onRefund, autoPlay, onToggleAutoPlay }) {
+export default function GameRoom({ gameState, isPlay, myCards, onMarkNumber, onClaimBingo, onClose, onBackToRooms, user, roomStake, onRefund, autoPlay, onToggleAutoPlay }) {
   // All 75 bingo numbers grouped by letter for the watch-mode reference display
   const allBingoColumns = useMemo(() => ({
     B: Array.from({ length: 15 }, (_, i) => `B${i + 1}`),
@@ -122,6 +122,17 @@ export default function GameRoom({ gameState, isPlay, myCards, onMarkNumber, onC
     <div className="game-room" style={!isPlay ? { display: 'flex', flexDirection: 'column', height: 'calc(100vh - 80px)', gap: 0 } : undefined}>
       {/* Top bar */}
       <div className="top-bar-info" style={{ flexWrap: 'wrap', alignItems: 'center', justifyContent: 'flex-start', gap: '6px 14px', marginBottom: 8 }}>
+        {/* Spectators hold no cards, so they can leave any time */}
+        {!isPlay && onBackToRooms && (
+          <button
+            type="button"
+            className="btn back-btn"
+            onClick={onBackToRooms}
+            style={{ padding: '6px 12px', fontSize: '14px' }}
+          >
+            ← ተመለስ
+          </button>
+        )}
         <span>ተጫዋቾች: {gameState.playersCount}</span>
         <span>ደራሽ: {gameState.totalStake} ብር</span>
         {isPlay && hasCards && onToggleAutoPlay && (
