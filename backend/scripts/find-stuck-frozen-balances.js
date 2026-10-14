@@ -43,7 +43,7 @@ async function main() {
         // 'approved' already had it deducted (paid out) and
         // 'rejected'/'cancelled' already had it unfrozen back to balance.
         const [agg] = await Withdrawal.aggregate([
-            { $match: { telegramId: user.telegramId, status: 'pending' } },
+            { $match: { telegramId: user.telegramId, status: 'pending', source: { $ne: 'agent' } } },
             { $group: { _id: null, total: { $sum: '$amount' } } }
         ]);
         const accountedFor = agg ? agg.total : 0;

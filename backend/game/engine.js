@@ -2,6 +2,7 @@ const { EventEmitter } = require('events');
 const Game = require('../models/Game');
 const User = require('../models/User');
 const { addBalance, creditWin } = require('../services/walletService');
+const { payRoundCommissions } = require('../services/agentService');
 
 // Short window after the first valid bingo during which simultaneous
 // claims can still join; afterwards the pot is split equally among them
@@ -272,6 +273,11 @@ class GameEngine extends EventEmitter {
             }
         };
         this.timer = setTimeout(callLoop, NUMBER_CALL_INTERVAL_MS);
+
+        // Agent commission is earned once the round has really started. Not
+        // awaited, and payRoundCommissions never throws, so a payout problem
+        // can't delay or break the round.
+        payRoundCommissions(this.currentGameId);
     }
 
     async callNextNumber() {

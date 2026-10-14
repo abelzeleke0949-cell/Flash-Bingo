@@ -20,8 +20,15 @@ const userSchema = new mongoose.Schema({
     // percentage of the payout here (see WIN_WITHDRAWABLE_PERCENT), so players
     // can cash out a share of what they win without needing a real deposit.
     withdrawableWinnings: { type: Number, default: 0 },
-    referredBy: { type: String }, // Telegram ID of referrer
-    referralCount: { type: Number, default: 0 },
+    // Telegram ID of the inviter. Set only when the user is first created
+    // (main bot /start payload), never overwritten afterwards.
+    referredBy: { type: String },
+    referralCount: { type: Number, default: 0 }, // invitees who completed registration
+    // Agent revenue-share program (see services/agentService.js). Agents are
+    // ordinary players who opted in via the agent bot. agentBalance is their
+    // commission wallet, kept separate from the game balance above.
+    isAgent: { type: Boolean, default: false },
+    agentBalance: { type: Number, default: 0 },
     rewardsClaimedCount: { type: Number, default: 0 },
     registeredAt: { type: Date, default: Date.now },
     // Robot player flag. Bots are ordinary User docs (synthetic telegramId,

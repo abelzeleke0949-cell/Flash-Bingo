@@ -3,6 +3,7 @@ const User = require('../models/User');
 const Transaction = require('../models/Transaction');
 const Withdrawal = require('../models/Withdrawal');
 const walletService = require('../services/walletService');
+const { COMMISSION_RATE } = require('../services/agentService');
 const bot = new Telegraf(process.env.BOT_TOKEN || process.env.TELEGRAM_BOT_TOKEN);
 
 // Admin Telegram chat id — withdrawal requests & processing events are
@@ -10,6 +11,8 @@ const bot = new Telegraf(process.env.BOT_TOKEN || process.env.TELEGRAM_BOT_TOKEN
 const ADMIN_TELEGRAM_ID = process.env.ADMIN_TELEGRAM_ID || '653440963';
 
 const round2 = (n) => Math.round(n * 100) / 100;
+
+const WELCOME_BONUS = 8; // birr credited once, when a player first shares their phone
 
 // Register the "/" command list so every action stays reachable even if the
 // custom reply keyboard below (sendMainMenu) gets hidden by the Telegram
@@ -26,6 +29,7 @@ bot.telegram.setMyCommands([
     { command: 'invite', description: '👥 ጓደኛ ጋብዝ / Invite friends' },
     { command: 'how_to_play', description: '📖 እንዴት እንደሚጫወት / How to play' },
     { command: 'update_username', description: '✏️ ስም ቀይር / Update username' },
+    { command: 'agent', description: '💼 እንደ ኤጀንት ይስሩ / Work as Agent' },
     { command: 'help', description: '❓ እርዳታ / Help' }
 ]).catch(err => console.warn('Failed to set bot commands:', err.message));
 
@@ -46,7 +50,7 @@ async function sendMainMenu(ctx, user) {
         ['Transfer 🔄', 'Balance 💳'],
         ['History 📜', 'Invite 👥'],
         ['How to Play 📖', 'Update Username ✏️'],
-        ['Help ❓']
+        ['Help ❓', 'Work as Agent 💼']
     ];
 
     await ctx.reply(
@@ -62,10 +66,14 @@ bot.hears(/^\/start|Start 🚀/i, async (ctx) => {
     const username = ctx.from.username || ctx.from.first_name || "Unknown";
     let existingUser = await User.findOne({ telegramId });
 
+    // Invite link payload = the inviter's telegramId. Only a brand-new user
+    // gets referredBy, only for a real (non-robot) inviter, and never their
+    // own id — it's set once here and never overwritten.
     const referrerId = ctx.message.text.split(' ')[1];
-    if (referrerId && referrerId !== telegramId && !existingUser) {
-        existingUser = new User({ telegramId, username, referredBy: referrerId, balance: 0 });
-        await existingUser.save().catch(() => {});
+    if (referrerId && referrerId !== telegramId && !existingUser && /^\d+$/.test(referrerId)
+        && await User.exists({ telegramId: referrerId, isBot: { $ne: true } })) {
+        existingUser = await User.create({ telegramId, username, referredBy: referrerId, balance: 0 })
+            .catch(() => User.findOne({ telegramId })); // lost a race with a concurrent /start
     }
 
     if (!existingUser || !existingUser.phoneNumber) {
@@ -87,38 +95,52 @@ bot.hears(/^\/start|Start 🚀/i, async (ctx) => {
 // Handle contact sharing
 bot.on('contact', async (ctx) => {
     const telegramId = ctx.from.id.toString();
-    const phoneNumber = ctx.message.contact.phone_number;
+    const contact = ctx.message.contact;
 
-    let user = await User.findOne({ telegramId });
-    const isNewRegistration = !user || !user.phoneNumber;
+    // Only the player's OWN contact counts. Telegram also lets a user forward
+    // anyone's contact card, and deposits are matched to players by phone
+    // number, so accepting someone else's number would route their deposits here.
+    if (String(contact.user_id) !== telegramId) {
+        return ctx.reply("❌ እባክዎ የራስዎን ስልክ ቁጥር በ \"📱 ስልክ ቁጥር ያጋሩ\" ቁልፍ ያጋሩ። (Please share your own number with the button.)");
+    }
+    const phoneNumber = contact.phone_number;
 
+    // Make sure the user doc exists (no money involved yet). Two concurrent
+    // upserts can collide on the unique telegramId — the loser is harmless.
+    await User.updateOne(
+        { telegramId },
+        { $setOnInsert: { telegramId, username: ctx.from.username || ctx.from.first_name || "Unknown", balance: 0 } },
+        { upsert: true }
+    ).catch(err => { if (err.code !== 11000) throw err; });
+
+    // Registration = the single atomic update that gives a phone number to a
+    // user who has none, together with the welcome bonus. Two contact
+    // messages arriving at once can't both match, so the bonus is paid once.
+    let user = await User.findOneAndUpdate(
+        { telegramId, $or: [{ phoneNumber: { $exists: false } }, { phoneNumber: null }, { phoneNumber: '' }] },
+        { $set: { phoneNumber }, $inc: { balance: WELCOME_BONUS } },
+        { returnDocument: 'after' }
+    );
+    const isNewRegistration = !!user;
     if (!user) {
-        user = new User({
-            telegramId,
-            username: ctx.from.username || ctx.from.first_name || "Unknown",
-            phoneNumber,
-            balance: 8
-        });
-    } else {
-        user.phoneNumber = phoneNumber;
-        if (isNewRegistration) {
-            user.balance = (user.balance || 0) + 8;
-            if (user.referredBy) {
-                const referrer = await User.findOne({ telegramId: user.referredBy });
-                if (referrer) {
-                    referrer.referralCount = (referrer.referralCount || 0) + 1;
-                    await referrer.save();
-                    try {
-                        await bot.telegram.sendMessage(
-                            referrer.telegramId,
-                            `⚡ Light Bingo: የተጋበዘ ጓደኛዎ ተመዝግቧል! አጠቃላይ የተጋበዙ ሰዎች ብዛት: ${referrer.referralCount} ሆነዋል።\n\nበየ 10 ሰው 10 ብር ሽልማት ያገኛሉ! ለመመልከት /invite ይበሉ።`
-                        );
-                    } catch (err) {}
-                }
-            }
+        user = await User.findOneAndUpdate({ telegramId }, { $set: { phoneNumber } }, { returnDocument: 'after' });
+    }
+
+    if (isNewRegistration && user.referredBy) {
+        const referrer = await User.findOneAndUpdate(
+            { telegramId: user.referredBy },
+            { $inc: { referralCount: 1 } },
+            { returnDocument: 'after' }
+        );
+        if (referrer) {
+            try {
+                await bot.telegram.sendMessage(
+                    referrer.telegramId,
+                    `⚡ Light Bingo: የተጋበዘ ጓደኛዎ ተመዝግቧል! አጠቃላይ የተጋበዙ ሰዎች ብዛት: ${referrer.referralCount} ሆነዋል።\n\nበየ 10 ሰው 10 ብር ሽልማት ያገኛሉ! ለመመልከት /invite ይበሉ።`
+                );
+            } catch (err) {}
         }
     }
-    await user.save();
 
     if (isNewRegistration) {
         await ctx.reply(`⚡ Light Bingo ምዝገባው ተጠናቋል! 🎉 8 ብር የእንኳን ደህና መጡ ሽልማት አግኝተዋል። አጠቃላይ ሂሳብ: ${user.balance} ብር።`);
@@ -223,7 +245,7 @@ bot.on('text', async (ctx, next) => {
     const text = ctx.message.text.trim();
     
     // Cancel withdrawal state if they click a main menu button or send a command
-    const reservedWords = ['play', 'deposit', 'withdraw', 'balance', 'history', 'invite', 'how', 'update', 'help', 'start'];
+    const reservedWords = ['play', 'deposit', 'withdraw', 'balance', 'history', 'invite', 'how', 'update', 'help', 'start', 'work'];
     if (text.startsWith('/') || reservedWords.some(word => text.toLowerCase().startsWith(word))) {
         withdrawalState.delete(telegramId);
         return next();
@@ -335,7 +357,7 @@ bot.on('text', async (ctx, next) => {
     }
 
     const text = ctx.message.text.trim();
-    const reservedWords = ['play', 'deposit', 'withdraw', 'balance', 'history', 'invite', 'how', 'update', 'help', 'start'];
+    const reservedWords = ['play', 'deposit', 'withdraw', 'balance', 'history', 'invite', 'how', 'update', 'help', 'start', 'work'];
     if (text.startsWith('/') || reservedWords.some(word => text.toLowerCase().startsWith(word))) {
         cbeLinkState.delete(telegramId);
         return next();
@@ -360,24 +382,18 @@ bot.action(/^cancel_wd_(.+)$/, async (ctx) => {
     const withdrawalId = ctx.match[1];
     const telegramId = ctx.from.id.toString();
 
-    const withdrawal = await Withdrawal.findOne({ _id: withdrawalId, telegramId });
-    if (!withdrawal) {
-        return ctx.answerCbQuery("ጥያቄው አልተገኘም።", { show_alert: true });
-    }
-    if (withdrawal.status !== 'pending') {
+    const walletResult = await walletService.resolvePlayerWithdrawal(withdrawalId, 'cancel', {
+        telegramId,
+        comment: 'Cancelled by player'
+    }).catch(err => ({ success: false, error: err.message }));
+    if (walletResult.error === 'NOT_PENDING') {
         return ctx.answerCbQuery("ይህ ጥያቄ ቀደም ብሎ ተስተናግዷል፣ መሰረዝ አይቻልም።", { show_alert: true });
     }
-
-    const walletResult = await walletService.unfreezeBalance(telegramId, withdrawal.amount);
     if (!walletResult.success) {
-        console.error(`[Cancel WD] unfreezeBalance failed for ${telegramId}, withdrawal ${withdrawal._id}, amount ${withdrawal.amount}: ${walletResult.error}`);
+        console.error(`[Cancel WD] cancel failed for ${telegramId}, withdrawal ${withdrawalId}: ${walletResult.error}`);
         return ctx.answerCbQuery("መሰረዝ አልተቻለም። እባክዎ ደጋግመው ይሞክሩ ወይም ድጋፍ ያግኙ።", { show_alert: true });
     }
-
-    withdrawal.status = 'cancelled';
-    withdrawal.adminComment = 'Cancelled by player';
-    withdrawal.processedAt = new Date();
-    await withdrawal.save();
+    const withdrawal = walletResult.withdrawal;
 
     notifyAdmin(`↩️ #WD-${withdrawal._id} በተጠቃሚው ተሰርዟል (CANCELLED BY PLAYER) — ${withdrawal.amount} ብር ወደ ${withdrawal.telegramId} ተመልሷል`);
 
@@ -410,7 +426,7 @@ bot.hears(/^\/balance|Balance 💳/i, async (ctx) => {
 bot.hears(/^\/history|History 📜/i, async (ctx) => {
     const telegramId = ctx.from.id.toString();
     const txns = await Transaction.find({ claimedBy: telegramId }).sort({ claimedAt: -1 }).limit(10);
-    const withdrawals = await Withdrawal.find({ telegramId }).sort({ createdAt: -1 }).limit(5);
+    const withdrawals = await Withdrawal.find({ telegramId, source: { $ne: 'agent' } }).sort({ createdAt: -1 }).limit(5);
 
     let report = "";
     if (txns.length === 0 && withdrawals.length === 0) {
@@ -579,6 +595,21 @@ bot.hears(/^\/help|Help ❓/i, async (ctx) => {
         `👉 ቴሌግራም (Telegram): @LightBingoSupport\n` +
         `👉 ስልክ ቁጥር (Phone Support): 0973047204`;
     await ctx.reply(helpText);
+});
+
+// Agent program lives in its own bot (bot/agentBot.js) — point players there.
+// Lazy require: agentBot.js requires this module.
+bot.hears(/^\/agent|Work as Agent 💼/i, async (ctx) => {
+    const agentBotUsername = await require('./agentBot').getAgentBotUsername();
+    if (!agentBotUsername) {
+        return ctx.reply("⚠️ የኤጀንት ፕሮግራሙ ለጊዜው አይገኝም። (The agent program is not available right now.)");
+    }
+    await ctx.reply(
+        `💼 Light Bingo ኤጀንት ይሁኑ! (Work as an Agent)\n\n` +
+        `ጓደኞችዎን በግል ሊንክዎ ይጋብዙ፤ የጋበዙት ሰው በሚጫወተው እያንዳንዱ ዙር ከካርድ ዋጋው ${Math.round(COMMISSION_RATE * 100)}% ኮሚሽን ያገኛሉ። (Invite friends with your link and earn ${Math.round(COMMISSION_RATE * 100)}% of their card spend every round they play.)\n\n` +
+        `ለመቀላቀል ከታች ያለውን ቁልፍ ይጫኑ። (Tap the button below to join.)`,
+        Markup.inlineKeyboard([Markup.button.url('💼 ኤጀንት ቦት ክፈት (Open Agent Bot)', `https://t.me/${agentBotUsername}`)])
+    );
 });
 
 // Global Error Handler to prevent the bot from crashing

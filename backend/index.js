@@ -20,6 +20,8 @@ const path = require('path');
 const crypto = require('crypto');
 
 const bot = require('./bot/index');
+const { agentBot } = require('./bot/agentBot');
+const agentService = require('./services/agentService');
 const { GameEngine, generateCard } = require('./game/engine');
 const User = require('./models/User');
 const Game = require('./models/Game');
@@ -116,6 +118,15 @@ bot.launch()
     .then(() => console.log('✅ Telegram bot launched!'))
     .catch(err => console.error('❌ Telegram bot launch failed:', err.message));
 
+// Agent program bot — optional, only runs when AGENT_BOT_TOKEN is set
+if (agentBot) {
+    agentBot.launch()
+        .then(() => console.log('✅ Agent bot launched!'))
+        .catch(err => console.error('❌ Agent bot launch failed:', err.message));
+} else {
+    console.warn('⚠️ AGENT_BOT_TOKEN not set — agent bot disabled');
+}
+
 // Graceful shutdown
 const gracefulShutdown = async (signal) => {
     console.log(`\n🛑 ${signal} received. Shutting down gracefully...`);
@@ -125,8 +136,9 @@ const gracefulShutdown = async (signal) => {
         console.log('✅ HTTP server closed');
     });
     
-    // Stop bot
+    // Stop bots
     bot.stop(signal);
+    if (agentBot) agentBot.stop(signal);
     
     // Close MongoDB connection
     await mongoose.connection.close();
@@ -633,6 +645,53 @@ app.post('/api/buy-cards', requireTelegramAuth, financialLimiter, async (req, re
     }
 
     res.json({ success: true, cards: newCards, balance: user.balance });
+});
+
+// ============================================
+// AGENT API (for an agent web panel)
+// ============================================
+// Same service functions as the agent bot. Telegram initData proves who the
+// caller is; an agent can only read or act on their own record.
+const requireSelf = (req, res, next) => {
+    if (String(req.user?.telegramId) !== String(req.params.telegramId)) {
+        return res.status(403).json({ error: 'You can only access your own agent account' });
+    }
+    next();
+};
+
+app.get('/api/agent/:telegramId/stats', requireTelegramAuth, requireSelf, async (req, res) => {
+    try {
+        const stats = await agentService.getAgentStats(req.params.telegramId);
+        if (!stats || !stats.isAgent) return res.status(404).json({ error: 'Not an agent' });
+        res.json(stats);
+    } catch (err) {
+        res.status(500).json({ error: 'Failed to load agent stats' });
+    }
+});
+
+app.post('/api/agent/:telegramId/withdraw', requireTelegramAuth, requireSelf, financialLimiter, async (req, res) => {
+    try {
+        const { amount, accountDetail } = req.body || {};
+        const result = await agentService.requestAgentWithdrawal({
+            telegramId: req.params.telegramId,
+            amount,
+            accountDetail,
+            username: req.user.username
+        });
+        if (!result.success) {
+            const status = result.error === 'FAILED' ? 500 : 400;
+            return res.status(status).json({ error: result.error, minimum: agentService.AGENT_MIN_WITHDRAWAL });
+        }
+        const w = result.withdrawal;
+        bot.notifyAdmin(
+            `🚨 አዲስ የኤጀንት ገንዘብ ማውጫ ጥያቄ! (New AGENT Withdrawal Request)\n\n` +
+            `🆔 ID: ${w.telegramId}\n💰 መጠን: ${w.amount} ብር\n📱 ዘዴ: ${w.method}\n📍 አድራሻ: ${w.accountDetail}\n\n` +
+            `⏳ ለማፅደቅ / ለመታገድ ወደ Admin Dashboard ይግቡ\n#WD-${w._id}`
+        );
+        res.json({ success: true, withdrawal: w, agentBalance: result.agentBalance });
+    } catch (err) {
+        res.status(500).json({ error: 'Withdrawal request failed' });
+    }
 });
 
 // Session restore: after a mini-app reload the client has lost its room and

@@ -11,6 +11,8 @@ const BotName = require('../models/BotName');
 const { syncBotPool } = require('../services/botManager');
 const bot = require('../bot/index');
 const walletService = require('../services/walletService');
+const agentService = require('../services/agentService');
+const { notifyAgent } = require('../bot/agentBot');
 
 // Kept in sync with the hardcoded STAKES list in index.js — there's no
 // DB-driven room config in this app, so bot settings are still keyed by
@@ -238,29 +240,36 @@ router.get('/withdrawals', async (req, res) => {
     }
 });
 
-// Approve withdrawal - deduct from FROZEN balance (already locked)
+// Approve / reject a withdrawal. Player requests had their amount frozen
+// (approve pays out frozenBalance, reject unfreezes it); agent requests
+// already left agentBalance (approve moves nothing, reject refunds it).
+// Both services flip the status out of 'pending' atomically first, so a
+// double click can only act once.
+const WITHDRAWAL_NOT_PENDING = 'Request not found or already processed';
+
 router.post('/withdrawals/:id/approve', async (req, res) => {
     try {
-        const withdrawal = await Withdrawal.findById(req.params.id);
-        if (!withdrawal) {
-            return res.status(404).json({ error: 'Withdrawal request not found' });
-        }
-        if (withdrawal.status !== 'pending') {
-            return res.status(400).json({ error: 'Request is already processed' });
+        const existing = await Withdrawal.findById(req.params.id).select('source').lean();
+        if (!existing) return res.status(404).json({ error: 'Withdrawal request not found' });
+
+        if (existing.source === 'agent') {
+            const result = await agentService.resolveAgentWithdrawal(req.params.id, 'approve');
+            if (!result.success) return res.status(400).json({ error: WITHDRAWAL_NOT_PENDING });
+            const w = result.withdrawal;
+            notifyAgent(w.telegramId, `✅ የኤጀንት ማውጫ ጥያቄዎ ፀድቋል! (Your agent withdrawal was approved.)\n💰 ${w.amount} ብር → ${w.accountDetail}\n👛 የኤጀንት ሂሳብ (Agent balance): ${result.agentBalance} ብር`);
+            bot.notifyAdmin(`✅ #WD-${w._id} ተፅድቋል (APPROVED, AGENT) — ${w.amount} ብር → ${w.accountDetail}`);
+            return res.json({ success: true, withdrawal: w, agentBalance: result.agentBalance });
         }
 
-        // Deduct from frozen balance (funds were already frozen on request)
-        const result = await walletService.deductFrozenBalance(withdrawal.telegramId, withdrawal.amount);
-        
+        const result = await walletService.resolvePlayerWithdrawal(req.params.id, 'approve');
         if (!result.success) {
-            return res.status(400).json({ 
-                error: `Frozen balance issue: ${result.error}. Funds may have already been used.` 
+            return res.status(400).json({
+                error: result.error === 'NOT_PENDING'
+                    ? WITHDRAWAL_NOT_PENDING
+                    : `Frozen balance issue: ${result.error}. Funds may have already been used.`
             });
         }
-
-        withdrawal.status = 'approved';
-        withdrawal.processedAt = new Date();
-        await withdrawal.save();
+        const withdrawal = result.withdrawal;
 
         // Send Telegram alert
         try {
@@ -281,32 +290,42 @@ router.post('/withdrawals/:id/approve', async (req, res) => {
     }
 });
 
-// Reject withdrawal - unfreeze funds back to balance
 router.post('/withdrawals/:id/reject', async (req, res) => {
     try {
-        const { reason } = req.body;
-        const withdrawal = await Withdrawal.findById(req.params.id);
-        
-        if (!withdrawal) {
-            return res.status(404).json({ error: 'Withdrawal request not found' });
-        }
-        if (withdrawal.status !== 'pending') {
-            return res.status(400).json({ error: 'Request is already processed' });
+        const comment = req.body?.reason || 'Declined by Admin';
+        const existing = await Withdrawal.findById(req.params.id).select('source').lean();
+        if (!existing) return res.status(404).json({ error: 'Withdrawal request not found' });
+
+        if (existing.source === 'agent') {
+            const result = await agentService.resolveAgentWithdrawal(req.params.id, 'reject', { comment });
+            if (!result.success) {
+                return res.status(400).json({
+                    error: result.error === 'NOT_PENDING'
+                        ? WITHDRAWAL_NOT_PENDING
+                        : 'Refund to the agent wallet failed. Request left pending, try again.'
+                });
+            }
+            const w = result.withdrawal;
+            notifyAgent(w.telegramId, `❌ የኤጀንት ማውጫ ጥያቄዎ (${w.amount} ብር) ውድቅ ተደርጓል። (Your agent withdrawal was rejected.)\nምክንያት (Reason): ${comment}\n\n👛 ገንዘቡ ወደ ኤጀንት ሂሳብዎ ተመልሷል (Returned to your agent balance): ${result.agentBalance} ብር`);
+            bot.notifyAdmin(`❌ #WD-${w._id} ውድቅ ተደርጓል (REJECTED, AGENT) — ${w.amount} ብር ወደ ${w.telegramId} የኤጀንት ሂሳብ ተመልሷል`);
+            return res.json({ success: true, withdrawal: w, agentBalance: result.agentBalance });
         }
 
-        // Refund frozen balance back to available balance
-        const result = await walletService.unfreezeBalance(withdrawal.telegramId, withdrawal.amount);
-
-        withdrawal.status = 'rejected';
-        withdrawal.adminComment = reason || 'Declined by Admin';
-        withdrawal.processedAt = new Date();
-        await withdrawal.save();
+        const result = await walletService.resolvePlayerWithdrawal(req.params.id, 'reject', { comment });
+        if (!result.success) {
+            return res.status(400).json({
+                error: result.error === 'NOT_PENDING'
+                    ? WITHDRAWAL_NOT_PENDING
+                    : `Could not return the frozen funds: ${result.error}. Request left pending.`
+            });
+        }
+        const withdrawal = result.withdrawal;
 
         // Send Telegram alert
         try {
             await bot.telegram.sendMessage(
                 withdrawal.telegramId,
-                `❌ የገንዘብ ማውጫ ጥያቄዎ (${withdrawal.amount} ብር) በአስተዳዳሪው ውድቅ ተደርጓል።\nምክንያት: ${withdrawal.adminComment}\n\nገንዘብዎ ወደ ሂሳብዎ ተመልሷል (${result.success ? result.user.balance : 'N/A'} ብር)።`
+                `❌ የገንዘብ ማውጫ ጥያቄዎ (${withdrawal.amount} ብር) በአስተዳዳሪው ውድቅ ተደርጓል።\nምክንያት: ${withdrawal.adminComment}\n\nገንዘብዎ ወደ ሂሳብዎ ተመልሷል (${result.user.balance} ብር)።`
             );
         } catch (botErr) {
             console.warn(`Failed notifying user ${withdrawal.telegramId}:`, botErr.message);
@@ -315,7 +334,60 @@ router.post('/withdrawals/:id/reject', async (req, res) => {
         // Confirm processing to admin's Telegram
         bot.notifyAdmin(`❌ #WD-${withdrawal._id} ውድቅ ተደርጓል (REJECTED) — ${withdrawal.amount} ብር ወደ ${withdrawal.telegramId} ተመልሷል`);
 
-        res.json({ success: true, withdrawal, userBalance: result.user?.balance });
+        res.json({ success: true, withdrawal, userBalance: result.user.balance });
+    } catch (err) {
+        res.status(500).json({ error: err.message });
+    }
+});
+
+// ============================================
+// AGENTS & AFFILIATES
+// ============================================
+router.get('/agents', async (req, res) => {
+    try {
+        res.json({ agents: await agentService.listAgents() });
+    } catch (err) {
+        res.status(500).json({ error: err.message });
+    }
+});
+
+// Adjust an agent wallet by +/- delta, with a reason. Never below zero.
+router.post('/agents/:telegramId/adjust', async (req, res) => {
+    try {
+        const { delta, reason } = req.body || {};
+        if (!reason || !String(reason).trim()) return res.status(400).json({ error: 'A reason is required' });
+        const result = await agentService.adjustAgentBalance(req.params.telegramId, delta);
+        if (!result.success) {
+            const error = {
+                INVALID_AMOUNT: 'Enter a non-zero amount',
+                NOT_FOUND: 'User not found',
+                INSUFFICIENT: 'Deduction would take the agent balance below zero'
+            }[result.error] || result.error;
+            return res.status(400).json({ error });
+        }
+        const amount = Math.round(Number(delta) * 100) / 100;
+        const balance = Math.round(result.user.agentBalance * 100) / 100;
+        console.log(`[Admin] Agent ${req.params.telegramId} balance adjusted by ${amount}. Reason: ${reason}`);
+        notifyAgent(
+            req.params.telegramId,
+            `${amount > 0 ? '➕' : '➖'} የኤጀንት ሂሳብዎ በአስተዳዳሪ ተስተካክሏል። (Your agent balance was adjusted by the admin.)\n💰 ${amount > 0 ? '+' : ''}${amount} ብር\nምክንያት (Reason): ${reason}\n👛 የኤጀንት ሂሳብ (Agent balance): ${balance} ብር`
+        );
+        res.json({ success: true, agentBalance: balance });
+    } catch (err) {
+        res.status(500).json({ error: err.message });
+    }
+});
+
+// Revoke agent status. The agent balance is kept.
+router.post('/agents/:telegramId/revoke', async (req, res) => {
+    try {
+        const user = await agentService.revokeAgent(req.params.telegramId);
+        if (!user) return res.status(404).json({ error: 'Agent not found' });
+        notifyAgent(
+            user.telegramId,
+            `⚠️ የኤጀንትነት ሁኔታዎ በአስተዳዳሪ ተሰርዟል። (Your agent status was revoked by the admin.)\nከእንግዲህ አዲስ ኮሚሽን አያገኙም። (You will not earn new commission.)\n👛 ያለዎት የኤጀንት ሂሳብ (${Math.round((user.agentBalance || 0) * 100) / 100} ብር) አልተነካም። (Your existing agent balance is kept.)`
+        );
+        res.json({ success: true });
     } catch (err) {
         res.status(500).json({ error: err.message });
     }
@@ -491,9 +563,13 @@ router.get('/profit-report', async (req, res) => {
             .limit(Math.min(parseInt(limit) || 100, 500))
             .select('startTime stakePerCard totalStake cards winners');
 
+        // Agent commission comes out of the house cut, so profit is net of it
+        const agentByGame = await agentService.commissionByGame(finishedGames.map(g => g._id));
+
         const games = finishedGames.map(g => {
             const revenue = g.totalStake || 0;
             const payout = round2((g.winners || []).reduce((s, w) => s + (w.amount || 0), 0));
+            const agentCommission = agentByGame.get(String(g._id)) || 0;
             return {
                 _id: g._id,
                 startTime: g.startTime,
@@ -502,7 +578,8 @@ router.get('/profit-report', async (req, res) => {
                 players: new Set((g.cards || []).map(c => c.ownerId)).size,
                 revenue: round2(revenue),
                 payout,
-                profit: round2(revenue - payout),
+                agentCommission,
+                profit: round2(revenue - payout - agentCommission),
                 hasWinner: (g.winners || []).length > 0,
                 winners: (g.winners || []).map(w => ({ name: w.name || 'Unknown', amount: w.amount }))
             };
@@ -548,12 +625,21 @@ router.get('/profit-report', async (req, res) => {
             }}
         ]);
 
+        // Agent commission is paid when a round starts, so these totals also
+        // include rounds still in play (a few birr at most) — close enough
+        // for a report, and exact once those rounds finish.
+        const [agentTotal, agentToday] = await Promise.all([
+            agentService.totalCommission(),
+            agentService.totalCommission(startOfDay)
+        ]);
+
         res.json({
             games,
             summary: {
                 totalRevenue: round2(summary?.totalRevenue || 0),
                 totalPayout: round2(summary?.totalPayout || 0),
-                totalProfit: round2((summary?.totalRevenue || 0) - (summary?.totalPayout || 0)),
+                agentCommission: agentTotal,
+                totalProfit: round2((summary?.totalRevenue || 0) - (summary?.totalPayout || 0) - agentTotal),
                 commission: round2((summary?.decidedRevenue || 0) - (summary?.totalPayout || 0)),
                 unclaimedPots: round2((summary?.totalRevenue || 0) - (summary?.decidedRevenue || 0)),
                 gamesCount: summary?.gamesCount || 0,
@@ -562,7 +648,8 @@ router.get('/profit-report', async (req, res) => {
             today: {
                 revenue: round2(today?.revenue || 0),
                 payout: round2(today?.payout || 0),
-                profit: round2((today?.revenue || 0) - (today?.payout || 0)),
+                agentCommission: agentToday,
+                profit: round2((today?.revenue || 0) - (today?.payout || 0) - agentToday),
                 commission: round2((today?.decidedRevenue || 0) - (today?.payout || 0)),
                 unclaimedPots: round2((today?.revenue || 0) - (today?.decidedRevenue || 0)),
                 gamesCount: today?.gamesCount || 0

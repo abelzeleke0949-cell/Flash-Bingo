@@ -244,7 +244,8 @@ async function getWithdrawableAmount(telegramId) {
     if (!user) return { balance: 0, realWallet: 0, bonusBalance: 0 };
 
     const [activeWithdrawals] = await Withdrawal.aggregate([
-        { $match: { telegramId: String(telegramId), status: { $in: ['pending', 'approved'] } } },
+        // Agent-wallet withdrawals don't touch the game balance — leave them out
+        { $match: { telegramId: String(telegramId), status: { $in: ['pending', 'approved'] }, source: { $ne: 'agent' } } },
         { $group: { _id: null, total: { $sum: '$amount' } } }
     ]);
     const alreadyWithdrawn = activeWithdrawals ? activeWithdrawals.total : 0;
@@ -442,6 +443,52 @@ async function adjustBalance(telegramId, delta) {
     return { success: true, user };
 }
 
+const PLAYER_WITHDRAWAL_STATUS = { approve: 'approved', reject: 'rejected', cancel: 'cancelled' };
+
+/**
+ * Approve / reject / cancel a pending PLAYER withdrawal. The status leaves
+ * 'pending' in one atomic update before any money moves, so a double click
+ * (or an admin approve racing a player cancel) can only act once. If the
+ * money step then fails, the request goes back to 'pending' to be retried.
+ *   approve: frozenBalance is paid out (deductFrozenBalance)
+ *   reject / cancel: frozenBalance returns to balance (unfreezeBalance)
+ * @param {object} [opts] - { comment, telegramId } (telegramId restricts to that player's own request)
+ * @returns {Promise<{success: boolean, error?: string, withdrawal?, user?}>}
+ *   error: INVALID_ACTION, NOT_PENDING, or the wallet error message
+ */
+async function resolvePlayerWithdrawal(withdrawalId, action, opts = {}) {
+    const status = PLAYER_WITHDRAWAL_STATUS[action];
+    if (!status) return { success: false, error: 'INVALID_ACTION' };
+
+    const filter = { _id: withdrawalId, status: 'pending', source: { $ne: 'agent' } };
+    if (opts.telegramId) filter.telegramId = String(opts.telegramId);
+
+    const withdrawal = await Withdrawal.findOneAndUpdate(
+        filter,
+        { $set: { status, adminComment: opts.comment, processedAt: new Date() } },
+        { returnDocument: 'after' }
+    );
+    if (!withdrawal) return { success: false, error: 'NOT_PENDING' };
+
+    let result;
+    try {
+        result = status === 'approved'
+            ? await deductFrozenBalance(withdrawal.telegramId, withdrawal.amount)
+            : await unfreezeBalance(withdrawal.telegramId, withdrawal.amount);
+    } catch (err) {
+        result = { success: false, error: err.message };
+    }
+    if (!result.success) {
+        await Withdrawal.updateOne(
+            { _id: withdrawal._id, status },
+            { $set: { status: 'pending' }, $unset: { adminComment: 1, processedAt: 1 } }
+        ).catch(() => {});
+        console.error(`[Withdrawal] ${action} of ${withdrawal._id} failed, reverted to pending: ${result.error}`);
+        return { success: false, error: result.error };
+    }
+    return { success: true, withdrawal, user: result.user };
+}
+
 module.exports = {
     deductBalance,
     addBalance,
@@ -455,6 +502,7 @@ module.exports = {
     unfreezeBalance,
     deductFrozenBalance,
     adjustBalance,
+    resolvePlayerWithdrawal,
     BONUS_WITHDRAWAL_ALLOWANCE,
     WIN_WITHDRAWABLE_PERCENT
 };

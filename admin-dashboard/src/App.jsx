@@ -40,6 +40,7 @@ export default function App() {
   const [botProfitData, setBotProfitData] = useState(null);
   const [botPlayers, setBotPlayers] = useState([]);
   const [botRoomFilter, setBotRoomFilter] = useState('all');
+  const [agents, setAgents] = useState([]);
 
   // Balance modal state
   const [selectedUser, setSelectedUser] = useState(null);
@@ -285,6 +286,9 @@ export default function App() {
       } else if (tab === 'botProfit') {
         const data = await apiFetch('/bot-profit-report');
         setBotProfitData(data);
+      } else if (tab === 'agents') {
+        const data = await apiFetch('/agents');
+        setAgents(data.agents || []);
       }
     } catch (err) {
       setErrorMsg(err.message);
@@ -350,6 +354,42 @@ export default function App() {
       alert(`✅ Withdrawal request ${action}ed! Telegram notification sent to player.`);
     } catch (err) {
       alert(`❌ Error processing withdrawal: ${err.message}`);
+    }
+  };
+
+  const handleAgentAdjust = async (agent) => {
+    const raw = prompt(`Adjust agent wallet for ${agent.username || agent.telegramId} (current ${agent.agentBalance} ETB).\nEnter a positive amount to add or a negative amount to deduct:`);
+    if (raw === null) return;
+    const delta = Number(raw);
+    if (!Number.isFinite(delta) || delta === 0) {
+      alert('❌ Enter a non-zero number, e.g. 25 or -10');
+      return;
+    }
+    const reason = prompt('Reason (sent to the agent):');
+    if (reason === null) return;
+    if (!reason.trim()) {
+      alert('❌ A reason is required');
+      return;
+    }
+    try {
+      const data = await apiFetch(`/agents/${agent.telegramId}/adjust`, {
+        method: 'POST',
+        body: JSON.stringify({ delta, reason })
+      });
+      loadTabData('agents');
+      alert(`✅ Agent balance is now ${data.agentBalance} ETB. The agent was notified.`);
+    } catch (err) {
+      alert(`❌ Error: ${err.message}`);
+    }
+  };
+
+  const handleAgentRevoke = async (agent) => {
+    if (!window.confirm(`Revoke agent status for ${agent.username || agent.telegramId}? They stop earning new commission. Their ${agent.agentBalance} ETB agent balance is kept.`)) return;
+    try {
+      await apiFetch(`/agents/${agent.telegramId}/revoke`, { method: 'POST' });
+      loadTabData('agents');
+    } catch (err) {
+      alert(`❌ Error: ${err.message}`);
     }
   };
 
@@ -570,6 +610,9 @@ export default function App() {
           <div className={`nav-item ${activeTab === 'botProfit' ? 'active' : ''}`} onClick={() => handleNavClick('botProfit')}>
             <span className="nav-icon">🎲</span> Bot-Only Room Profit
           </div>
+          <div className={`nav-item ${activeTab === 'agents' ? 'active' : ''}`} onClick={() => handleNavClick('agents')}>
+            <span className="nav-icon">💼</span> Agents & Affiliates
+          </div>
           <div className={`nav-item ${activeTab === 'broadcast' ? 'active' : ''}`} onClick={() => handleNavClick('broadcast')}>
             <span className="nav-icon">📣</span> Telegram Broadcaster
           </div>
@@ -597,6 +640,7 @@ export default function App() {
               {activeTab === 'profit' && 'House Profit Report — Per Game Earnings'}
               {activeTab === 'bots' && 'Robot Players — Per-Room Settings'}
               {activeTab === 'botProfit' && 'Bot-Only Room Profit — Rounds With No Real Players'}
+              {activeTab === 'agents' && 'Agents & Affiliates — Revenue Share'}
               {activeTab === 'broadcast' && 'Community Telegram Broadcaster'}
             </h1>
             <span style={{ color: socketConnected ? 'var(--emerald)' : 'var(--text-secondary)', fontSize: '0.9rem' }}>
@@ -759,7 +803,11 @@ export default function App() {
               <tbody>
                 {withdrawals.map((w) => (
                   <tr key={w._id}>
-                    <td><strong>{w.username}</strong> <br/><code style={{ fontSize: '0.8rem', color: 'var(--text-secondary)' }}>{w.telegramId}</code></td>
+                    <td>
+                      <strong>{w.username}</strong>
+                      {w.source === 'agent' && <span className="badge badge-info" style={{ marginLeft: '6px' }}>💼 Agent</span>}
+                      <br/><code style={{ fontSize: '0.8rem', color: 'var(--text-secondary)' }}>{w.telegramId}</code>
+                    </td>
                     <td><span style={{ fontSize: '1.2rem', fontWeight: 800, color: 'var(--rose)' }}>{w.amount} ETB</span></td>
                     <td><span className="badge badge-info">{w.method}</span></td>
                     <td><code style={{ fontSize: '1rem', background: 'rgba(0,0,0,0.4)', padding: '4px 8px', borderRadius: '6px' }}>{w.accountDetail}</code></td>
@@ -767,7 +815,7 @@ export default function App() {
                       {w.status === 'pending' && <span className="badge badge-pending">⏳ Pending Review</span>}
                       {w.status === 'approved' && <span className="badge badge-success">✅ Approved</span>}
                       {w.status === 'rejected' && <span className="badge badge-danger">❌ Rejected</span>}
-                      {w.status === 'cancelled' && <span className="badge" style={{ background: 'rgba(255,255,255,0.1)', color: 'var(--text-secondary)' }}>↩️ Cancelled by Player</span>}
+                      {w.status === 'cancelled' && <span className="badge" style={{ background: 'rgba(255,255,255,0.1)', color: 'var(--text-secondary)' }}>↩️ Cancelled by {w.source === 'agent' ? 'Agent' : 'Player'}</span>}
                     </td>
                     <td style={{ fontSize: '0.85rem', color: 'var(--text-secondary)' }}>{new Date(w.createdAt).toLocaleString()}</td>
                     <td>
@@ -777,7 +825,7 @@ export default function App() {
                           <button className="btn-danger" onClick={() => handleWithdrawalAction(w._id, 'reject')}>❌ Reject</button>
                         </div>
                       ) : w.status === 'cancelled' ? (
-                        <span style={{ color: 'var(--text-muted)', fontSize: '0.85rem' }}>Player cancelled it themselves — no action needed</span>
+                        <span style={{ color: 'var(--text-muted)', fontSize: '0.85rem' }}>{w.source === 'agent' ? 'Agent' : 'Player'} cancelled it themselves — no action needed</span>
                       ) : (
                         <span style={{ color: 'var(--text-muted)', fontSize: '0.85rem' }}>Processed on {new Date(w.processedAt || w.createdAt).toLocaleDateString()}</span>
                       )}
@@ -951,6 +999,11 @@ export default function App() {
                 </div>
                 <div className="kpi-subtext">From {profitData.today?.gamesCount || 0} games finished today</div>
               </div>
+              <div className="glass-panel kpi-card">
+                <div className="kpi-label">💼 Agent Commission Today</div>
+                <div className="kpi-value">{(profitData.today?.agentCommission || 0).toLocaleString()} ETB</div>
+                <div className="kpi-subtext">All time: {(profitData.summary?.agentCommission || 0).toLocaleString()} ETB · already taken out of profit</div>
+              </div>
             </div>
 
             <h2 style={{ marginBottom: '16px' }}>📊 Per-Game Breakdown (Newest First)</h2>
@@ -966,6 +1019,7 @@ export default function App() {
                     <th>Revenue In</th>
                     <th>Winners</th>
                     <th>Payout Out</th>
+                    <th>Agent Cut</th>
                     <th>House Profit</th>
                     <th>Margin</th>
                   </tr>
@@ -1004,6 +1058,9 @@ export default function App() {
                           )}
                         </td>
                         <td style={{ color: 'var(--rose)', fontWeight: 700 }}>-{g.payout} ETB</td>
+                        <td style={{ color: g.agentCommission ? 'var(--rose)' : 'var(--text-muted)' }}>
+                          {g.agentCommission ? `-${g.agentCommission} ETB` : '—'}
+                        </td>
                         <td>
                           <span className="badge badge-success" style={{ fontSize: '1rem', padding: '5px 10px' }}>
                             +{g.profit} ETB
@@ -1018,7 +1075,7 @@ export default function App() {
                     );
                   })}
                   {(!profitData.games || profitData.games.length === 0) && (
-                    <tr><td colSpan="10" style={{ textAlign: 'center', padding: '32px', color: 'var(--text-muted)' }}>No finished games yet — profit will appear here after the first round completes.</td></tr>
+                    <tr><td colSpan="11" style={{ textAlign: 'center', padding: '32px', color: 'var(--text-muted)' }}>No finished games yet — profit will appear here after the first round completes.</td></tr>
                   )}
                 </tbody>
               </table>
@@ -1264,6 +1321,57 @@ export default function App() {
                   ))}
                   {(!botProfitData.games || botProfitData.games.length === 0) && (
                     <tr><td colSpan="7" style={{ textAlign: 'center', padding: '32px', color: 'var(--text-muted)' }}>No bot-only rounds have finished yet.</td></tr>
+                  )}
+                </tbody>
+              </table>
+            </div>
+          </div>
+        )}
+
+        {/* TAB 6d: AGENTS & AFFILIATES */}
+        {activeTab === 'agents' && (
+          <div>
+            <p style={{ color: 'var(--text-secondary)', marginBottom: '16px' }}>
+              Agents earn 5% of their invited players' card spend each round, paid from the house cut.
+              Agent withdrawals appear in the Withdrawals Queue with a 💼 Agent label.
+            </p>
+            <div className="glass-panel table-container">
+              <table className="data-table">
+                <thead>
+                  <tr>
+                    <th>Agent (ID)</th>
+                    <th>Status</th>
+                    <th>Invited Players</th>
+                    <th>Agent Balance</th>
+                    <th>Lifetime Commission</th>
+                    <th>Actions</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {agents.map((a) => (
+                    <tr key={a.telegramId}>
+                      <td>
+                        <strong>{a.username || 'Unknown'}</strong>
+                        <br/><code style={{ fontSize: '0.8rem', color: 'var(--text-secondary)' }}>{a.telegramId}</code>
+                      </td>
+                      <td>
+                        {a.isAgent
+                          ? <span className="badge badge-success">Active</span>
+                          : <span className="badge" style={{ background: 'rgba(255,255,255,0.1)', color: 'var(--text-secondary)' }}>Revoked</span>}
+                      </td>
+                      <td>{a.inviteeCount}</td>
+                      <td><strong style={{ color: 'var(--emerald)' }}>{a.agentBalance} ETB</strong></td>
+                      <td>{a.lifetimeCommission} ETB</td>
+                      <td>
+                        <div style={{ display: 'flex', gap: '8px' }}>
+                          <button className="btn-ghost" onClick={() => handleAgentAdjust(a)}>± Adjust</button>
+                          {a.isAgent && <button className="btn-danger" onClick={() => handleAgentRevoke(a)}>Revoke</button>}
+                        </div>
+                      </td>
+                    </tr>
+                  ))}
+                  {agents.length === 0 && (
+                    <tr><td colSpan="6" style={{ textAlign: 'center', padding: '32px', color: 'var(--text-muted)' }}>No agents yet. Players join through the agent bot.</td></tr>
                   )}
                 </tbody>
               </table>
