@@ -1,10 +1,16 @@
 // Client-side copy of the server's win rule (backend/game/engine.js
-// fullCheckWin), used only by auto-play to know when to press BINGO.
-// The server still validates every claim.
-//   10 birr: 1 line or the 4 corners
-//   30 birr: 2 lines or the 4 corners
+// fullCheckWin), used by auto-play to know when to press BINGO and by the
+// watch-mode pattern card. The server still validates every claim.
+//   10 birr: 1 line
+//   30 birr: 2 lines
 //   50 / 100 birr: 3 lines
-// Keep the corner rooms in step with GameEngine's cornersCountAsWin getter.
+// A line is any row, column or diagonal, and the 4 corners count as one
+// line in every room.
+export function linesRequired(stake) {
+  const s = Number(stake);
+  return s === 10 ? 1 : s === 30 ? 2 : 3;
+}
+
 export function hasBingo(cardNumbers, markedNumbers, stake) {
   const marked = new Set(markedNumbers);
   const grid = cardNumbers.map(n => marked.has(n));
@@ -16,9 +22,7 @@ export function hasBingo(cardNumbers, markedNumbers, stake) {
   }
   if ([0, 6, 12, 18, 24].every(i => grid[i])) lines++;
   if ([4, 8, 12, 16, 20].every(i => grid[i])) lines++;
+  if ([0, 4, 20, 24].every(i => grid[i])) lines++;
 
-  const required = stake === 10 ? 1 : stake === 30 ? 2 : 3;
-  if (lines >= required) return true;
-  const cornersCountAsWin = stake === 10 || stake === 30;
-  return cornersCountAsWin && grid[0] && grid[4] && grid[20] && grid[24];
+  return lines >= linesRequired(stake);
 }
