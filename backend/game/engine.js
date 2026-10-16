@@ -159,9 +159,13 @@ function generateCard(ownerId, ownerName, cardId) {
 
 // Every room sells cards 1..TOTAL_CARDS
 const TOTAL_CARDS = 500;
-// After a card wins, players can't pick that card number in that room for
-// this many rounds — a robot holds and plays it instead (see
-// BotManager.holdLockedCards), so it looks and pays like any taken card
+// Card cooldown: a card number that wins REPEAT_WINS_TO_LOCK times within
+// REPEAT_WIN_WINDOW_ROUNDS rounds in a room is locked there for the next
+// CARD_COOLDOWN_ROUNDS rounds. Players can't pick it — a robot holds and
+// plays it instead (see BotManager.holdLockedCards), so it looks and pays
+// like any taken card. When the lock ends its win history starts fresh.
+const REPEAT_WINS_TO_LOCK = 2;
+const REPEAT_WIN_WINDOW_ROUNDS = 20;
 const CARD_COOLDOWN_ROUNDS = 5;
 
 // The one accepted spelling of a card number: a whole number 1..TOTAL_CARDS
@@ -231,8 +235,8 @@ class GameEngine extends EventEmitter {
         this.startCountdown();
     }
 
-    // Load which card numbers are still in their post-win cooldown. A card
-    // that won in round R is locked for rounds R+1..R+CARD_COOLDOWN_ROUNDS
+    // Load which card numbers are still in their cooldown. A card locked in
+    // round R stays locked for rounds R+1..R+CARD_COOLDOWN_ROUNDS
     // (unlockRound = R + CARD_COOLDOWN_ROUNDS; the upcoming round is
     // this.round + 1). A failure here only means no locks this round.
     async loadCardLocks() {
@@ -247,20 +251,33 @@ class GameEngine extends EventEmitter {
         }
     }
 
-    // Lock each winning card number for the next CARD_COOLDOWN_ROUNDS rounds.
-    // Never throws — the round is already settled.
-    async lockWinningCards(winners) {
-        const unlockRound = this.round + CARD_COOLDOWN_ROUNDS;
+    // Record this round's winning cards. A card that has now won
+    // REPEAT_WINS_TO_LOCK times within REPEAT_WIN_WINDOW_ROUNDS rounds is
+    // locked for the next CARD_COOLDOWN_ROUNDS rounds, and its win history
+    // starts fresh. Never throws — the round is already settled.
+    async recordCardWins(winners) {
+        const round = this.round;
         for (const cardId of new Set((winners || []).map(w => w.cardId).filter(Boolean))) {
             try {
-                await CardLock.updateOne(
-                    { stake: this.stake, cardId },
-                    { $set: { unlockRound } },
-                    { upsert: true }
-                );
-                this.lockedCards.add(cardId);
+                const record = await CardLock.findOne({ stake: this.stake, cardId }).lean();
+                // A win while the card is locked (its robot won) doesn't count:
+                // the history starts fresh once the lock ends
+                if (record && round <= (record.unlockRound || 0)) continue;
+
+                const wins = [...(record?.winRounds || []), round]
+                    .filter(r => round - r <= REPEAT_WIN_WINDOW_ROUNDS);
+                const update = wins.length >= REPEAT_WINS_TO_LOCK
+                    ? { winRounds: [], unlockRound: round + CARD_COOLDOWN_ROUNDS }
+                    : { winRounds: wins };
+
+                // Only this room's engine writes its records, one card at a time
+                await CardLock.updateOne({ stake: this.stake, cardId }, { $set: update }, { upsert: true });
+                if (update.unlockRound) {
+                    this.lockedCards.add(cardId);
+                    console.log(`[CardLock] Card ${cardId} won ${wins.length}x in ${REPEAT_WIN_WINDOW_ROUNDS} rounds in room ${this.stake} — locked for ${CARD_COOLDOWN_ROUNDS} rounds`);
+                }
             } catch (err) {
-                console.error(`[CardLock] Failed to lock card ${cardId} in room ${this.stake}:`, err.message);
+                console.error(`[CardLock] Failed to record win for card ${cardId} in room ${this.stake}:`, err.message);
             }
         }
     }
@@ -767,7 +784,7 @@ class GameEngine extends EventEmitter {
         await this.creditWinners();
         await this.emitResults();
         this.emit('gameEnded', { gameId: game._id });
-        await this.lockWinningCards(game.winners);
+        await this.recordCardWins(game.winners);
 
         // Brief pause so the winner announcement is visible, then start the next round
         setTimeout(() => {
@@ -985,4 +1002,4 @@ class GameEngine extends EventEmitter {
     }
 }
 
-module.exports = { GameEngine, generateCard, ensureWaitingGame, normalizeCardId, scatteredCallOrder, TOTAL_CARDS, CARD_COOLDOWN_ROUNDS };
+module.exports = { GameEngine, generateCard, ensureWaitingGame, normalizeCardId, scatteredCallOrder, TOTAL_CARDS, CARD_COOLDOWN_ROUNDS, REPEAT_WINS_TO_LOCK, REPEAT_WIN_WINDOW_ROUNDS };

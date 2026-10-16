@@ -73,27 +73,6 @@ function randomDelayMs(minMs, maxMs) {
     return minMs + Math.floor(Math.random() * (maxMs - minMs));
 }
 
-// Whether robots may join this room right now, read fresh from the saved
-// settings. Robot purchases are scheduled up to ~40s ahead, so each one
-// checks this again instead of trusting the settings from when it was queued.
-async function robotsAllowed(stake) {
-    const config = await BotRoomConfig.findOne({ stake }).lean();
-    return !!(config && config.enabled && config.botCount > 0);
-}
-
-// Robots switched off (or set to 0) for a room: take every robot out of the
-// round that is still counting down, refunding their stake. A round that has
-// already started is left alone — its pot is already in play.
-async function pullRobotsFromWaitingRound(engine) {
-    if (!engine || !engine.currentGameId || engine.state !== 'COUNTDOWN') return 0;
-    const game = await Game.findById(engine.currentGameId).select('status cards.ownerId').lean();
-    if (!game || game.status !== 'waiting') return 0;
-    const robotIds = [...new Set(game.cards.map(c => c.ownerId).filter(id => id.startsWith('bot_')))];
-    for (const id of robotIds) await engine.removeBotCard(id);
-    if (robotIds.length > 0) console.log(`[BotManager] Robots off in ${engine.stake} birr room — removed ${robotIds.length} robot(s) from the waiting round`);
-    return robotIds.length;
-}
-
 const normName = (n) => String(n || '').trim().toLowerCase();
 
 // Pool changes (naming, creating, trimming) run one at a time. Two rooms
@@ -179,19 +158,18 @@ function ensureBotPool(stake, targetCount) {
     });
 }
 
-// Makes a room's robot accounts match its saved settings right away: exactly
-// the configured count (same floor as the round logic), all uniquely named.
-// Extra robots are removed, but never one holding a card in a round that has
-// already started. For a disabled room (or count 0) the robot accounts are
-// kept, but every robot leaves the round that is still counting down.
+// Makes a room's robot accounts match its saved settings: exactly the
+// configured count (same floor as the round logic), all uniquely named.
+// Extra accounts are removed, but never one holding a card in the current
+// round. The current round itself is never changed — new settings (including
+// 0 or off) apply from the next round (see BotManager.roundConfig).
 function syncBotPool(stake, engine) {
     return withPoolLock(async () => {
         await dedupeBotNamesUnlocked();
 
         const config = await BotRoomConfig.findOne({ stake });
         if (!config || !config.enabled || config.botCount <= 0) {
-            const pulled = await pullRobotsFromWaitingRound(engine);
-            return { created: 0, removed: 0, pulled };
+            return { created: 0, removed: 0 };
         }
 
         const target = Math.max(config.botCount, MIN_BOTS_PER_ROUND);
@@ -202,19 +180,15 @@ function syncBotPool(stake, engine) {
         let removed = 0;
         let excess = bots.length - target;
         if (excess > 0) {
+            // Robots in the current round (counting down or playing) finish it
             const game = engine && engine.currentGameId
-                ? await Game.findById(engine.currentGameId).select('status cards.ownerId')
+                ? await Game.findById(engine.currentGameId).select('cards.ownerId')
                 : null;
-            const started = game && game.status !== 'waiting' ? game : null;
-            const busy = new Set(started ? started.cards.map(c => c.ownerId) : []);
-            const inWaitingRound = game && game.status === 'waiting'
-                ? new Set(game.cards.map(c => c.ownerId))
-                : new Set();
+            const busy = new Set(game ? game.cards.map(c => c.ownerId) : []);
 
             for (const b of [...bots].reverse()) {
                 if (excess <= 0) break;
                 if (busy.has(b.telegramId)) continue;
-                if (inWaitingRound.has(b.telegramId)) await engine.removeBotCard(b.telegramId);
                 await User.deleteOne({ telegramId: b.telegramId });
                 excess--;
                 removed++;
@@ -235,6 +209,10 @@ class BotManager {
         // Kept per game, not per countdown, so a restart tops the set up instead
         // of drawing a fresh one over quota.
         this.multiCardByStake = new Map();
+        // stake -> { gameId, config }: the robot settings a round started
+        // with. A change made during card selection or play applies from the
+        // next round, so every decision within a round uses this copy.
+        this.roundConfigByStake = new Map();
         for (const stakeKey of Object.keys(engines)) {
             const stake = Number(stakeKey);
             this.seededByStake.set(stake, new Map());
@@ -260,14 +238,23 @@ class BotManager {
         });
     }
 
+    // The robot settings for this round: read once when the round's first
+    // countdown starts, then reused (a countdown restarted for lack of
+    // players is still the same round). Admin changes made after that wait
+    // for the next round.
+    async roundConfig(stake, gameId) {
+        const saved = this.roundConfigByStake.get(stake);
+        if (saved && saved.gameId === String(gameId)) return saved.config;
+        const config = await BotRoomConfig.findOne({ stake }).lean();
+        this.roundConfigByStake.set(stake, { gameId: String(gameId), config });
+        return config;
+    }
+
     async handleCountdownStarted(stake, engine, gameId) {
-        const config = await BotRoomConfig.findOne({ stake });
+        const config = await this.roundConfig(stake, gameId);
         if (!config || !config.enabled || config.botCount <= 0) {
-            // Robots are off here: none may sit in this round (catches any
-            // left from before the setting changed or a server restart)...
-            await pullRobotsFromWaitingRound(engine);
-            // ...and none can hold recent winning cards, so the cooldown
-            // doesn't apply this round — those cards are free to pick.
+            // No robots this round, so none can hold recent winning cards:
+            // the cooldown doesn't apply and those cards are free to pick.
             if (engine.lockedCards.size > 0) {
                 engine.lockedCards.clear();
                 engine.io.to(`room-${stake}`).emit('gameState', await engine.getGameState());
@@ -352,8 +339,6 @@ class BotManager {
         // Defensive re-checks — the round may have moved on since this was scheduled
         if (String(engine.currentGameId) !== String(gameId) || engine.state !== 'COUNTDOWN') return false;
         if (seededSet.has(botId)) return false;
-        // ...and the admin may have switched robots off (or to 0) since then
-        if (!(await robotsAllowed(stake))) return false;
 
         const game = await Game.findById(gameId);
         if (!game || game.status !== 'waiting') return false;
@@ -429,13 +414,6 @@ class BotManager {
 
         if (!updated) {
             await walletService.addBalance(botId, totalCost); // lost the race — refund and skip this round
-            return false;
-        }
-
-        // Robots switched off while this purchase was in flight: undo it
-        // (refunded) rather than leave a robot in a room set to 0
-        if (!(await robotsAllowed(stake))) {
-            await engine.removeBotCard(botId);
             return false;
         }
 
@@ -562,4 +540,4 @@ function initBotManager(io, engines) {
     return manager;
 }
 
-module.exports = { initBotManager, syncBotPool, dedupeBotNames, BotManager, pullRobotsFromWaitingRound };
+module.exports = { initBotManager, syncBotPool, dedupeBotNames, BotManager };
