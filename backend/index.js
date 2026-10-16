@@ -22,7 +22,7 @@ const crypto = require('crypto');
 const bot = require('./bot/index');
 const { agentBot } = require('./bot/agentBot');
 const agentService = require('./services/agentService');
-const { GameEngine, generateCard } = require('./game/engine');
+const { GameEngine, generateCard, normalizeCardId } = require('./game/engine');
 const User = require('./models/User');
 const Game = require('./models/Game');
 const Transaction = require('./models/Transaction');
@@ -32,8 +32,13 @@ const {
     requireTelegramAuth, 
     requireWebhookAuth, 
     requireAdminAuth,
-    verifyTelegramWebApp
+    verifyTelegramWebApp,
+    authBypassEnabled
 } = require('./middleware/auth');
+
+if (authBypassEnabled()) {
+    console.warn('⚠️ SKIP_AUTH=true — Telegram sign-in checks are OFF. Anyone can act as any player. Local testing only!');
+}
 const { 
     generalLimiter, 
     financialLimiter, 
@@ -253,8 +258,8 @@ function adminKeyMatches(candidate) {
 
 // WebSocket Authentication Middleware
 io.use((socket, next) => {
-    // In development mode or if skipping auth, bypass
-    if (process.env.NODE_ENV === 'development' || process.env.SKIP_AUTH === 'true') {
+    // Local testing only (SKIP_AUTH=true, never in production) — see authBypassEnabled()
+    if (authBypassEnabled()) {
         return next();
     }
 
@@ -338,7 +343,7 @@ io.on('connection', (socket) => {
         if (!userId) return;
         console.log(`[Socket] reserve-card request: cardNum=${cardNum}, stake=${stake}, userId=${userId}`);
         if (engines[stake]) {
-            const success = await engines[stake].reserveCard(cardNum.toString(), userId);
+            const success = await engines[stake].reserveCard(cardNum, userId); // engine validates the card number
             console.log(`[Socket] reserve-card result: ${success}`);
         }
     });
@@ -347,7 +352,7 @@ io.on('connection', (socket) => {
         const userId = socket.user?.telegramId;
         if (!userId) return;
         if (engines[stake]) {
-            await engines[stake].releaseCard(cardNum.toString(), userId);
+            await engines[stake].releaseCard(cardNum, userId);
         }
     });
 
@@ -563,16 +568,29 @@ app.post('/api/sms-webhook', webhookLimiter, requireWebhookAuth, async (req, res
 // Buy Cards - Atomic operation to prevent race conditions
 app.post('/api/buy-cards', requireTelegramAuth, financialLimiter, async (req, res) => {
     const telegramId = req.user.telegramId;
-    const { cardIds, stake } = req.body;
-    
+    const { stake } = req.body;
+
     // Validate input
-    if (!Array.isArray(cardIds) || cardIds.length < 1 || cardIds.length > 6) {
+    if (!Array.isArray(req.body.cardIds) || req.body.cardIds.length < 1 || req.body.cardIds.length > 6) {
         return res.status(400).json({ error: 'Invalid card selection (1-6 cards required)' });
     }
-    
+
+    // Every card number must be a whole number 1-500 in its one canonical
+    // spelling, with no repeats — otherwise "07" would buy a second copy of
+    // card 7 for another account. Checked before any money moves.
+    const cardIds = req.body.cardIds.map(normalizeCardId);
+    if (cardIds.some(id => id === null) || new Set(cardIds).size !== cardIds.length) {
+        return res.status(400).json({ error: 'Invalid card number' });
+    }
+
     const engine = engines[stake];
     if (!engine) {
         return res.status(400).json({ error: 'Invalid room stake' });
+    }
+
+    // Cards that won recently are in their cooldown for everyone
+    if (cardIds.some(id => engine.lockedCards.has(id))) {
+        return res.status(400).json({ error: 'Some cards are already taken by another player' });
     }
 
     const game = await Game.findById(engine.currentGameId);
@@ -632,15 +650,33 @@ app.post('/api/buy-cards', requireTelegramAuth, financialLimiter, async (req, re
     // what was actually collected, which would throw off the 20% commission
     // math. $push + $inc, gated on none of these cardIds existing yet,
     // makes this exactly as race-safe as the bot purchase path.
+    // The per-player card limit is checked in the same write ($expr), so
+    // several buy requests sent at once can't add up past it.
     const updatedGame = await Game.findOneAndUpdate(
-        { _id: game._id, status: 'waiting', 'cards.cardId': { $nin: cardIds } },
+        {
+            _id: game._id,
+            status: 'waiting',
+            'cards.cardId': { $nin: cardIds },
+            $expr: {
+                $lte: [
+                    { $size: { $filter: { input: '$cards', cond: { $eq: ['$$this.ownerId', telegramId] } } } },
+                    maxCards - cardIds.length
+                ]
+            }
+        },
         { $push: { cards: { $each: newCards } }, $inc: { totalStake: totalCost } },
         { returnDocument: 'after' }
     );
 
     if (!updatedGame) {
-        // Lost the race for one of these cards (or the game moved on) — refund
+        // Lost the race for one of these cards, hit the card limit through a
+        // parallel request, or the game moved on — refund
         await walletService.addBalance(telegramId, totalCost);
+        const current = await Game.findById(game._id).select('cards.ownerId').lean();
+        const ownedNow = current ? current.cards.filter(c => c.ownerId === telegramId).length : 0;
+        if (ownedNow + cardIds.length > maxCards) {
+            return res.status(400).json({ error: `Maximum ${maxCards} cards per player per game` });
+        }
         return res.status(400).json({ error: 'Some cards are already taken by another player' });
     }
 

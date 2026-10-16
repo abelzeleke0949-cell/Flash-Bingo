@@ -15,7 +15,7 @@ const User = require('../models/User');
 const BotRoomConfig = require('../models/BotRoomConfig');
 const BotName = require('../models/BotName');
 const walletService = require('../services/walletService');
-const { generateCard } = require('../game/engine');
+const { generateCard, TOTAL_CARDS } = require('../game/engine');
 
 const FORCE_FILL_AT_SECONDS = 40; // countdown is 45s — guarantee the room is full by here
 const MIN_BOTS_PER_ROUND = 2; // floor so a misconfigured botCount can never strand the countdown
@@ -25,6 +25,9 @@ const MIN_BOTS_PER_ROUND = 2; // floor so a misconfigured botCount can never str
 // several bots from all firing on the exact same millisecond.
 const BOT_MARK_DELAY_MS = [150, 600];
 const BOT_CLAIM_DELAY_MS = [50, 250];
+// Game statuses in which marking and claiming still count — the same ones
+// the engine and the human mark endpoint accept
+const PLAYABLE_STATUSES = ['active', 'settling'];
 
 // One robot per complete block of this many robots buys more than one card
 // (rounded down, never fewer than 1): 10 bots -> 1, 20 -> 2, 30 -> 3.
@@ -36,7 +39,7 @@ const MIN_MULTI_CARDS = 2;
 
 // Every room has 500 cards
 function cardRangeForStake() {
-    return 500;
+    return TOTAL_CARDS;
 }
 
 // Uniform-random subset of `count` distinct free card IDs out of 1..total,
@@ -68,6 +71,27 @@ function shuffled(list) {
 
 function randomDelayMs(minMs, maxMs) {
     return minMs + Math.floor(Math.random() * (maxMs - minMs));
+}
+
+// Whether robots may join this room right now, read fresh from the saved
+// settings. Robot purchases are scheduled up to ~40s ahead, so each one
+// checks this again instead of trusting the settings from when it was queued.
+async function robotsAllowed(stake) {
+    const config = await BotRoomConfig.findOne({ stake }).lean();
+    return !!(config && config.enabled && config.botCount > 0);
+}
+
+// Robots switched off (or set to 0) for a room: take every robot out of the
+// round that is still counting down, refunding their stake. A round that has
+// already started is left alone — its pot is already in play.
+async function pullRobotsFromWaitingRound(engine) {
+    if (!engine || !engine.currentGameId || engine.state !== 'COUNTDOWN') return 0;
+    const game = await Game.findById(engine.currentGameId).select('status cards.ownerId').lean();
+    if (!game || game.status !== 'waiting') return 0;
+    const robotIds = [...new Set(game.cards.map(c => c.ownerId).filter(id => id.startsWith('bot_')))];
+    for (const id of robotIds) await engine.removeBotCard(id);
+    if (robotIds.length > 0) console.log(`[BotManager] Robots off in ${engine.stake} birr room — removed ${robotIds.length} robot(s) from the waiting round`);
+    return robotIds.length;
 }
 
 const normName = (n) => String(n || '').trim().toLowerCase();
@@ -158,14 +182,16 @@ function ensureBotPool(stake, targetCount) {
 // Makes a room's robot accounts match its saved settings right away: exactly
 // the configured count (same floor as the round logic), all uniquely named.
 // Extra robots are removed, but never one holding a card in a round that has
-// already started. Does nothing for a disabled room.
+// already started. For a disabled room (or count 0) the robot accounts are
+// kept, but every robot leaves the round that is still counting down.
 function syncBotPool(stake, engine) {
     return withPoolLock(async () => {
         await dedupeBotNamesUnlocked();
 
         const config = await BotRoomConfig.findOne({ stake });
         if (!config || !config.enabled || config.botCount <= 0) {
-            return { created: 0, removed: 0 };
+            const pulled = await pullRobotsFromWaitingRound(engine);
+            return { created: 0, removed: 0, pulled };
         }
 
         const target = Math.max(config.botCount, MIN_BOTS_PER_ROUND);
@@ -236,7 +262,18 @@ class BotManager {
 
     async handleCountdownStarted(stake, engine, gameId) {
         const config = await BotRoomConfig.findOne({ stake });
-        if (!config || !config.enabled || config.botCount <= 0) return;
+        if (!config || !config.enabled || config.botCount <= 0) {
+            // Robots are off here: none may sit in this round (catches any
+            // left from before the setting changed or a server restart)...
+            await pullRobotsFromWaitingRound(engine);
+            // ...and none can hold recent winning cards, so the cooldown
+            // doesn't apply this round — those cards are free to pick.
+            if (engine.lockedCards.size > 0) {
+                engine.lockedCards.clear();
+                engine.io.to(`room-${stake}`).emit('gameState', await engine.getGameState());
+            }
+            return;
+        }
 
         const targetCount = Math.max(config.botCount, MIN_BOTS_PER_ROUND);
         const gameMap = this.seededByStake.get(stake);
@@ -247,8 +284,12 @@ class BotManager {
         }
 
         const bots = await ensureBotPool(stake, targetCount);
-        const candidates = shuffled(bots.filter(b => !seededSet.has(b.telegramId)))
+        const picked = shuffled(bots.filter(b => !seededSet.has(b.telegramId)))
             .slice(0, targetCount - seededSet.size);
+
+        // Recent winning cards (the cooldown) are each played by one of these
+        // robots, bought straight away with a real stake — see holdLockedCards.
+        const candidates = await this.holdLockedCards(stake, engine, gameId, config, seededSet, picked);
 
         // Multi-card quota scales with the room's robot count: one multi-card
         // robot per complete block of BOTS_PER_MULTI_CARD_BOT, rounded down,
@@ -305,16 +346,20 @@ class BotManager {
         }
     }
 
-    async buyCardsForBot(stake, engine, gameId, botId, config, seededSet, isMultiCardBot = false) {
+    // Buys this robot's cards for the round: random free cards, or exactly
+    // `forcedCardIds` (used for cooldown cards). Returns true if it bought.
+    async buyCardsForBot(stake, engine, gameId, botId, config, seededSet, isMultiCardBot = false, forcedCardIds = null) {
         // Defensive re-checks — the round may have moved on since this was scheduled
-        if (String(engine.currentGameId) !== String(gameId) || engine.state !== 'COUNTDOWN') return;
-        if (seededSet.has(botId)) return;
+        if (String(engine.currentGameId) !== String(gameId) || engine.state !== 'COUNTDOWN') return false;
+        if (seededSet.has(botId)) return false;
+        // ...and the admin may have switched robots off (or to 0) since then
+        if (!(await robotsAllowed(stake))) return false;
 
         const game = await Game.findById(gameId);
-        if (!game || game.status !== 'waiting') return;
+        if (!game || game.status !== 'waiting') return false;
         if (game.cards.some(c => c.ownerId === botId)) {
             seededSet.add(botId); // already bought (race with an earlier timer) — just record it
-            return;
+            return false;
         }
 
         // The round's multi-card robots take 2-3 cards; every other robot takes exactly 1
@@ -322,20 +367,25 @@ class BotManager {
             ? MIN_MULTI_CARDS + Math.floor(Math.random() * (MAX_BOT_CARDS - MIN_MULTI_CARDS + 1))
             : 1;
         
-        // Skip cards already bought AND cards a player has selected but not yet
-        // paid for (those only live in the engine's softLocks, not the game doc).
-        const takenIds = [...game.cards.map(c => c.cardId), ...engine.softLocks.keys()];
-        const cardIds = pickFreeCardIds(cardRangeForStake(stake), cardCount, takenIds);
+        // Skip cards already bought, cards a player has selected but not yet
+        // paid for (those only live in the engine's softLocks, not the game
+        // doc), and cooldown cards (holdLockedCards gives those to a robot first).
+        const takenIds = [...game.cards.map(c => c.cardId), ...engine.softLocks.keys(), ...engine.lockedCards];
+        const cardIds = forcedCardIds
+            ? forcedCardIds.filter(id => !game.cards.some(c => c.cardId === id) && !engine.softLocks.has(id))
+            : pickFreeCardIds(cardRangeForStake(stake), cardCount, takenIds);
         if (cardIds.length === 0) {
-            console.warn(`[BotManager] ${stake} birr room is full (${cardRangeForStake(stake)} cards) — bot ${botId} sits this round out`);
-            return;
+            if (!forcedCardIds) {
+                console.warn(`[BotManager] ${stake} birr room is full (${cardRangeForStake(stake)} cards) — bot ${botId} sits this round out`);
+            }
+            return false;
         }
 
         // Hold the picked cards (same tick as the pick, so nothing can slip in
         // between) while the robot pays, so a player can't select one mid-purchase.
         for (const cardId of cardIds) engine.softLocks.set(cardId, { userId: botId, timeout: null });
         try {
-            await this.purchaseBotCards(stake, engine, gameId, botId, config, seededSet, game, cardIds);
+            return await this.purchaseBotCards(stake, engine, gameId, botId, config, seededSet, game, cardIds);
         } finally {
             for (const cardId of cardIds) {
                 if (engine.softLocks.get(cardId)?.userId === botId) engine.softLocks.delete(cardId);
@@ -347,7 +397,7 @@ class BotManager {
         const totalCost = game.stakePerCard * cardIds.length;
 
         let bot = await User.findOne({ telegramId: botId });
-        if (!bot) return;
+        if (!bot) return false;
         if ((bot.balance || 0) < totalCost) {
             // Always top up at least enough to cover the card — a top-up amount
             // set lower than a pricier room's card would otherwise leave every
@@ -359,7 +409,7 @@ class BotManager {
         const result = await walletService.deductBalance(botId, totalCost);
         if (!result.success) {
             console.warn(`[BotManager] bot ${botId} could not afford ${totalCost} even after top-up`);
-            return;
+            return false;
         }
         bot = result.user;
 
@@ -379,44 +429,102 @@ class BotManager {
 
         if (!updated) {
             await walletService.addBalance(botId, totalCost); // lost the race — refund and skip this round
-            return;
+            return false;
+        }
+
+        // Robots switched off while this purchase was in flight: undo it
+        // (refunded) rather than leave a robot in a room set to 0
+        if (!(await robotsAllowed(stake))) {
+            await engine.removeBotCard(botId);
+            return false;
         }
 
         seededSet.add(botId);
         engine.io.to(`room-${stake}`).emit('gameState', await engine.getGameState());
+        return true;
+    }
+
+    // Card cooldown: a card that won recently can't be picked by players, so
+    // one of this round's robots buys and plays it — a real purchase with a
+    // real stake in the pot, and the robot can win or lose with it like any
+    // other card. Each robot used here is taken out of `candidates`, so the
+    // room's robot count doesn't change. If the robot can't buy it, the card
+    // is unlocked for this round instead, so a card never shows as taken
+    // without someone holding it. Returns the candidates left for the
+    // normal staggered buy-in.
+    async holdLockedCards(stake, engine, gameId, config, seededSet, candidates) {
+        const remaining = [...candidates];
+        if (engine.lockedCards.size === 0) return remaining;
+
+        const game = await Game.findById(gameId).select('cards.cardId').lean();
+        const inGame = new Set((game?.cards || []).map(c => c.cardId));
+        let unlocked = false;
+
+        for (const cardId of [...engine.lockedCards]) {
+            if (inGame.has(cardId)) continue; // already held (countdown restarted)
+            const bot = remaining[0];
+            const held = bot
+                ? await this.buyCardsForBot(stake, engine, gameId, bot.telegramId, config, seededSet, false, [cardId])
+                    .catch(err => {
+                        console.error(`[BotManager] cooldown card ${cardId} buy failed for ${bot.telegramId}:`, err.message);
+                        return false;
+                    })
+                : false;
+            if (held) {
+                remaining.shift();
+            } else {
+                engine.lockedCards.delete(cardId);
+                unlocked = true;
+            }
+        }
+
+        if (unlocked) engine.io.to(`room-${stake}`).emit('gameState', await engine.getGameState());
+        return remaining;
     }
 
     async handleNumberCalled(stake, engine, gameId, number) {
         if (String(engine.currentGameId) !== String(gameId)) return;
         const game = await Game.findById(gameId);
-        if (!game || game.status !== 'active') return;
+        // 'settling' too: once someone claims, the engine still accepts a tie
+        // on the same number — humans can mark and claim then, so robots must too
+        if (!game || !PLAYABLE_STATUSES.includes(game.status)) return;
 
+        // Any robot card with a called number not yet marked — normally just
+        // the new number, but this also picks up a mark that failed earlier
+        const drawn = new Set(game.drawnNumbers);
         const botCards = game.cards.filter(c =>
             c.ownerId.startsWith('bot_') &&
-            c.numbers.includes(number) &&
-            !c.markedNumbers.includes(number)
+            c.numbers.some(n => drawn.has(n) && !c.markedNumbers.includes(n))
         );
 
         for (const card of botCards) {
             const delay = randomDelayMs(...BOT_MARK_DELAY_MS);
             setTimeout(() => {
-                this.markAndMaybeClaim(engine, gameId, card.ownerId, card.cardId, number).catch(err =>
+                this.markAndMaybeClaim(engine, gameId, card.ownerId, card.cardId).catch(err =>
                     console.error(`[BotManager] mark error for ${card.ownerId}:`, err.message)
                 );
             }, delay);
         }
     }
 
-    async markAndMaybeClaim(engine, gameId, botId, cardId, number) {
+    // Marks every called number on this robot card (not only the newest), the
+    // same as human auto-play does, so one failed write can't leave a robot
+    // card permanently a number short.
+    async markAndMaybeClaim(engine, gameId, botId, cardId) {
         if (String(engine.currentGameId) !== String(gameId)) return;
         const game = await Game.findById(gameId);
-        if (!game || game.status !== 'active') return;
-        if (!game.drawnNumbers.includes(number)) return;
+        if (!game || !PLAYABLE_STATUSES.includes(game.status)) return;
+
+        const current = game.cards.find(c => c.cardId === cardId && c.ownerId === botId);
+        if (!current) return;
+        const drawn = new Set(game.drawnNumbers);
+        const toMark = current.numbers.filter(n => drawn.has(n) && !current.markedNumbers.includes(n));
+        if (toMark.length === 0) return;
 
         const updated = await Game.findOneAndUpdate(
             { _id: gameId },
-            { $addToSet: { 'cards.$[c].markedNumbers': number } },
-            { arrayFilters: [{ 'c.ownerId': botId, 'c.numbers': number }], returnDocument: 'after' }
+            { $addToSet: { 'cards.$[c].markedNumbers': { $each: toMark } } },
+            { arrayFilters: [{ 'c.ownerId': botId, 'c.cardId': cardId }], returnDocument: 'after' }
         );
         if (!updated) return;
 
@@ -454,4 +562,4 @@ function initBotManager(io, engines) {
     return manager;
 }
 
-module.exports = { initBotManager, syncBotPool, dedupeBotNames };
+module.exports = { initBotManager, syncBotPool, dedupeBotNames, BotManager, pullRobotsFromWaitingRound };

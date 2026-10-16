@@ -1,6 +1,9 @@
 const { EventEmitter } = require('events');
+const crypto = require('crypto');
 const Game = require('../models/Game');
 const User = require('../models/User');
+const RoomState = require('../models/RoomState');
+const CardLock = require('../models/CardLock');
 const { addBalance, creditWin } = require('../services/walletService');
 const { payRoundCommissions } = require('../services/agentService');
 
@@ -56,8 +59,17 @@ function getSeededRandom(arr, n, rng) {
     return result;
 }
 
+// Cryptographically secure float in [0, 1) for the number draw. Math.random
+// (V8 xorshift128+) can be reconstructed from enough observed outputs — and
+// robot card picks broadcast some — which would let someone predict the call
+// order. The crypto source can't be predicted that way. 48 random bits fit a
+// double exactly, so the result is uniform in [0, 1).
+function secureRandom() {
+    return crypto.randomBytes(6).readUIntBE(0, 6) / 2 ** 48;
+}
+
 function getRandom(arr, n) {
-    return getSeededRandom(arr, n, Math.random);
+    return getSeededRandom(arr, n, secureRandom);
 }
 
 // Random call order for all 75 numbers in which the same letter is never
@@ -84,7 +96,7 @@ function scatteredCallOrder() {
         if (crowded) choices = [crowded];
 
         // Pick a letter weighted by how many of its numbers are left
-        let r = Math.random() * choices.reduce((sum, l) => sum + groups[l].length, 0);
+        let r = secureRandom() * choices.reduce((sum, l) => sum + groups[l].length, 0);
         let pick = choices[choices.length - 1];
         for (const l of choices) {
             r -= groups[l].length;
@@ -145,6 +157,27 @@ function generateCard(ownerId, ownerName, cardId) {
     };
 }
 
+// Every room sells cards 1..TOTAL_CARDS
+const TOTAL_CARDS = 500;
+// After a card wins, players can't pick that card number in that room for
+// this many rounds — a robot holds and plays it instead (see
+// BotManager.holdLockedCards), so it looks and pays like any taken card
+const CARD_COOLDOWN_ROUNDS = 5;
+
+// The one accepted spelling of a card number: a whole number 1..TOTAL_CARDS
+// as a plain decimal string ("7", never "07", "7x" or 7.0). generateCard
+// seeds from parseInt, so without this "07" would be a second copy of card 7
+// that another account could hold at the same time.
+// Returns null for anything else.
+function normalizeCardId(raw) {
+    let n;
+    if (typeof raw === 'number') n = raw;
+    else if (typeof raw === 'string' && /^[1-9]\d*$/.test(raw)) n = Number(raw);
+    else return null;
+    if (!Number.isInteger(n) || n < 1 || n > TOTAL_CARDS) return null;
+    return String(n);
+}
+
 // Ensure at least one game exists and is 'waiting' for a specific stake
 async function ensureWaitingGame(stake) {
     let game = await Game.findOne({ status: 'waiting', stakePerCard: stake });
@@ -167,6 +200,10 @@ class GameEngine extends EventEmitter {
         this.state = 'IDLE'; // IDLE, COUNTDOWN, PLAYING
         this.availableNumbers = [];
         this.softLocks = new Map();
+        // Card cooldown: this room's round counter (RoomState.round) and the
+        // card numbers still locked for it, loaded at the start of each round
+        this.round = 0;
+        this.lockedCards = new Set();
         this.creditedUsers = new Set(); // winner userIds already credited this game
         // Prize pool from the last getGameState() call, cached so the all-rooms
         // snapshot in index.js can read it synchronously without a DB hit.
@@ -190,7 +227,42 @@ class GameEngine extends EventEmitter {
         this.creditedUsers.clear();
         for (const [_, lock] of this.softLocks) clearTimeout(lock.timeout);
         this.softLocks.clear();
+        await this.loadCardLocks();
         this.startCountdown();
+    }
+
+    // Load which card numbers are still in their post-win cooldown. A card
+    // that won in round R is locked for rounds R+1..R+CARD_COOLDOWN_ROUNDS
+    // (unlockRound = R + CARD_COOLDOWN_ROUNDS; the upcoming round is
+    // this.round + 1). A failure here only means no locks this round.
+    async loadCardLocks() {
+        try {
+            const state = await RoomState.findOne({ stake: this.stake }).lean();
+            this.round = state ? state.round : 0;
+            const locks = await CardLock.find({ stake: this.stake, unlockRound: { $gt: this.round } })
+                .select('cardId').lean();
+            this.lockedCards = new Set(locks.map(l => l.cardId));
+        } catch (err) {
+            console.error(`[CardLock] Failed to load locks for room ${this.stake}:`, err.message);
+        }
+    }
+
+    // Lock each winning card number for the next CARD_COOLDOWN_ROUNDS rounds.
+    // Never throws — the round is already settled.
+    async lockWinningCards(winners) {
+        const unlockRound = this.round + CARD_COOLDOWN_ROUNDS;
+        for (const cardId of new Set((winners || []).map(w => w.cardId).filter(Boolean))) {
+            try {
+                await CardLock.updateOne(
+                    { stake: this.stake, cardId },
+                    { $set: { unlockRound } },
+                    { upsert: true }
+                );
+                this.lockedCards.add(cardId);
+            } catch (err) {
+                console.error(`[CardLock] Failed to lock card ${cardId} in room ${this.stake}:`, err.message);
+            }
+        }
     }
 
     startCountdown() {
@@ -258,6 +330,19 @@ class GameEngine extends EventEmitter {
 
         await game.save();
 
+        // Count this round for the card cooldown. Only rounds that actually
+        // start count — a countdown restarted for lack of players doesn't.
+        try {
+            const state = await RoomState.findOneAndUpdate(
+                { stake: this.stake },
+                { $inc: { round: 1 } },
+                { upsert: true, returnDocument: 'after' }
+            );
+            this.round = state.round;
+        } catch (err) {
+            console.error(`[CardLock] Failed to advance round counter for room ${this.stake}:`, err.message);
+        }
+
         // Broadcast the transition to 'active' — clients gate marking on this status,
         // and without this emit their cached state stays stuck on 'waiting'
         this.io.to(`room-${this.stake}`).emit('gameState', await this.getGameState());
@@ -306,9 +391,20 @@ class GameEngine extends EventEmitter {
         // number exists, so a late BINGO can no longer slip through.
         await this.lapseOpenWinWindows();
 
-        const number = this.availableNumbers.pop();
-        game.drawnNumbers.push(number);
-        await game.save();
+        // A claim can land while the windows above were being lapsed. Only
+        // add the next number if the board is still open — checked in the
+        // same atomic write — otherwise a number would be called after the
+        // board froze, and only players still allowed to mark could use it.
+        if (this.state !== 'PLAYING') return;
+        const number = this.availableNumbers[this.availableNumbers.length - 1];
+        const updated = await Game.findOneAndUpdate(
+            { _id: this.currentGameId, status: 'active' },
+            { $push: { drawnNumbers: number } },
+            { returnDocument: 'after' }
+        );
+        if (!updated) return;
+        this.availableNumbers.pop();
+        const drawnNumbers = updated.drawnNumbers;
 
         console.log(`Called number: ${number} in room ${this.stake}`);
 
@@ -317,8 +413,8 @@ class GameEngine extends EventEmitter {
         await this.openWinWindowsFromDrawn();
 
         this.lastCallAt = Date.now();
-        this.io.to(`room-${this.stake}`).emit('numberCalled', { number, drawnNumbers: game.drawnNumbers });
-        this.emit('numberCalled', { gameId: this.currentGameId, number, drawnNumbers: game.drawnNumbers });
+        this.io.to(`room-${this.stake}`).emit('numberCalled', { number, drawnNumbers });
+        this.emit('numberCalled', { gameId: this.currentGameId, number, drawnNumbers });
 
         // We do NOT check for auto-win because user must mark numbers and then claim bingo.
         // We will expose an endpoint to claim bingo.
@@ -671,6 +767,7 @@ class GameEngine extends EventEmitter {
         await this.creditWinners();
         await this.emitResults();
         this.emit('gameEnded', { gameId: game._id });
+        await this.lockWinningCards(game.winners);
 
         // Brief pause so the winner announcement is visible, then start the next round
         setTimeout(() => {
@@ -697,17 +794,31 @@ class GameEngine extends EventEmitter {
             : 0;
         if (otherRealPlayers > 0) return { success: false, message: 'Cannot cancel — other players have joined' };
         
-        // Calculate refund amount
-        const refundAmount = userCards.length * stake;
-        
-        // Remove user's cards from game
-        game.cards = game.cards.filter(c => c.ownerId !== userId);
-        game.totalStake = Math.max(0, game.totalStake - refundAmount);
-        await game.save();
-        
+        // Remove this player's cards in one atomic update, only while the round
+        // hasn't started. Writing back the whole card list from the read above
+        // (the old game.save()) could erase a card another player bought in
+        // the meantime — after they had already paid for it.
+        const perCard = game.stakePerCard || stake;
+        let refundAmount = userCards.length * perCard;
+        const before = await Game.findOneAndUpdate(
+            { _id: gameId, status: 'waiting', 'cards.ownerId': userId },
+            { $pull: { cards: { ownerId: userId } }, $inc: { totalStake: -refundAmount } },
+            { returnDocument: 'before' }
+        );
+        if (!before) return { success: false, message: 'Can only cancel during countdown' };
+
+        // If the player bought more cards between the read and the pull, those
+        // were removed too — refund (and take out of the pot) every one of them.
+        const removedCount = before.cards.filter(c => c.ownerId === userId).length;
+        if (removedCount !== userCards.length) {
+            const extra = (removedCount - userCards.length) * perCard;
+            await Game.updateOne({ _id: gameId }, { $inc: { totalStake: -extra } });
+            refundAmount += extra;
+        }
+
         // Release all soft locks by user
         await this.releaseAllCards(userId);
-        
+
         // Refund user
         const walletResult = await addBalance(userId, refundAmount);
         const newBalance = walletResult.success ? walletResult.user.balance : 0;
@@ -731,10 +842,26 @@ class GameEngine extends EventEmitter {
         const cardCount = game.cards.filter(c => c.ownerId === telegramId).length;
         if (cardCount === 0) return;
 
-        await Game.findOneAndUpdate(
-            { _id: this.currentGameId },
-            { $pull: { cards: { ownerId: telegramId } }, $inc: { totalStake: -game.stakePerCard * cardCount } }
+        const amount = game.stakePerCard * cardCount;
+        const before = await Game.findOneAndUpdate(
+            { _id: this.currentGameId, 'cards.ownerId': telegramId },
+            { $pull: { cards: { ownerId: telegramId } }, $inc: { totalStake: -amount } },
+            { returnDocument: 'before' }
         );
+        if (!before) return;
+
+        // The stake leaves the pot, so it goes back to the robot's balance —
+        // otherwise that (house) money would simply disappear.
+        const removedCount = before.cards.filter(c => c.ownerId === telegramId).length;
+        if (removedCount !== cardCount) {
+            await Game.updateOne({ _id: this.currentGameId }, { $inc: { totalStake: -(removedCount - cardCount) * game.stakePerCard } });
+        }
+        const refund = removedCount * game.stakePerCard;
+        if (refund > 0) {
+            await addBalance(telegramId, refund).catch(err =>
+                console.error(`[Engine] Refund to robot ${telegramId} failed (${refund}):`, err.message)
+            );
+        }
 
         this.io.to(`room-${this.stake}`).emit('gameState', await this.getGameState());
     }
@@ -771,8 +898,10 @@ class GameEngine extends EventEmitter {
         }, 3000);
     }
 
-    async reserveCard(cardId, userId) {
+    async reserveCard(rawCardId, userId) {
         if (this.state !== 'COUNTDOWN') return false;
+        const cardId = normalizeCardId(rawCardId);
+        if (!cardId || this.lockedCards.has(cardId)) return false;
         if (this.softLocks.has(cardId)) {
             const existing = this.softLocks.get(cardId);
             if (existing.userId !== userId) return false;
@@ -792,7 +921,8 @@ class GameEngine extends EventEmitter {
         return true;
     }
 
-    async releaseCard(cardId, userId) {
+    async releaseCard(rawCardId, userId) {
+        const cardId = normalizeCardId(rawCardId);
         const existing = this.softLocks.get(cardId);
         if (existing && existing.userId === userId) {
             clearTimeout(existing.timeout);
@@ -824,7 +954,11 @@ class GameEngine extends EventEmitter {
         const uniquePlayers = game.cards ? new Set(game.cards.map(c => c.ownerId)).size : 0;
         const hardTakenCards = game.cards ? game.cards.map(c => parseInt(c.cardId)) : [];
         const softTakenCards = Array.from(this.softLocks.keys()).map(c => parseInt(c));
-        const takenCards = Array.from(new Set([...hardTakenCards, ...softTakenCards]));
+        // Cooldown cards show as taken like any other: a robot buys each one
+        // at the start of the countdown (botManager.holdLockedCards), and any
+        // it can't buy is unlocked again before this is next sent.
+        const cooldownCards = Array.from(this.lockedCards).map(c => parseInt(c, 10));
+        const takenCards = Array.from(new Set([...hardTakenCards, ...softTakenCards, ...cooldownCards]));
 
         // Cached for buildRoomsStatus() in index.js, which has to stay synchronous
         // and DB-free. Every pot mutation is either followed by a getGameState()
@@ -851,4 +985,4 @@ class GameEngine extends EventEmitter {
     }
 }
 
-module.exports = { GameEngine, generateCard, ensureWaitingGame };
+module.exports = { GameEngine, generateCard, ensureWaitingGame, normalizeCardId, scatteredCallOrder, TOTAL_CARDS, CARD_COOLDOWN_ROUNDS };

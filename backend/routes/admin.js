@@ -521,24 +521,25 @@ router.post('/transactions/:id/claim', async (req, res) => {
 
 router.get('/games', async (req, res) => {
     try {
-        // Get the MOST RECENT active/waiting game for each stake level
-        // (should only be one per stake, but this handles any duplicates)
-        const allActiveGames = await Game.find({ status: { $in: ['waiting', 'active'] } })
-            .sort({ stakePerCard: 1, createdAt: -1 });
-        
-        // Deduplicate by stake - keep only the latest game per stake
-        const seenStakes = new Set();
-        const activeRooms = [];
-        for (const game of allActiveGames) {
-            if (!seenStakes.has(game.stakePerCard)) {
-                seenStakes.add(game.stakePerCard);
-                activeRooms.push(game);
-            }
-        }
-        
+        // Each room's live round comes straight from its game engine — the
+        // same state the players and the dashboard socket receive. Picking
+        // "the latest unfinished game" from the database instead could land
+        // on a round left stuck as 'active' by a restart mid-game, which
+        // never changes (the dashboard showed it as frozen).
+        const engines = req.app.locals.engines || {};
+        const activeRooms = (await Promise.all(
+            STAKES.filter(s => engines[s]).map(s => engines[s].getGameState().catch(() => null))
+        )).filter(Boolean).map(({ drawnNumbers, takenCards, ...room }) => ({
+            ...room,
+            drawnCount: (drawnNumbers || []).length
+        }));
+
+        // Only what the winners table shows — not every card of every game
         const recentFinished = await Game.find({ status: 'finished', winners: { $exists: true, $ne: [] } })
             .sort({ startTime: -1 })
-            .limit(20);
+            .limit(20)
+            .select('stakePerCard startTime winners')
+            .lean();
         res.json({ activeRooms, recentFinished });
     } catch (err) {
         res.status(500).json({ error: err.message });

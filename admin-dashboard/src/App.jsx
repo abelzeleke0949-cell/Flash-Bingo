@@ -62,9 +62,12 @@ export default function App() {
   const activeTabRef = useRef(activeTab);
   activeTabRef.current = activeTab;
   const loadTabDataRef = useRef(null);
-  // Every called number fires an event in each watched room, so coalesce the
-  // reloads they trigger instead of hitting the API several times a second.
-  const roomsReloadRef = useRef(0);
+  // Socket events arrive several times a second across the watched rooms, so
+  // reloads they trigger are coalesced per tab (see the socket effect).
+  const reloadTimersRef = useRef({});
+  // Live state of each room straight from the socket's 'gameState' pushes,
+  // keyed by stake — the rooms tab renders this without re-fetching /games
+  const [liveRooms, setLiveRooms] = useState({});
 
   // Helper for API calls
   const apiFetch = async (endpoint, options = {}) => {
@@ -98,21 +101,30 @@ export default function App() {
     if (!isAuth || !adminKey) return;
 
     const reload = (tab) => loadTabDataRef.current?.(tab);
-    // At most one /games refresh per second, however many rooms reported in
-    const reloadRooms = () => {
-      const now = Date.now();
-      if (now - roomsReloadRef.current < 1000) return;
-      roomsReloadRef.current = now;
-      reload('rooms');
+    // Coalesce reloads of a tab: the first event schedules one reload after
+    // `waitMs`, later events in that window ride along with it. Unlike a
+    // "skip if we just reloaded" check, the last change before things go
+    // quiet is never dropped — that's what left the rooms tab frozen.
+    const scheduleReload = (tab, waitMs) => {
+      const timers = reloadTimersRef.current;
+      if (timers[tab]) return;
+      timers[tab] = setTimeout(() => {
+        timers[tab] = null;
+        if (activeTabRef.current === tab) reload(tab);
+      }, waitMs);
     };
 
     // Initialize Socket.IO connection. The dashboard isn't a Telegram WebApp,
     // so it authenticates with the admin key instead of Telegram initData.
+    // Keeps retrying forever (backing off to 10s) — it used to give up for
+    // good after 5 failed attempts, leaving the dashboard silently stale.
     const socket = io(SOCKET_URL, {
       transports: ['websocket', 'polling'],
       reconnection: true,
       reconnectionDelay: 1000,
-      reconnectionAttempts: 5,
+      reconnectionDelayMax: 10000,
+      reconnectionAttempts: Infinity,
+      timeout: 10000,
       auth: { adminKey }
     });
 
@@ -122,8 +134,11 @@ export default function App() {
       console.log('✅ Admin Dashboard connected to Socket.IO');
       setSocketConnected(true);
       // A player socket can only sit in one room, so ask for the admin-only
-      // watch that subscribes to every room at once.
+      // watch that subscribes to every room at once (it also sends every
+      // room's current state, so the rooms tab is fresh again).
       socket.emit('adminWatch');
+      // Catch up on whatever changed while we were disconnected
+      reload(activeTabRef.current);
     });
 
     socket.on('connect_error', (err) => {
@@ -136,26 +151,18 @@ export default function App() {
       setSocketConnected(false);
     });
 
-    // Listen for game state changes in all rooms
-    socket.on('gameState', () => {
-      const tab = activeTabRef.current;
-      if (tab === 'rooms' || tab === 'overview') {
-        reloadRooms();
-      }
+    // Every room pushes its full state (countdown, cards, pot, players) here.
+    // The rooms tab renders it directly, so no API call is needed for it.
+    socket.on('gameState', (state) => {
+      if (!state || !state.stakePerCard) return;
+      setLiveRooms(prev => ({ ...prev, [state.stakePerCard]: state }));
     });
 
-    // Listen for game ended events to update winners
+    // A round ended: refresh the winners list (and totals) once things settle
     socket.on('gameEnded', () => {
-      const tab = activeTabRef.current;
-      if (tab === 'rooms') reloadRooms();
-      if (tab === 'profit') reload('profit');
-    });
-
-    // Listen for number calls (indicates active game)
-    socket.on('numberCalled', () => {
-      if (activeTabRef.current === 'rooms') {
-        reloadRooms();
-      }
+      scheduleReload('rooms', 1500);
+      scheduleReload('profit', 1500);
+      scheduleReload('overview', 1500);
     });
 
     // Listen for balance updates
@@ -170,12 +177,14 @@ export default function App() {
         );
       }
       if (tab === 'overview') {
-        reload('overview');
+        scheduleReload('overview', 3000);
       }
     });
 
     return () => {
       // Cleanup: disconnect when component unmounts or auth changes
+      Object.values(reloadTimersRef.current).forEach(t => t && clearTimeout(t));
+      reloadTimersRef.current = {};
       socket.disconnect();
       socketRef.current = null;
       setSocketConnected(false);
@@ -220,6 +229,14 @@ export default function App() {
       loadTabData(activeTab);
     }
   }, [activeTab, isAuth]);
+
+  // While the live socket is down, refresh the rooms tab every 5s so it
+  // never sits frozen; live pushes take over again once it reconnects
+  useEffect(() => {
+    if (!isAuth || socketConnected || activeTab !== 'rooms') return;
+    const t = setInterval(() => loadTabDataRef.current?.('rooms'), 5000);
+    return () => clearInterval(t);
+  }, [isAuth, socketConnected, activeTab]);
 
   // Reload the player list as soon as the deposit filter changes
   useEffect(() => {
@@ -266,6 +283,8 @@ export default function App() {
       } else if (tab === 'rooms') {
         const data = await apiFetch('/games');
         setGamesData(data);
+        // Seed the live room cards; socket 'gameState' pushes keep them current
+        setLiveRooms(Object.fromEntries((data.activeRooms || []).map(r => [r.stakePerCard, r])));
       } else if (tab === 'profit') {
         const data = await apiFetch('/profit-report');
         setProfitData(data);
@@ -911,25 +930,35 @@ export default function App() {
         {/* TAB 5: LIVE BINGO ROOMS */}
         {activeTab === 'rooms' && gamesData && (
           <div>
-            <h2 style={{ marginBottom: '16px' }}>🟢 Live Waiting Rooms Status</h2>
+            <h2 style={{ marginBottom: '16px' }}>🟢 Live Rooms Status</h2>
             <div className="kpi-grid" style={{ marginBottom: '36px' }}>
-              {gamesData.activeRooms && gamesData.activeRooms.map((room) => (
-                <div key={room._id} className="glass-card" style={{ padding: '20px' }}>
-                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '12px' }}>
-                    <span className="badge badge-info">{room.stakePerCard} Birr Room</span>
-                    <span className="badge" style={{ background: 'rgba(255,255,255,0.1)' }}>{room.status.toUpperCase()}</span>
+              {Object.values(liveRooms).sort((a, b) => a.stakePerCard - b.stakePerCard).map((room) => {
+                const drawn = room.drawnNumbers ? room.drawnNumbers.length : (room.drawnCount || 0);
+                const phase = room.state === 'COUNTDOWN'
+                  ? `Buying cards · ${room.countdown}s`
+                  : room.state === 'PLAYING'
+                    ? `Playing · ${drawn} called`
+                    : room.state === 'SETTLING'
+                      ? 'BINGO claimed · settling'
+                      : 'Between rounds';
+                return (
+                  <div key={room.stakePerCard} className="glass-card" style={{ padding: '20px' }}>
+                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '12px' }}>
+                      <span className="badge badge-info">{room.stakePerCard} Birr Room</span>
+                      <span className="badge" style={{ background: 'rgba(255,255,255,0.1)' }}>{phase}</span>
+                    </div>
+                    <div style={{ fontSize: '1.8rem', fontWeight: 800, margin: '8px 0' }}>
+                      {room.cardsCount || 0} Cards Sold
+                    </div>
+                    <div style={{ color: 'var(--text-secondary)', fontSize: '0.85rem' }}>
+                      Players: <strong>{room.playersCount || 0}</strong> · Prize Pool: <strong style={{ color: 'var(--emerald)' }}>{room.totalStake || 0} Birr</strong>
+                    </div>
+                    <div style={{ color: 'var(--text-muted)', fontSize: '0.75rem', marginTop: '8px' }}>
+                      Min 2 players required to start draw
+                    </div>
                   </div>
-                  <div style={{ fontSize: '1.8rem', fontWeight: 800, margin: '8px 0' }}>
-                    {room.cards ? room.cards.length : 0} Cards Sold
-                  </div>
-                  <div style={{ color: 'var(--text-secondary)', fontSize: '0.85rem' }}>
-                    Total Prize Pool: <strong style={{ color: 'var(--emerald)' }}>{room.totalStake} Birr</strong>
-                  </div>
-                  <div style={{ color: 'var(--text-muted)', fontSize: '0.75rem', marginTop: '8px' }}>
-                    Min 2 players required to start draw
-                  </div>
-                </div>
-              ))}
+                );
+              })}
             </div>
 
             <h2 style={{ marginBottom: '16px' }}>🏆 Recent Jackpot Winners</h2>

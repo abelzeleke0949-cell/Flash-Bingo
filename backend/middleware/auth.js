@@ -90,18 +90,23 @@ function verifyTelegramWebApp(initData, botToken) {
  * Middleware to require Telegram WebApp authentication
  * Use this on all protected API endpoints
  */
+// Local testing outside Telegram: trust a telegramId sent in the request
+// body instead of signed initData. Anyone could then act as any player, so it
+// needs an explicit SKIP_AUTH=true and never runs with NODE_ENV=production.
+// NODE_ENV=development alone no longer turns it on.
+function authBypassEnabled() {
+    return process.env.SKIP_AUTH === 'true' && process.env.NODE_ENV !== 'production';
+}
+
 function requireTelegramAuth(req, res, next) {
     const botToken = process.env.BOT_TOKEN;
-    
+
     // Get initData from Authorization header or body
-    let initData = req.headers['authorization']?.replace('Bearer ', '') || 
+    let initData = req.headers['authorization']?.replace('Bearer ', '') ||
                    req.headers['x-telegram-init-data'] ||
                    req.body?.initData;
-    
-    // Fallback: Allow telegramId in development mode (with warning)
-    const isDev = process.env.NODE_ENV === 'development' || process.env.SKIP_AUTH === 'true';
-    
-    if (!initData && isDev && req.body?.telegramId) {
+
+    if (!initData && authBypassEnabled() && req.body?.telegramId) {
         console.warn('⚠️ DEV MODE: Skipping HMAC verification. DO NOT USE IN PRODUCTION!');
         req.user = { telegramId: req.body.telegramId };
         return next();
@@ -202,6 +207,7 @@ function requireWebhookAuth(req, res, next) {
 }
 
 module.exports = {
+    authBypassEnabled,
     verifyTelegramWebApp,
     requireTelegramAuth,
     optionalTelegramAuth,
