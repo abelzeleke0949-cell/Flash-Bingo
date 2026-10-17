@@ -417,17 +417,21 @@ body {
   box-shadow: none;
 }
 
-/* Room selection screen. The heading fades up once on arrival; then every 5s
-   a lightning bolt strikes the gap between its two words and splits them:
-   the words fly apart (left word left, right word right), flash, and hold
-   apart while the bolt flickers; when the bolt fades they glide back
-   together. All the strike animations share one 5s timeline that starts
-   after the entrance (0.8s):
-     66-68%  bolt drops in          68-70%  words fly apart + flash + burst
-     70-84%  bolt flickers, words held apart
-     84-88%  bolt fades             86-95%  words come back together
-   The heading is a flex row (word, gap, word), so the bolt sits in the real
-   gap between the words, whatever their widths. */
+/* Room selection screen — lightning strike. RoomSelection.jsx draws a new
+   random bolt every strike and sets the timing as CSS variables:
+     --impact-delay  when the bolt reaches this heading / card (it splits then)
+     --join-delay    when the pieces come back together (same for everything)
+     --draw-ms       how long the bolt takes to travel top to bottom
+   Every strike splits the heading's two words; a full strike also carries on
+   down and breaks every room card in two along the bolt's jagged path. */
+.room-selection-screen {
+  position: relative; /* the bolt overlay and the broken card halves sit on it */
+}
+
+.room-heading-wrap {
+  animation: room-heading-enter 0.6s ease-out both;
+}
+
 .room-selection-heading {
   position: relative;
   isolation: isolate; /* keeps the ::after burst behind the text, not the page */
@@ -437,7 +441,6 @@ body {
   margin: 14px 0 22px 0;
   font-size: 28px;
   font-weight: 900;
-  animation: room-heading-enter 0.6s ease-out both;
 }
 
 .room-heading-word {
@@ -446,12 +449,7 @@ body {
   -webkit-background-clip: text;
   background-clip: text;
   -webkit-text-fill-color: transparent;
-  animation: room-word-split 5s linear 0.8s infinite;
 }
-
-/* Which way each word flies when the bolt splits them */
-.room-heading-word.is-left { --split-dir: -1; }
-.room-heading-word.is-right { --split-dir: 1; }
 
 [data-theme="light"] .room-heading-word {
   background: none;
@@ -459,43 +457,36 @@ body {
   background-clip: unset;
   -webkit-text-fill-color: #000000;
   color: #000000;
-  /* No glows in light mode (see the blanket rule at the top) — split + flicker only */
-  animation-name: room-word-split-light;
 }
 
-/* Stands in for the space between the words and anchors the bolt */
+/* Stands in for the space between the words; the bolt passes through it */
 .room-heading-gap {
-  position: relative;
   flex: 0 0 auto;
-  align-self: stretch;
   width: 0.3em;
 }
 
-.room-heading-bolt {
-  position: absolute;
-  top: -30px;
-  bottom: -6px;
-  left: 50%;
-  width: 22px;
-  transform: translateX(-50%) scaleY(0);
-  transform-origin: top center;
-  opacity: 0;
-  pointer-events: none;
-  filter: drop-shadow(0 0 5px rgba(255, 214, 0, 0.95)) drop-shadow(0 0 14px rgba(0, 200, 255, 0.7));
-  animation: room-bolt-strike 5s linear 0.8s infinite;
+/* Which way each piece flies when the bolt splits it */
+.room-heading-word.is-left,
+.room-shard.is-left { --split-dir: -1; }
+.room-heading-word.is-right,
+.room-shard.is-right { --split-dir: 1; }
+
+/* Split fast when the bolt lands, hold, then glide back together. Two
+   animations: the split holds its end (forwards) until the join, later in
+   the list, takes over and holds the rejoined position. */
+.room-selection-heading.is-striking .room-heading-word {
+  animation:
+    room-word-split 120ms cubic-bezier(0.2, 0.9, 0.3, 1) var(--impact-delay) forwards,
+    room-word-join 400ms ease-in-out var(--join-delay) forwards,
+    room-word-flash 800ms ease-out var(--impact-delay) forwards;
 }
 
-.room-heading-bolt svg {
-  display: block;
-  width: 100%;
-  height: 100%;
-  fill: #fff6b0;
+/* No glows in light mode (see the blanket rule at the top) — flicker instead */
+[data-theme="light"] .room-selection-heading.is-striking .room-heading-word {
+  animation-name: room-word-split, room-word-join, room-word-flicker;
 }
 
-[data-theme="light"] .room-heading-bolt { filter: none; }
-[data-theme="light"] .room-heading-bolt svg { fill: #d97706; }
-
-/* Flash of light behind the text at the moment of impact */
+/* Flash of light behind the heading at the moment of impact */
 .room-selection-heading::after {
   content: '';
   position: absolute;
@@ -504,84 +495,141 @@ body {
   background: radial-gradient(ellipse at 50% 35%, rgba(170, 230, 255, 0.5), transparent 65%);
   opacity: 0;
   pointer-events: none;
-  animation: room-strike-burst 5s ease-out 0.8s infinite;
+}
+
+.room-selection-heading.is-striking::after {
+  animation: room-strike-burst 800ms ease-out var(--impact-delay) forwards;
 }
 
 [data-theme="light"] .room-selection-heading::after {
   background: radial-gradient(ellipse at 50% 35%, rgba(59, 130, 246, 0.18), transparent 65%);
 }
 
+/* During a full strike the real cards are hidden (but still clickable) under
+   their broken copies, which sit pixel for pixel on top of them */
+.room-list.is-shattering .room-row {
+  opacity: 0;
+}
+
+.room-shards {
+  position: absolute;
+  z-index: 4;
+  pointer-events: none;
+}
+
+.room-shard {
+  position: absolute;
+  inset: 0;
+  animation:
+    room-shard-split 140ms cubic-bezier(0.2, 0.9, 0.3, 1) var(--impact-delay) forwards,
+    room-shard-join 420ms ease-in-out var(--join-delay) forwards;
+}
+
+.room-shard > .room-row {
+  height: 100%;
+}
+
+/* The bolt itself: drawn top to bottom, flickers, then fades */
+.strike-overlay {
+  position: absolute;
+  left: 0;
+  top: 0;
+  z-index: 5;
+  overflow: visible;
+  pointer-events: none;
+  filter: drop-shadow(0 0 4px rgba(255, 214, 0, 0.95)) drop-shadow(0 0 12px rgba(0, 200, 255, 0.75));
+  animation: strike-flicker 1200ms linear forwards;
+}
+
+.strike-bolt {
+  fill: none;
+  stroke: #fff6b0;
+  stroke-width: 3;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+  stroke-dasharray: 1;
+  stroke-dashoffset: 1;
+  animation: strike-draw var(--draw-ms) linear forwards;
+}
+
+.strike-bolt.is-fork {
+  stroke-width: 1.5;
+  animation: strike-draw 120ms linear var(--fork-delay) forwards;
+}
+
+[data-theme="light"] .strike-overlay { filter: none; }
+[data-theme="light"] .strike-bolt { stroke: #d97706; }
+
 @keyframes room-heading-enter {
   from { opacity: 0; transform: translateY(6px); }
   to { opacity: 1; transform: translateY(0); }
 }
 
-@keyframes room-bolt-strike {
-  0%, 66% { opacity: 0; transform: translateX(-50%) scaleY(0); }
-  68% { opacity: 1; transform: translateX(-50%) scaleY(1); }
-  74% { opacity: 1; }
-  75% { opacity: 0.25; }
-  76.5% { opacity: 1; }
-  81% { opacity: 1; }
-  82% { opacity: 0.4; }
-  83% { opacity: 1; }
-  88%, 100% { opacity: 0; transform: translateX(-50%) scaleY(1); }
+@keyframes room-word-split {
+  to { transform: translateX(calc(var(--split-dir) * 16px)); }
+}
+
+@keyframes room-word-join {
+  from { transform: translateX(calc(var(--split-dir) * 16px)); }
+  to { transform: translateX(0); }
 }
 
 /* filter is written out in full at every step (never `none`) so each step
-   interpolates cleanly into the next. The split is a fast burst out
-   (68 -> 70%) and an eased glide back (86 -> 95%). */
-@keyframes room-word-split {
-  0%, 68% {
-    transform: translateX(0);
-    filter: brightness(1) drop-shadow(0 0 0 rgba(0, 200, 255, 0));
-    animation-timing-function: cubic-bezier(0.2, 0.9, 0.3, 1);
-  }
-  70% {
-    transform: translateX(calc(var(--split-dir) * 16px));
-    filter: brightness(1.9) drop-shadow(0 0 12px rgba(0, 200, 255, 0.95));
-    animation-timing-function: linear;
-  }
-  76% { filter: brightness(1.2) drop-shadow(0 0 5px rgba(0, 200, 255, 0.5)); }
-  77.5% { filter: brightness(1.6) drop-shadow(0 0 10px rgba(0, 200, 255, 0.85)); }
-  86% {
-    transform: translateX(calc(var(--split-dir) * 16px));
-    filter: brightness(1) drop-shadow(0 0 0 rgba(0, 200, 255, 0));
-    animation-timing-function: ease-in-out;
-  }
-  95%, 100% {
-    transform: translateX(0);
-    filter: brightness(1) drop-shadow(0 0 0 rgba(0, 200, 255, 0));
-  }
+   interpolates cleanly into the next */
+@keyframes room-word-flash {
+  0% { filter: brightness(1.9) drop-shadow(0 0 12px rgba(0, 200, 255, 0.95)); }
+  45% { filter: brightness(1.2) drop-shadow(0 0 5px rgba(0, 200, 255, 0.5)); }
+  60% { filter: brightness(1.6) drop-shadow(0 0 10px rgba(0, 200, 255, 0.85)); }
+  100% { filter: brightness(1) drop-shadow(0 0 0 rgba(0, 200, 255, 0)); }
 }
 
-@keyframes room-word-split-light {
-  0%, 68% {
-    opacity: 1;
-    transform: translateX(0);
-    animation-timing-function: cubic-bezier(0.2, 0.9, 0.3, 1);
-  }
-  70% { opacity: 0.55; transform: translateX(calc(var(--split-dir) * 16px)); animation-timing-function: linear; }
-  73% { opacity: 1; }
-  76% { opacity: 0.7; }
-  77.5% { opacity: 1; }
-  86% { transform: translateX(calc(var(--split-dir) * 16px)); animation-timing-function: ease-in-out; }
-  95%, 100% { opacity: 1; transform: translateX(0); }
+@keyframes room-word-flicker {
+  0% { opacity: 0.55; }
+  30% { opacity: 1; }
+  45% { opacity: 0.7; }
+  60%, 100% { opacity: 1; }
 }
 
 @keyframes room-strike-burst {
-  0%, 68% { opacity: 0; }
-  70% { opacity: 1; }
-  75% { opacity: 0.3; }
-  76.5% { opacity: 0.8; }
-  86%, 100% { opacity: 0; }
+  0% { opacity: 1; }
+  45% { opacity: 0.3; }
+  60% { opacity: 0.8; }
+  100% { opacity: 0; }
 }
 
+@keyframes room-shard-split {
+  to { transform: translateX(calc(var(--split-dir) * 10px)) rotate(calc(var(--split-dir) * 1.2deg)); }
+}
+
+@keyframes room-shard-join {
+  from { transform: translateX(calc(var(--split-dir) * 10px)) rotate(calc(var(--split-dir) * 1.2deg)); }
+  to { transform: none; }
+}
+
+@keyframes strike-draw {
+  to { stroke-dashoffset: 0; }
+}
+
+@keyframes strike-flicker {
+  0%, 50% { opacity: 1; }
+  54% { opacity: 0.25; }
+  58% { opacity: 1; }
+  66% { opacity: 1; }
+  69% { opacity: 0.4; }
+  72% { opacity: 1; }
+  88%, 100% { opacity: 0; }
+}
+
+/* The script also skips strikes entirely for reduced motion; this covers the
+   entrance and any strike already running when the setting changes */
 @media (prefers-reduced-motion: reduce) {
-  .room-selection-heading,
-  .room-heading-word,
-  .room-selection-heading::after { animation: none; }
-  .room-heading-bolt { display: none; }
+  .room-heading-wrap,
+  .room-selection-heading.is-striking .room-heading-word,
+  .room-selection-heading.is-striking::after,
+  .room-shard { animation: none; }
+  .strike-overlay { display: none; }
+  .room-list.is-shattering .room-row { opacity: 1; }
+  .room-shards { display: none; }
 }
 
 /* Room list: one full-width row per stake, replacing the old 2-3-across card
