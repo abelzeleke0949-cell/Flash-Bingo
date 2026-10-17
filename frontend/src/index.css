@@ -454,26 +454,43 @@ body {
   max-width: 500px;
 }
 
-/* One chip per room rather than one per field, so it reads as a list. Depth
-   comes from the shadow in dark mode and from the border plus --chip-bg alone
-   in light mode, where the blanket rule near the top of this file strips every
-   box-shadow with !important. */
+/* One chip per room rather than one per field, so it reads as a list. Each row
+   carries its room's colour as --room-accent, an "r, g, b" triplet set inline in
+   RoomSelection.jsx and used through rgba() rather than color-mix(), which older
+   Telegram Android WebViews don't support. The colour shows as the border, a
+   gradient fading in from the left edge and a soft glow. Depth comes from the
+   shadow in dark mode and from the border plus tint alone in light mode, where
+   the blanket rule near the top of this file strips every box-shadow with
+   !important. */
 .room-row {
   display: flex;
   align-items: center;
   gap: 12px;
   width: 100%;
   padding: 12px 14px;
-  border: 1px solid var(--glass-border);
+  border: 1px solid rgba(var(--room-accent), 0.55);
   border-radius: 14px;
-  background: var(--chip-bg);
-  box-shadow: 0 4px 14px rgba(0, 0, 0, 0.28);
+  background:
+    linear-gradient(100deg, rgba(var(--room-accent), 0.24) 0%, rgba(var(--room-accent), 0.07) 45%, transparent 80%),
+    var(--chip-bg);
+  box-shadow: 0 4px 14px rgba(0, 0, 0, 0.28), 0 0 16px rgba(var(--room-accent), 0.16);
   text-align: left;
 }
 
-/* Per-room emoji tile on the left of each row. The tint comes from the room's
-   --room-accent triplet (set inline in RoomSelection.jsx) via rgba() rather
-   than color-mix(), which older Telegram Android WebViews don't support. */
+/* A round is being played in this room right now: the glow pulses so the
+   eye goes to the live rooms first */
+.room-row.is-playing {
+  border-color: rgba(var(--room-accent), 0.9);
+  animation: room-live-glow 2s ease-in-out infinite;
+}
+
+@keyframes room-live-glow {
+  0%, 100% { box-shadow: 0 4px 14px rgba(0, 0, 0, 0.28), 0 0 10px rgba(var(--room-accent), 0.25); }
+  50% { box-shadow: 0 4px 14px rgba(0, 0, 0, 0.28), 0 0 26px rgba(var(--room-accent), 0.6); }
+}
+
+/* Per-room emoji tile on the left of each row, tinted from the row's
+   --room-accent */
 .room-icon {
   flex: 0 0 auto;
   display: flex;
@@ -530,10 +547,26 @@ body {
   text-overflow: ellipsis;
 }
 
-/* The stake keeps the old card's cyan accent. --primary-color is #000000 in
-   light mode, so this needs no light-theme override. */
+/* The stake is what players choose by, so it's the biggest, boldest text on
+   the card, in the room's own colour. Light mode keeps --primary-color (black):
+   the lighter accents (gold, green) are unreadable on white, and the row's
+   tint already carries the colour there. */
 .room-field-value.is-bet {
+  font-size: 22px;
+  font-weight: 900;
+  color: rgb(var(--room-accent));
+}
+
+[data-theme="light"] .room-field-value.is-bet {
   color: var(--primary-color);
+}
+
+/* "ደራሽ" in front of the prize amount — smaller so the number stays the focus */
+.room-win-prefix {
+  margin-right: 5px;
+  font-size: 0.8em;
+  font-weight: 700;
+  opacity: 0.85;
 }
 
 /* The prize amount gets the same gold the winner card uses for the amount won,
@@ -575,8 +608,22 @@ body {
 }
 
 [data-theme="light"] .room-row {
-  background: #ffffff;
-  border: 1px solid var(--glass-border);
+  background:
+    linear-gradient(100deg, rgba(var(--room-accent), 0.16) 0%, rgba(var(--room-accent), 0.04) 45%, transparent 80%),
+    #ffffff;
+  border: 1px solid rgba(var(--room-accent), 0.6);
+}
+
+/* No shadows in light mode, so a live room pulses a coloured outline instead */
+[data-theme="light"] .room-row.is-playing {
+  animation: room-live-outline 2s ease-in-out infinite;
+  outline: 2px solid rgba(var(--room-accent), 0.35);
+  outline-offset: -1px;
+}
+
+@keyframes room-live-outline {
+  0%, 100% { outline-color: rgba(var(--room-accent), 0.25); }
+  50% { outline-color: rgba(var(--room-accent), 0.85); }
 }
 
 /* Narrow phones (Telegram WebView at 320-360px): tighten padding, label size
@@ -587,6 +634,7 @@ body {
   .room-icon { width: 38px; height: 38px; font-size: 21px; border-radius: 10px; }
   .room-field-label { font-size: 10px; letter-spacing: 0.4px; }
   .room-field-value { font-size: 14px; }
+  .room-field-value.is-bet { font-size: 19px; }
   .btn.btn-join { padding: 10px 14px; font-size: 13px; }
 }
 
@@ -656,6 +704,8 @@ body {
 
 @media (prefers-reduced-motion: reduce) {
   .room-status-badge.is-playing .room-status-dot { animation: none; }
+  .room-row.is-playing,
+  [data-theme="light"] .room-row.is-playing { animation: none; }
 }
 
 /* Called-numbers history bubbles (in-game live numbers panel) */

@@ -49,9 +49,15 @@ export default function RoomSelection({ onSelectRoom, roomStatuses }) {
           const pool = formatBirr(status?.pool);
 
           return (
-            <div className="room-row" key={stake}>
+            // --room-accent is set on the whole row: the border, tint, glow,
+            // icon tile and stake amount all take the room's colour from it
+            <div
+              className={`room-row ${isPlaying ? 'is-playing' : ''}`}
+              style={{ '--room-accent': accent }}
+              key={stake}
+            >
               {/* Decorative — the stake is already read out by the BET field */}
-              <div className="room-icon" style={{ '--room-accent': accent }} aria-hidden="true">
+              <div className="room-icon" aria-hidden="true">
                 {emoji}
               </div>
 
@@ -66,7 +72,9 @@ export default function RoomSelection({ onSelectRoom, roomStatuses }) {
                   {/* Gold only for a real amount — a gold em-dash would read as
                       a broken value rather than "not available yet". */}
                   <span className={`room-field-value ${pool !== null ? 'is-win' : ''}`}>
-                    {pool !== null ? `${pool} ብር` : '—'}
+                    {pool !== null ? (
+                      <><span className="room-win-prefix">ደራሽ</span>{pool} ብር</>
+                    ) : '—'}
                   </span>
                 </div>
 
