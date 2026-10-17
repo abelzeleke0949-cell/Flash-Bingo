@@ -33,15 +33,20 @@ function formatBirr(amount) {
 export default function RoomSelection({ onSelectRoom, roomStatuses }) {
   return (
     <div className="room-selection-screen">
-      {/* Every few seconds a lightning bolt strikes the heading — see
-          .room-heading-bolt in index.css */}
-      <h2 className="room-selection-heading">
-        <span className="room-heading-bolt" aria-hidden="true">
-          <svg viewBox="0 0 24 48">
-            <polygon points="15,0 4,27 11,27 6,48 21,19 13,19 19,0" />
-          </svg>
+      {/* Every few seconds a lightning bolt strikes between the two words
+          and splits them apart; they rejoin when it fades — see
+          .room-selection-heading in index.css. The aria-label keeps the
+          heading read as one phrase, since the gap span replaces the space. */}
+      <h2 className="room-selection-heading" aria-label="ክፍል ይምረጡ">
+        <span className="room-heading-word is-left" aria-hidden="true">ክፍል</span>
+        <span className="room-heading-gap" aria-hidden="true">
+          <span className="room-heading-bolt">
+            <svg viewBox="0 0 24 48" preserveAspectRatio="none">
+              <polygon points="15,0 4,27 11,27 6,48 21,19 13,19 19,0" />
+            </svg>
+          </span>
         </span>
-        <span className="room-heading-text">ክፍል ይምረጡ</span>
+        <span className="room-heading-word is-right" aria-hidden="true">ይምረጡ</span>
       </h2>
 
       <div className="room-list">
