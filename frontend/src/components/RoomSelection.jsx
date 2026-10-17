@@ -3,9 +3,10 @@ import React from 'react';
 // `stake` drives the socket/API calls; `label` is the already-formatted display
 // string. The old `description` was never rendered, and `maxCards` duplicated a
 // server-side rule it had already drifted from (the engine grants 6 cards in the
-// 10 birr room and 4 everywhere else) while the card-selection screen already
+// 5 and 10 birr rooms and 4 everywhere else) while the card-selection screen already
 // states the limit — so both fields are gone.
 const ROOMS = [
+  { stake: 5, label: '5 ብር' },
   { stake: 10, label: '10 ብር' },
   // { stake: 20, label: '20 ብር' },
   { stake: 30, label: '30 ብር' },
@@ -16,7 +17,7 @@ const ROOMS = [
 // Amounts elsewhere print as plain digits + ' ብር' (header balance, the in-game
 // ደራሽ, the card-selection total). Match that, but group thousands because the
 // 100 birr room can reach 40,000 (500 cards x 100 x 0.8). The decimal branch
-// can't fire with the current stakes — 10/30/50/100 x 0.8 are all integers —
+// can't fire with the current stakes — 5/10/30/50/100 x 0.8 are all integers —
 // it's only there so a future odd stake can't print 47.99999999.
 function formatBirr(amount) {
   if (typeof amount !== 'number' || !Number.isFinite(amount)) return null;

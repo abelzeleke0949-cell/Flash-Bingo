@@ -10,7 +10,7 @@ const DIAG_UP = { label: 'ሰያፍ ↗', cells: [4, 8, 12, 16, 20] };
 const CORNERS = { label: '4 ማዕዘኖች', cells: [0, 4, 20, 24] };
 const SINGLE_LINES = [...ROWS, ...COLS, DIAG_DOWN, DIAG_UP, CORNERS];
 
-// Example winning cards for the 2-line and 3-line rooms. There are too many
+// Example winning cards for the 2-, 3- and 4-line rooms. There are too many
 // combinations to show them all, so these cover each kind of shape.
 const TWO_LINE_EXAMPLES = [
   [ROWS[0], ROWS[4]],
@@ -34,12 +34,24 @@ const THREE_LINE_EXAMPLES = [
   [CORNERS, ROWS[2], COLS[2]],
   [ROWS[1], ROWS[2], ROWS[3]],
 ];
+const FOUR_LINE_EXAMPLES = [
+  [ROWS[0], ROWS[1], ROWS[3], ROWS[4]],
+  [COLS[0], COLS[1], COLS[3], COLS[4]],
+  [DIAG_DOWN, DIAG_UP, ROWS[2], COLS[2]],
+  [ROWS[0], ROWS[2], ROWS[4], COLS[2]],
+  [COLS[0], COLS[2], COLS[4], ROWS[2]],
+  [CORNERS, DIAG_DOWN, DIAG_UP, ROWS[2]],
+  [CORNERS, ROWS[2], COLS[2], DIAG_DOWN],
+  [ROWS[1], ROWS[2], ROWS[3], COLS[2]],
+  [COLS[1], COLS[2], COLS[3], ROWS[2]],
+];
 
 const STEP_MS = 1500;
 
 function examplesFor(required) {
   if (required === 1) return SINGLE_LINES.map(line => [line]);
-  return required === 2 ? TWO_LINE_EXAMPLES : THREE_LINE_EXAMPLES;
+  if (required === 2) return TWO_LINE_EXAMPLES;
+  return required === 3 ? THREE_LINE_EXAMPLES : FOUR_LINE_EXAMPLES;
 }
 
 // Watch-mode helper: a small card cycling through example winning cards for

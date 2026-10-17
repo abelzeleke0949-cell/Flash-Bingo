@@ -492,13 +492,14 @@ class GameEngine extends EventEmitter {
         }
     }
 
-    // Rooms where the 4 corners count as a win in their own right. Kept as one
-    // predicate because three places need it in step: the win rule below, the
-    // winning-pattern highlighter, and the client's copy in utils/bingoWin.js —
-    // if they ever disagree a claim validates but highlights nothing, or the
-    // auto-play button fires on a pattern the server rejects.
-    get cornersCountAsWin() {
-        return this.stake === 10 || this.stake === 30;
+    // Completed lines needed to win in this room, before any anti-stalling
+    // penalty. Kept in step with the client's copy in utils/bingoWin.js — if
+    // they ever disagree the auto-play button fires on a pattern the server
+    // rejects, or the watch-mode rule shows the wrong count.
+    //   5 / 10 birr: 1 line, 30 birr: 2 lines, 50 birr: 3 lines, 100 birr: 4 lines
+    get linesRequired() {
+        if (this.stake === 5 || this.stake === 10) return 1;
+        return this.stake === 30 ? 2 : this.stake === 50 ? 3 : 4;
     }
 
     fullCheckWin(cardNumbers, markedNumbers, extraLinesRequired = 0) {
@@ -531,21 +532,20 @@ class GameEngine extends EventEmitter {
             completedLines.push('diag2');
         }
 
-        // Check 4 corners and count it as a line for 30/50/100 birr rooms
+        // The 4 corners count as one line in every room
         const hasFourCorners = grid[0] && grid[4] && grid[20] && grid[24];
         if (hasFourCorners) {
             completedLines.push('corners');
         }
 
-        // Stake-specific win conditions:
-        // 10 birr: 1 line OR 4 corners (standalone)
-        // 30 birr: 2 lines (4 corners counts as 1 line, need 1 more)
-        // 50/100 birr: 3 lines (4 corners counts as 1 line, need 2 more)
-        
+        // Stake-specific win conditions (see linesRequired):
+        // 5 / 10 birr: 1 line (4 corners alone wins)
+        // 30 birr: 2 lines, 50 birr: 3 lines, 100 birr: 4 lines
+
         // extraLinesRequired is an anti-stalling penalty: it goes up by 1 each
         // time a player lets a completed line's claim window lapse without
         // hitting the bingo button — see lapseOpenWinWindows().
-        const requiredLines = (this.stake === 10 ? 1 : this.stake === 30 ? 2 : 3) + extraLinesRequired;
+        const requiredLines = this.linesRequired + extraLinesRequired;
 
         if (completedLines.length >= requiredLines) {
             return true;
@@ -588,13 +588,11 @@ class GameEngine extends EventEmitter {
         if(diag2.every(j => grid[j])) {
             diag2.forEach(idx => allPatternIndexes.add(idx));
         }
-        // 4 corners (only the rooms where corners win — otherwise a corners
-        // win would validate but highlight nothing on the winner card)
-        if (this.cornersCountAsWin) {
-            const corners = [0,4,20,24];
-            if(corners.every(j => grid[j])) {
-                corners.forEach(idx => allPatternIndexes.add(idx));
-            }
+        // 4 corners — a line in every room, the same as fullCheckWin counts it,
+        // so a win that used the corners shows them lit on the winner card
+        const corners = [0,4,20,24];
+        if(corners.every(j => grid[j])) {
+            corners.forEach(idx => allPatternIndexes.add(idx));
         }
 
         return Array.from(allPatternIndexes).sort((a, b) => a - b);
@@ -925,7 +923,7 @@ class GameEngine extends EventEmitter {
             if (existing.timeout) clearTimeout(existing.timeout); // Clear old timeout if migrating
         }
         
-        const limit = this.stake === 10 ? 6 : 4;
+        const limit = this.stake === 5 || this.stake === 10 ? 6 : 4;
         let count = 0;
         for (const [_, lock] of this.softLocks) {
             if (lock.userId === userId) count++;

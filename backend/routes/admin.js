@@ -17,7 +17,7 @@ const { notifyAgent } = require('../bot/agentBot');
 // Kept in sync with the hardcoded STAKES list in index.js — there's no
 // DB-driven room config in this app, so bot settings are still keyed by
 // this fixed stake list.
-const STAKES = [10, 30, 50, 100];
+const STAKES = [5, 10, 30, 50, 100];
 
 // ============================================
 // ADMIN AUTHENTICATION MIDDLEWARE

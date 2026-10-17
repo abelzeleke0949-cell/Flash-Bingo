@@ -15,7 +15,7 @@ const User = require('../models/User');
 const Game = require('../models/Game');
 const BotRoomConfig = require('../models/BotRoomConfig');
 
-const STAKES = [10, 30, 50, 100];
+const STAKES = [5, 10, 30, 50, 100];
 const round2 = (n) => Math.round(n * 100) / 100;
 
 async function main() {
