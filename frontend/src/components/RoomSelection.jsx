@@ -31,22 +31,20 @@ function formatBirr(amount) {
 }
 
 // ---------- lightning strike ----------
-// Every STRIKE_EVERY_MS a bolt strikes the heading and splits its two words.
-// Every FULL_STRIKE_EVERY-th strike (the first one included) is a full strike:
-// the bolt carries on down through every room card, breaking each one in two
-// along the bolt's own jagged path. A new random path is drawn every strike,
-// so the broken edges never have the same shape twice.
+// Every STRIKE_EVERY_MS a bolt strikes down from above the heading, through
+// the gap between its two words and on through every room card, splitting
+// the heading and breaking each card in two along the bolt's own jagged path.
+// A new random path is drawn every strike, so the broken edges never have the
+// same shape twice.
 //
-// The cards themselves never move. During a full strike they're hidden
-// (still clickable) under an overlay of copies, each clipped to the left or
-// right of the crack; the copies split apart as the bolt reaches them and
-// rejoin together at JOIN_AT_MS, after which the overlay is removed and the
-// real cards show again, pixel for pixel where the copies were.
+// The cards themselves never move. During a strike they're hidden (still
+// clickable) under an overlay of copies, each clipped to the left or right of
+// the crack; the copies split apart as the bolt reaches them and rejoin
+// together at JOIN_AT_MS, after which the overlay is removed and the real
+// cards show again, pixel for pixel where the copies were.
 const FIRST_STRIKE_MS = 900;
 const STRIKE_EVERY_MS = 5000;
-const FULL_STRIKE_EVERY = 3;
-const DRAW_MS_HEADING = 140; // bolt travel time, top to bottom
-const DRAW_MS_FULL = 480;
+const DRAW_MS = 480; // bolt travel time, top to bottom
 const JOIN_AT_MS = 1000;
 const STRIKE_DONE_MS = 1500;
 const CLIP_OUTSET = 30; // keeps each card's glow inside its half's clip
@@ -67,7 +65,7 @@ function xAt(path, y) {
 
 // Measures the heading and cards, and draws a new random bolt through them.
 // Coordinates are relative to the screen container, which the overlay covers.
-function buildStrike(full, refs) {
+function buildStrike(refs) {
   const screen = refs.screen.current;
   const heading = refs.heading.current;
   const gap = refs.gap.current;
@@ -77,15 +75,13 @@ function buildStrike(full, refs) {
   const head = heading.getBoundingClientRect();
   const gapBox = gap.getBoundingClientRect();
   const rows = ROOMS.map(({ stake }) => ({ stake, el: refs.rows.current[stake] })).filter(r => r.el);
-  if (full && rows.length === 0) return null;
+  if (rows.length === 0) return null;
 
   const cx = gapBox.left + gapBox.width / 2 - box.left;
   const headTop = head.top - box.top;
   const headBottom = head.bottom - box.top;
   const startY = Math.max(0, headTop - 26);
-  const endY = full
-    ? rows[rows.length - 1].el.getBoundingClientRect().bottom - box.top + 6
-    : headBottom + 2;
+  const endY = rows[rows.length - 1].el.getBoundingClientRect().bottom - box.top + 6;
 
   // The main bolt: short random zigzag steps down. Tight through the heading
   // so it stays in the gap between the words; wilder through the cards.
@@ -98,27 +94,24 @@ function buildStrike(full, refs) {
   }
 
   // When the bolt, drawn top to bottom at an even pace, reaches height y
-  const drawMs = full ? DRAW_MS_FULL : DRAW_MS_HEADING;
   const total = endY - startY;
-  const reachedAt = (y) => Math.round(drawMs * Math.min(1, Math.max(0, (y - startY) / total)));
+  const reachedAt = (y) => Math.round(DRAW_MS * Math.min(1, Math.max(0, (y - startY) / total)));
 
   // A couple of thin forks branching off the bolt beside the cards
   const forks = [];
-  if (full) {
-    for (let f = 0; f < 2; f++) {
-      const from = path[Math.floor(rand(0.3, 0.9) * path.length)];
-      const dir = Math.random() < 0.5 ? -1 : 1;
-      const fork = [from];
-      for (let s = 0; s < 3; s++) {
-        const [px, py] = fork[fork.length - 1];
-        fork.push([px + dir * rand(8, 18), py + rand(8, 16)]);
-      }
-      forks.push({ points: toPoints(fork), delay: reachedAt(from[1]) });
+  for (let f = 0; f < 2; f++) {
+    const from = path[Math.floor(rand(0.3, 0.9) * path.length)];
+    const dir = Math.random() < 0.5 ? -1 : 1;
+    const fork = [from];
+    for (let s = 0; s < 3; s++) {
+      const [px, py] = fork[fork.length - 1];
+      fork.push([px + dir * rand(8, 18), py + rand(8, 16)]);
     }
+    forks.push({ points: toPoints(fork), delay: reachedAt(from[1]) });
   }
 
   // Each card's two halves, cut along the bolt's path where it crosses the card
-  const cards = full ? rows.map(({ stake, el }) => {
+  const cards = rows.map(({ stake, el }) => {
     const r = el.getBoundingClientRect();
     const top = r.top - box.top;
     const left = r.left - box.left;
@@ -138,12 +131,10 @@ function buildStrike(full, refs) {
       rightClip: toPolygon([[w + CLIP_OUTSET, -CLIP_OUTSET], ...crack, [w + CLIP_OUTSET, h + CLIP_OUTSET]]),
       delay: reachedAt(top + h / 2),
     };
-  }) : [];
+  });
 
   return {
     id: Date.now(),
-    full,
-    drawMs,
     width: box.width,
     height: box.height,
     bolt: toPoints(path),
@@ -165,13 +156,11 @@ export default function RoomSelection({ onSelectRoom, roomStatuses }) {
     if (window.matchMedia?.('(prefers-reduced-motion: reduce)').matches) return undefined;
 
     const refs = { screen: screenRef, heading: headingRef, gap: gapRef, rows: rowRefs };
-    let count = 0;
     let timer;
     let doneTimer;
     const run = () => {
       if (!document.hidden) {
-        const next = buildStrike(count % FULL_STRIKE_EVERY === 0, refs);
-        count++;
+        const next = buildStrike(refs);
         if (next) {
           setStrike(next);
           clearTimeout(doneTimer);
@@ -275,14 +264,14 @@ export default function RoomSelection({ onSelectRoom, roomStatuses }) {
         </h2>
       </div>
 
-      <div className={`room-list ${strike?.full ? 'is-shattering' : ''}`}>
+      <div className={`room-list ${strike ? 'is-shattering' : ''}`}>
         {ROOMS.map(room => (
           <React.Fragment key={room.stake}>{renderRow(room, false)}</React.Fragment>
         ))}
       </div>
 
       {/* Broken halves of each card, laid exactly over the real (hidden) card */}
-      {strike?.full && strike.cards.map(card => {
+      {strike && strike.cards.map(card => {
         const room = ROOMS.find(r => r.stake === card.stake);
         const timing = { '--impact-delay': `${card.delay}ms`, '--join-delay': `${JOIN_AT_MS}ms` };
         return (
@@ -303,7 +292,7 @@ export default function RoomSelection({ onSelectRoom, roomStatuses }) {
           className="strike-overlay"
           width={strike.width}
           height={strike.height}
-          style={{ '--draw-ms': `${strike.drawMs}ms` }}
+          style={{ '--draw-ms': `${DRAW_MS}ms` }}
           aria-hidden="true"
         >
           <polyline className="strike-bolt" points={strike.bolt} pathLength="1" />
