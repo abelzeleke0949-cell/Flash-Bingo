@@ -417,21 +417,42 @@ body {
   box-shadow: none;
 }
 
-/* Room selection screen */
+/* Room selection screen. The heading fades up once on arrival, then a soft
+   band of light sweeps across it every 4s and rests in between. The gradient
+   is 2.5x the text width; the visible window shows 0-40% at rest and 60-100%
+   at the start of a sweep, and both read cyan -> blue, so the loop restarts
+   without a visible jump. */
 .room-selection-heading {
   margin: 0 0 20px 0;
   font-size: 24px;
-  background: linear-gradient(90deg, #00c8ff, #0080ff);
+  background: linear-gradient(110deg, #00c8ff 0%, #0080ff 40%, #e6f9ff 50%, #00c8ff 60%, #0080ff 100%);
+  background-size: 250% 100%;
   -webkit-background-clip: text;
+  background-clip: text;
   -webkit-text-fill-color: transparent;
   font-weight: 900;
+  animation:
+    room-heading-enter 0.6s ease-out both,
+    room-heading-shimmer 4s ease-in-out 0.6s infinite;
 }
 
+/* Same sweep in light mode, on near-black text with a blue band */
 [data-theme="light"] .room-selection-heading {
-  background: none;
-  -webkit-background-clip: unset;
-  -webkit-text-fill-color: #000000;
-  color: #000000;
+  background-image: linear-gradient(110deg, #000000 0%, #1f2937 40%, #3b82f6 50%, #000000 60%, #1f2937 100%);
+}
+
+@keyframes room-heading-enter {
+  from { opacity: 0; transform: translateY(6px); }
+  to { opacity: 1; transform: translateY(0); }
+}
+
+@keyframes room-heading-shimmer {
+  0% { background-position: 100% 0; }
+  60%, 100% { background-position: 0% 0; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .room-selection-heading { animation: none; background-position: 0% 0; }
 }
 
 /* Room list: one full-width row per stake, replacing the old 2-3-across card
