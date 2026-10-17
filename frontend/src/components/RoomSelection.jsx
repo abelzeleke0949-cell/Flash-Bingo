@@ -209,7 +209,8 @@ export default function RoomSelection({ onSelectRoom, roomStatuses }) {
             <span className="room-field-label">POSSIBLE WIN</span>
             {/* Gold only for a real amount — a gold em-dash would read as
                 a broken value rather than "not available yet". */}
-            <span className={`room-field-value ${pool !== null ? 'is-win' : ''}`}>
+            {/* has-prize: only a real, non-zero prize gets the breathing glow */}
+            <span className={`room-field-value ${pool !== null ? 'is-win' : ''} ${status?.pool > 0 ? 'has-prize' : ''}`}>
               {pool !== null ? (
                 <><span className="room-win-prefix">ደራሽ</span>{pool} ብር</>
               ) : '—'}

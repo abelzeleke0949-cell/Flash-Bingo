@@ -779,6 +779,47 @@ body {
   color: #a16207;
 }
 
+/* A real prize in the pot glows gold and slowly breathes, to draw players in.
+   drop-shadow rather than text-shadow: .room-field-value clips its overflow
+   (for the ellipsis), which would cut a text-shadow off, but a filter is drawn
+   after that clip. */
+.room-field-value.is-win.has-prize {
+  font-size: 17px;
+  font-weight: 900;
+  color: #ffe14d;
+  animation: room-prize-glow 2.4s ease-in-out infinite;
+}
+
+@keyframes room-prize-glow {
+  0%, 100% { filter: drop-shadow(0 0 3px rgba(255, 200, 0, 0.55)) drop-shadow(0 0 8px rgba(255, 170, 0, 0.3)); }
+  50% { filter: drop-shadow(0 0 6px rgba(255, 215, 0, 0.95)) drop-shadow(0 0 16px rgba(255, 170, 0, 0.6)); }
+}
+
+/* Light mode has no glows (blanket rule at the top), so the prize sits on a
+   soft amber highlight that breathes instead */
+[data-theme="light"] .room-field-value.is-win.has-prize {
+  padding: 1px 8px;
+  border-radius: 999px;
+  color: #a16207;
+  animation-name: room-prize-glow-light;
+}
+
+@keyframes room-prize-glow-light {
+  0%, 100% { background-color: rgba(245, 158, 11, 0.12); }
+  50% { background-color: rgba(245, 158, 11, 0.3); }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .room-field-value.is-win.has-prize {
+    animation: none;
+    filter: drop-shadow(0 0 5px rgba(255, 215, 0, 0.8));
+  }
+  [data-theme="light"] .room-field-value.is-win.has-prize {
+    filter: none;
+    background-color: rgba(245, 158, 11, 0.2);
+  }
+}
+
 /* Spectator notice in watch mode — same gold/amber pair as the prize amount */
 .watch-notice {
   color: #ffd700;
@@ -833,6 +874,7 @@ body {
   .room-field-label { font-size: 10px; letter-spacing: 0.4px; }
   .room-field-value { font-size: 14px; }
   .room-field-value.is-bet { font-size: 19px; }
+  .room-field-value.is-win.has-prize { font-size: 15px; }
   .btn.btn-join { padding: 10px 14px; font-size: 13px; }
 }
 
