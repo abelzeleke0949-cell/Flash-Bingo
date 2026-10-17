@@ -221,7 +221,7 @@ function buildRoomsStatus() {
         snapshot[stake] = {
             state: engine.state,
             playing: engine.state === 'PLAYING' || engine.state === 'SETTLING',
-            // Live prize pool (collected stake minus the 20% commission) for the
+            // Live prize pool (collected stake minus the room's commission) for the
             // room list's POSSIBLE WIN field. Read off the engine's cached value
             // rather than recomputed, so this stays synchronous and DB-free.
             pool: engine.lastPool || 0

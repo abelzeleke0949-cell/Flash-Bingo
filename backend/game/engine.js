@@ -19,12 +19,21 @@ const HUMAN_CLAIM_WINDOW_MS = NUMBER_CALL_INTERVAL_MS + WIN_CLAIM_GRACE_MS;
 
 const round2 = (n) => Math.round(n * 100) / 100;
 
-// Commission is fixed FIRST as exactly 20% of the collected stake; whatever
-// remains is the prize pool. This guarantees a consistent cut regardless of
-// how many winners later split the pool.
-function computeCommission(totalStake) {
+// House cut per room, as a fraction of the collected stake. The 5 birr room
+// takes 40% (2 birr of every 5 birr card); every other room takes 20%.
+const DEFAULT_COMMISSION_RATE = 0.2;
+const COMMISSION_RATE_BY_STAKE = { 5: 0.4 };
+
+function commissionRateFor(stake) {
+    return COMMISSION_RATE_BY_STAKE[stake] ?? DEFAULT_COMMISSION_RATE;
+}
+
+// Commission is fixed FIRST as exactly the room's rate of the collected
+// stake; whatever remains is the prize pool. This guarantees a consistent cut
+// regardless of how many winners later split the pool.
+function computeCommission(totalStake, rate = DEFAULT_COMMISSION_RATE) {
     const stake = round2(totalStake || 0);
-    const commission = round2(stake * 0.2);
+    const commission = round2(stake * rate);
     return { commission, pool: round2(stake - commission) };
 }
 
@@ -761,8 +770,9 @@ class GameEngine extends EventEmitter {
         // round" message) for the whole gap between rounds.
         this.io.to(`room-${this.stake}`).emit('gameState', await this.getGameState());
 
-        // Commission is locked at exactly 20% of the stake; the rest is split
-        const { commission, pool } = computeCommission(game.totalStake);
+        // Commission is locked at exactly the room's rate of the stake; the rest is split
+        const rate = commissionRateFor(this.stake);
+        const { commission, pool } = computeCommission(game.totalStake, rate);
         const winnerCount = Math.max(1, game.winners.length);
         const shares = splitEvenly(pool, winnerCount);
 
@@ -775,7 +785,7 @@ class GameEngine extends EventEmitter {
             })));
         }
 
-        console.log(`[SETTLEMENT] Stake ${round2(game.totalStake)} birr — commission ${commission} birr (20%), pool ${pool} birr split by ${winnerCount} winner(s): ${shares.join(', ')}`);
+        console.log(`[SETTLEMENT] Stake ${round2(game.totalStake)} birr — commission ${commission} birr (${Math.round(rate * 100)}%), pool ${pool} birr split by ${winnerCount} winner(s): ${shares.join(', ')}`);
 
         // Credit wallets FIRST so the results payload already carries each
         // winner's true post-payout balance — money arrives instantly.
@@ -981,7 +991,7 @@ class GameEngine extends EventEmitter {
         // tick (human buys), so this is at most 1s stale while cards are selling
         // and exact once the round is playing, since purchases are gated on the
         // game still being 'waiting'.
-        const pool = computeCommission(game.totalStake).pool;
+        const pool = computeCommission(game.totalStake, commissionRateFor(this.stake)).pool;
         this.lastPool = pool;
 
         return {
@@ -989,7 +999,7 @@ class GameEngine extends EventEmitter {
             status: game.status,
             state: this.state,
             countdown: this.countdown,
-            totalStake: pool, // Display actual winning pot (stake minus 20% commission)
+            totalStake: pool, // Display actual winning pot (stake minus the room's commission)
             rawTotalStake: game.totalStake,
             playersCount: uniquePlayers,
             cardsCount: game.cards ? game.cards.length : 0, // Total cards bought this round, vs playersCount (unique buyers)
@@ -1000,4 +1010,4 @@ class GameEngine extends EventEmitter {
     }
 }
 
-module.exports = { GameEngine, generateCard, ensureWaitingGame, normalizeCardId, scatteredCallOrder, TOTAL_CARDS, CARD_COOLDOWN_ROUNDS, REPEAT_WINS_TO_LOCK, REPEAT_WIN_WINDOW_ROUNDS };
+module.exports = { GameEngine, generateCard, ensureWaitingGame, normalizeCardId, computeCommission, commissionRateFor, scatteredCallOrder, TOTAL_CARDS, CARD_COOLDOWN_ROUNDS, REPEAT_WINS_TO_LOCK, REPEAT_WIN_WINDOW_ROUNDS };

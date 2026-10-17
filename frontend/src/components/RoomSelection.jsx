@@ -5,19 +5,22 @@ import React from 'react';
 // server-side rule it had already drifted from (the engine grants 6 cards in the
 // 5 and 10 birr rooms and 4 everywhere else) while the card-selection screen already
 // states the limit — so both fields are gone.
+// `emoji` and `accent` (an "r, g, b" triplet, so the CSS can tint it with any
+// alpha) give each room its own icon tile; they climb in value with the stake.
 const ROOMS = [
-  { stake: 5, label: '5 ብር' },
-  { stake: 10, label: '10 ብር' },
+  { stake: 5, label: '5 ብር', emoji: '💸', accent: '34, 197, 94' },
+  { stake: 10, label: '10 ብር', emoji: '🎯', accent: '59, 130, 246' },
   // { stake: 20, label: '20 ብር' },
-  { stake: 30, label: '30 ብር' },
-  { stake: 50, label: '50 ብር' },
-  { stake: 100, label: '100 ብር' },
+  { stake: 30, label: '30 ብር', emoji: '🔥', accent: '249, 115, 22' },
+  { stake: 50, label: '50 ብር', emoji: '💎', accent: '168, 85, 247' },
+  { stake: 100, label: '100 ብር', emoji: '👑', accent: '234, 179, 8' },
 ];
 
 // Amounts elsewhere print as plain digits + ' ብር' (header balance, the in-game
 // ደራሽ, the card-selection total). Match that, but group thousands because the
 // 100 birr room can reach 40,000 (500 cards x 100 x 0.8). The decimal branch
-// can't fire with the current stakes — 5/10/30/50/100 x 0.8 are all integers —
+// can't fire with the current stakes — 5 x 0.6 and 10/30/50/100 x 0.8 are all
+// integers —
 // it's only there so a future odd stake can't print 47.99999999.
 function formatBirr(amount) {
   if (typeof amount !== 'number' || !Number.isFinite(amount)) return null;
@@ -35,7 +38,7 @@ export default function RoomSelection({ onSelectRoom, roomStatuses }) {
       </h2>
 
       <div className="room-list">
-        {ROOMS.map(({ stake, label }) => {
+        {ROOMS.map(({ stake, label, emoji, accent }) => {
           // null until the first 'roomsStatus' arrives — the rows keep their
           // full height and show placeholders so nothing jumps when it lands.
           const status = roomStatuses ? roomStatuses[stake] : null;
@@ -47,6 +50,11 @@ export default function RoomSelection({ onSelectRoom, roomStatuses }) {
 
           return (
             <div className="room-row" key={stake}>
+              {/* Decorative — the stake is already read out by the BET field */}
+              <div className="room-icon" style={{ '--room-accent': accent }} aria-hidden="true">
+                {emoji}
+              </div>
+
               <div className="room-fields">
                 <div className="room-field">
                   <span className="room-field-label">BET</span>

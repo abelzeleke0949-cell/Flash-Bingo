@@ -374,3 +374,13 @@ test('a robot taken out of a round gets its stake back', async () => {
     assert.equal(pulled.$inc.totalStake, -20);
     assert.equal(refunded, 20);
 });
+
+// ---------- house cut ----------
+test('the 5 birr room keeps 40% for the house; every other room keeps 20%', () => {
+    const { computeCommission, commissionRateFor } = require('../game/engine');
+    // 2 players x 1 card x 5 birr: house 4, prize 6
+    assert.deepEqual(computeCommission(10, commissionRateFor(5)), { commission: 4, pool: 6 });
+    // 2 cards x 10 birr at the usual 20%
+    assert.deepEqual(computeCommission(20, commissionRateFor(10)), { commission: 4, pool: 16 });
+    for (const stake of [10, 30, 50, 100]) assert.equal(commissionRateFor(stake), 0.2);
+});
