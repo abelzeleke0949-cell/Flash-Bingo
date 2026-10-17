@@ -324,10 +324,11 @@ test('each countdown — including one restarted for lack of players — reads t
 test('a room waiting with robots off gets robots once they are switched on', async () => {
     let saved = { stake: 30, enabled: false, botCount: 0 };
     BotRoomConfig.findOne = () => query({ ...saved });
-    const manager = new BotManager({}, {});
+    const engine = bareEngine(30);
+    // The engine is attached like a real room, so the manager has its per-room state
+    const manager = new BotManager({}, { 30: engine });
     let joined = 0;
     manager.holdLockedCards = async (_s, _e, _g, _c, _set, candidates) => { joined = candidates.length; return []; };
-    const engine = bareEngine(30);
 
     await manager.handleCountdownStarted(30, engine, 'g1');     // robots off: nobody joins
     assert.equal(joined, 0);
@@ -335,8 +336,13 @@ test('a room waiting with robots off gets robots once they are switched on', asy
     saved = { stake: 30, enabled: true, botCount: 3 };
     // The robot pool lookup needs the database — stop right after the settings check
     const User = require('../models/User');
+    const realFind = User.find;
     User.find = () => { throw Object.assign(new Error('pool lookup reached'), { reached: true }); };
-    await assert.rejects(manager.handleCountdownStarted(30, engine, 'g1'), e => e.reached === true);
+    try {
+        await assert.rejects(manager.handleCountdownStarted(30, engine, 'g1'), e => e.reached === true);
+    } finally {
+        User.find = realFind;
+    }
 });
 
 test('a queued robot purchase still goes through after the settings change mid-round', async () => {
