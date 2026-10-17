@@ -33,8 +33,15 @@ function formatBirr(amount) {
 export default function RoomSelection({ onSelectRoom, roomStatuses }) {
   return (
     <div className="room-selection-screen">
+      {/* Every few seconds a lightning bolt strikes the heading — see
+          .room-heading-bolt in index.css */}
       <h2 className="room-selection-heading">
-        ክፍል ይምረጡ (Choose Room)
+        <span className="room-heading-bolt" aria-hidden="true">
+          <svg viewBox="0 0 24 48">
+            <polygon points="15,0 4,27 11,27 6,48 21,19 13,19 19,0" />
+          </svg>
+        </span>
+        <span className="room-heading-text">ክፍል ይምረጡ</span>
       </h2>
 
       <div className="room-list">

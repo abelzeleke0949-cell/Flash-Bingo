@@ -417,28 +417,79 @@ body {
   box-shadow: none;
 }
 
-/* Room selection screen. The heading fades up once on arrival, then a soft
-   band of light sweeps across it every 4s and rests in between. The gradient
-   is 2.5x the text width; the visible window shows 0-40% at rest and 60-100%
-   at the start of a sweep, and both read cyan -> blue, so the loop restarts
-   without a visible jump. */
+/* Room selection screen. The heading fades up once on arrival; then every 5s
+   a lightning bolt strikes it from above. Three animations share one 5s
+   timeline (all start after the entrance, 0.8s): the bolt drops in (~68-70%),
+   flickers and fades; at the moment it lands the text flashes and jolts, and
+   a soft burst of light (::after) flashes behind it. The h2 is shrink-wrapped
+   by the screen's centred flex column, so the bolt's left: 50% is the centre
+   of the text. */
 .room-selection-heading {
-  margin: 0 0 20px 0;
-  font-size: 24px;
-  background: linear-gradient(110deg, #00c8ff 0%, #0080ff 40%, #e6f9ff 50%, #00c8ff 60%, #0080ff 100%);
-  background-size: 250% 100%;
+  position: relative;
+  isolation: isolate; /* keeps the ::after burst behind the text, not the page */
+  margin: 14px 0 22px 0;
+  font-size: 28px;
+  font-weight: 900;
+  animation: room-heading-enter 0.6s ease-out both;
+}
+
+.room-heading-text {
+  display: inline-block;
+  background: linear-gradient(90deg, #00c8ff, #0080ff);
   -webkit-background-clip: text;
   background-clip: text;
   -webkit-text-fill-color: transparent;
-  font-weight: 900;
-  animation:
-    room-heading-enter 0.6s ease-out both,
-    room-heading-shimmer 4s ease-in-out 0.6s infinite;
+  animation: room-heading-strike 5s ease-out 0.8s infinite;
 }
 
-/* Same sweep in light mode, on near-black text with a blue band */
-[data-theme="light"] .room-selection-heading {
-  background-image: linear-gradient(110deg, #000000 0%, #1f2937 40%, #3b82f6 50%, #000000 60%, #1f2937 100%);
+[data-theme="light"] .room-heading-text {
+  background: none;
+  -webkit-background-clip: unset;
+  background-clip: unset;
+  -webkit-text-fill-color: #000000;
+  color: #000000;
+  /* No glows in light mode (see the blanket rule at the top) — flicker + jolt only */
+  animation-name: room-heading-strike-light;
+}
+
+.room-heading-bolt {
+  position: absolute;
+  top: -36px;
+  left: 50%;
+  width: 22px;
+  height: 44px;
+  transform: translateX(-50%) scaleY(0);
+  transform-origin: top center;
+  opacity: 0;
+  pointer-events: none;
+  filter: drop-shadow(0 0 5px rgba(255, 214, 0, 0.95)) drop-shadow(0 0 14px rgba(0, 200, 255, 0.7));
+  animation: room-bolt-strike 5s linear 0.8s infinite;
+}
+
+.room-heading-bolt svg {
+  display: block;
+  width: 100%;
+  height: 100%;
+  fill: #fff6b0;
+}
+
+[data-theme="light"] .room-heading-bolt { filter: none; }
+[data-theme="light"] .room-heading-bolt svg { fill: #d97706; }
+
+/* Flash of light behind the text at the moment of impact */
+.room-selection-heading::after {
+  content: '';
+  position: absolute;
+  inset: -12px -28px;
+  z-index: -1;
+  background: radial-gradient(ellipse at 50% 35%, rgba(170, 230, 255, 0.5), transparent 65%);
+  opacity: 0;
+  pointer-events: none;
+  animation: room-strike-burst 5s ease-out 0.8s infinite;
+}
+
+[data-theme="light"] .room-selection-heading::after {
+  background: radial-gradient(ellipse at 50% 35%, rgba(59, 130, 246, 0.18), transparent 65%);
 }
 
 @keyframes room-heading-enter {
@@ -446,13 +497,58 @@ body {
   to { opacity: 1; transform: translateY(0); }
 }
 
-@keyframes room-heading-shimmer {
-  0% { background-position: 100% 0; }
-  60%, 100% { background-position: 0% 0; }
+@keyframes room-bolt-strike {
+  0%, 68% { opacity: 0; transform: translateX(-50%) scaleY(0); }
+  70% { opacity: 1; transform: translateX(-50%) scaleY(1); }
+  73% { opacity: 1; }
+  74% { opacity: 0.2; }
+  75.5% { opacity: 1; }
+  82%, 100% { opacity: 0; transform: translateX(-50%) scaleY(1); }
+}
+
+/* filter is written out in full at every step (never `none`) so each step
+   interpolates cleanly into the next */
+@keyframes room-heading-strike {
+  0%, 69.5% {
+    filter: brightness(1) drop-shadow(0 0 0 rgba(0, 200, 255, 0));
+    transform: translate(0, 0);
+  }
+  70.5% {
+    filter: brightness(1.9) drop-shadow(0 0 12px rgba(0, 200, 255, 0.95));
+    transform: translate(-1px, 1px);
+  }
+  72% { transform: translate(1px, 0); }
+  73.5% { transform: translate(0, 0); }
+  74% { filter: brightness(1.2) drop-shadow(0 0 5px rgba(0, 200, 255, 0.5)); }
+  75.5% { filter: brightness(1.7) drop-shadow(0 0 10px rgba(0, 200, 255, 0.85)); }
+  86%, 100% {
+    filter: brightness(1) drop-shadow(0 0 0 rgba(0, 200, 255, 0));
+    transform: translate(0, 0);
+  }
+}
+
+@keyframes room-heading-strike-light {
+  0%, 69.5% { opacity: 1; transform: translate(0, 0); }
+  70.5% { opacity: 0.55; transform: translate(-1px, 1px); }
+  72% { opacity: 1; transform: translate(1px, 0); }
+  73.5% { transform: translate(0, 0); }
+  74% { opacity: 0.7; }
+  75.5%, 100% { opacity: 1; transform: translate(0, 0); }
+}
+
+@keyframes room-strike-burst {
+  0%, 69.5% { opacity: 0; }
+  70.5% { opacity: 1; }
+  74% { opacity: 0.3; }
+  75.5% { opacity: 0.8; }
+  88%, 100% { opacity: 0; }
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .room-selection-heading { animation: none; background-position: 0% 0; }
+  .room-selection-heading,
+  .room-heading-text,
+  .room-selection-heading::after { animation: none; }
+  .room-heading-bolt { display: none; }
 }
 
 /* Room list: one full-width row per stake, replacing the old 2-3-across card
