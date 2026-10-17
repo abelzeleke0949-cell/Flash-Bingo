@@ -162,7 +162,7 @@ function ensureBotPool(stake, targetCount) {
 // configured count (same floor as the round logic), all uniquely named.
 // Extra accounts are removed, but never one holding a card in the current
 // round. The current round itself is never changed — new settings (including
-// 0 or off) apply from the next round (see BotManager.roundConfig).
+// 0 or off) apply from the next countdown (see BotManager.countdownConfig).
 function syncBotPool(stake, engine) {
     return withPoolLock(async () => {
         await dedupeBotNamesUnlocked();
@@ -209,10 +209,6 @@ class BotManager {
         // Kept per game, not per countdown, so a restart tops the set up instead
         // of drawing a fresh one over quota.
         this.multiCardByStake = new Map();
-        // stake -> { gameId, config }: the robot settings a round started
-        // with. A change made during card selection or play applies from the
-        // next round, so every decision within a round uses this copy.
-        this.roundConfigByStake = new Map();
         for (const stakeKey of Object.keys(engines)) {
             const stake = Number(stakeKey);
             this.seededByStake.set(stake, new Map());
@@ -238,20 +234,20 @@ class BotManager {
         });
     }
 
-    // The robot settings for this round: read once when the round's first
-    // countdown starts, then reused (a countdown restarted for lack of
-    // players is still the same round). Admin changes made after that wait
-    // for the next round.
-    async roundConfig(stake, gameId) {
-        const saved = this.roundConfigByStake.get(stake);
-        if (saved && saved.gameId === String(gameId)) return saved.config;
-        const config = await BotRoomConfig.findOne({ stake }).lean();
-        this.roundConfigByStake.set(stake, { gameId: String(gameId), config });
-        return config;
+    // The robot settings for one countdown, read when it starts. Every robot
+    // purchase queued in that countdown carries this copy and never re-reads
+    // the live settings, so a change made during card selection or play
+    // doesn't touch the robots of that round — it applies from the next
+    // countdown. A countdown restarted for lack of players counts as the
+    // next one: re-reading there is what lets a quiet room that was waiting
+    // with robots off pick robots up once they're switched on (with a
+    // per-round copy it waited for a "next round" that could never start).
+    async countdownConfig(stake) {
+        return BotRoomConfig.findOne({ stake }).lean();
     }
 
     async handleCountdownStarted(stake, engine, gameId) {
-        const config = await this.roundConfig(stake, gameId);
+        const config = await this.countdownConfig(stake);
         if (!config || !config.enabled || config.botCount <= 0) {
             // No robots this round, so none can hold recent winning cards:
             // the cooldown doesn't apply and those cards are free to pick.

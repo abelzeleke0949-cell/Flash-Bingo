@@ -307,29 +307,36 @@ test('cooldown cards are reported as ordinary taken cards', async () => {
 });
 
 // ---------- robot settings apply from the next round ----------
-test('a round keeps the robot settings it started with; the next round uses the new ones', async () => {
-    let saved = { stake: 10, enabled: true, botCount: 5 };
-    let reads = 0;
-    BotRoomConfig.findOne = () => { reads++; return query({ ...saved }); };
+test('each countdown — including one restarted for lack of players — reads the current robot settings', async () => {
+    let saved = { stake: 10, enabled: false, botCount: 0 };
+    BotRoomConfig.findOne = () => query({ ...saved });
     const manager = new BotManager({}, {});
 
-    assert.equal((await manager.roundConfig(10, 'g1')).botCount, 5);
-    saved = { stake: 10, enabled: true, botCount: 0 };          // admin sets 0 mid-round
-    assert.equal((await manager.roundConfig(10, 'g1')).botCount, 5);
-    saved = { stake: 10, enabled: false, botCount: 0 };         // ...or switches robots off
-    assert.equal((await manager.roundConfig(10, 'g1')).enabled, true);
-    assert.equal(reads, 1);
-
-    const next = await manager.roundConfig(10, 'g2');           // next round
-    assert.equal(next.enabled, false);
-    assert.equal(next.botCount, 0);
+    // A quiet room waiting with robots off...
+    assert.equal((await manager.countdownConfig(10)).enabled, false);
+    // ...admin switches them on; the restarted countdown of the same round picks it up
+    saved = { stake: 10, enabled: true, botCount: 4 };
+    const restarted = await manager.countdownConfig(10);
+    assert.equal(restarted.enabled, true);
+    assert.equal(restarted.botCount, 4);
 });
 
-test('rooms keep separate round settings', async () => {
-    BotRoomConfig.findOne = ({ stake }) => query({ stake, enabled: true, botCount: stake === 10 ? 3 : 7 });
+test('a room waiting with robots off gets robots once they are switched on', async () => {
+    let saved = { stake: 30, enabled: false, botCount: 0 };
+    BotRoomConfig.findOne = () => query({ ...saved });
     const manager = new BotManager({}, {});
-    assert.equal((await manager.roundConfig(10, 'a')).botCount, 3);
-    assert.equal((await manager.roundConfig(30, 'b')).botCount, 7);
+    let joined = 0;
+    manager.holdLockedCards = async (_s, _e, _g, _c, _set, candidates) => { joined = candidates.length; return []; };
+    const engine = bareEngine(30);
+
+    await manager.handleCountdownStarted(30, engine, 'g1');     // robots off: nobody joins
+    assert.equal(joined, 0);
+
+    saved = { stake: 30, enabled: true, botCount: 3 };
+    // The robot pool lookup needs the database — stop right after the settings check
+    const User = require('../models/User');
+    User.find = () => { throw Object.assign(new Error('pool lookup reached'), { reached: true }); };
+    await assert.rejects(manager.handleCountdownStarted(30, engine, 'g1'), e => e.reached === true);
 });
 
 test('a queued robot purchase still goes through after the settings change mid-round', async () => {
