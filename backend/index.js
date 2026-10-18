@@ -22,7 +22,7 @@ const crypto = require('crypto');
 const bot = require('./bot/index');
 const { agentBot } = require('./bot/agentBot');
 const agentService = require('./services/agentService');
-const { GameEngine, generateCard, normalizeCardId } = require('./game/engine');
+const { GameEngine, generateCard, normalizeCardId, maxCardsPerPlayer } = require('./game/engine');
 const User = require('./models/User');
 const Game = require('./models/Game');
 const Transaction = require('./models/Transaction');
@@ -44,11 +44,13 @@ const {
     financialLimiter, 
     gameLimiter, 
     webhookLimiter,
-    adminLimiter 
+    chatLimiter,
+    adminLimiter
 } = require('./middleware/rateLimiter');
 
 // Services
 const walletService = require('./services/walletService');
+const chatAssistant = require('./services/chatAssistant');
 
 const app = express();
 
@@ -428,6 +430,44 @@ app.post('/api/user', requireTelegramAuth, async (req, res) => {
 });
 
 // ============================================
+// HELP CHAT (AI assistant, Amharic)
+// ============================================
+// Questions the mini app's fixed answers don't cover. Each one is a paid AI
+// call, so on top of chatLimiter (per minute) each player gets
+// CHAT_DAILY_LIMIT questions per day. The count is in memory, so a restart
+// resets it — fine for a cost guard.
+const CHAT_DAILY_LIMIT = 40;
+const chatCountByUser = new Map(); // telegramId -> { day, count }
+
+app.post('/api/chat', requireTelegramAuth, chatLimiter, async (req, res) => {
+    if (!chatAssistant.isAvailable()) {
+        return res.status(503).json({ error: 'Chat assistant is not available' });
+    }
+
+    const telegramId = req.user.telegramId;
+    const day = new Date().toISOString().slice(0, 10);
+    const used = chatCountByUser.get(telegramId);
+    const count = used && used.day === day ? used.count : 0;
+    if (count >= CHAT_DAILY_LIMIT) {
+        return res.status(429).json({ error: 'Daily question limit reached' });
+    }
+    chatCountByUser.set(telegramId, { day, count: count + 1 });
+
+    try {
+        const reply = await chatAssistant.reply(req.body?.messages, STAKES);
+        res.json({ reply });
+    } catch (err) {
+        if (err.code === 'INVALID_HISTORY') {
+            return res.status(400).json({ error: err.message });
+        }
+        // An API failure (rate limit, outage, bad key) shouldn't show the
+        // player an error — they get a polite "try later / contact support"
+        console.error('[Chat] Assistant error:', err.status || '', err.message);
+        res.json({ reply: chatAssistant.FALLBACK_REPLY });
+    }
+});
+
+// ============================================
 // SMS WEBHOOK (Protected)
 // ============================================
 app.post('/api/sms-webhook', webhookLimiter, requireWebhookAuth, async (req, res) => {
@@ -627,7 +667,7 @@ app.post('/api/buy-cards', requireTelegramAuth, financialLimiter, async (req, re
 
     // Check max card limit per user per game
     const userExistingCards = game.cards.filter(c => c.ownerId === telegramId).length;
-    const maxCards = game.stakePerCard === 5 || game.stakePerCard === 10 ? 6 : 4;
+    const maxCards = maxCardsPerPlayer(game.stakePerCard);
     if (userExistingCards + cardIds.length > maxCards) {
         await walletService.addBalance(telegramId, totalCost);
         return res.status(400).json({ error: `Maximum ${maxCards} cards per player per game` });

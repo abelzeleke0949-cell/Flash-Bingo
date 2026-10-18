@@ -28,6 +28,21 @@ function commissionRateFor(stake) {
     return COMMISSION_RATE_BY_STAKE[stake] ?? DEFAULT_COMMISSION_RATE;
 }
 
+// Completed lines needed to win in a room, before any anti-stalling penalty.
+// Kept in step with the client's copy in utils/bingoWin.js — if they ever
+// disagree the auto-play button fires on a pattern the server rejects, or the
+// watch-mode rule shows the wrong count.
+//   5 / 10 birr: 1 line, 30 birr: 2 lines, 50 birr: 3 lines, 100 birr: 4 lines
+function linesRequiredFor(stake) {
+    if (stake === 5 || stake === 10) return 1;
+    return stake === 30 ? 2 : stake === 50 ? 3 : 4;
+}
+
+// Most cards one player may hold in a round: 6 in the cheap rooms, 4 elsewhere
+function maxCardsPerPlayer(stake) {
+    return stake === 5 || stake === 10 ? 6 : 4;
+}
+
 // Commission is fixed FIRST as exactly the room's rate of the collected
 // stake; whatever remains is the prize pool. This guarantees a consistent cut
 // regardless of how many winners later split the pool.
@@ -501,14 +516,9 @@ class GameEngine extends EventEmitter {
         }
     }
 
-    // Completed lines needed to win in this room, before any anti-stalling
-    // penalty. Kept in step with the client's copy in utils/bingoWin.js — if
-    // they ever disagree the auto-play button fires on a pattern the server
-    // rejects, or the watch-mode rule shows the wrong count.
-    //   5 / 10 birr: 1 line, 30 birr: 2 lines, 50 birr: 3 lines, 100 birr: 4 lines
+    // Completed lines needed to win in this room — see linesRequiredFor()
     get linesRequired() {
-        if (this.stake === 5 || this.stake === 10) return 1;
-        return this.stake === 30 ? 2 : this.stake === 50 ? 3 : 4;
+        return linesRequiredFor(this.stake);
     }
 
     fullCheckWin(cardNumbers, markedNumbers, extraLinesRequired = 0) {
@@ -933,7 +943,7 @@ class GameEngine extends EventEmitter {
             if (existing.timeout) clearTimeout(existing.timeout); // Clear old timeout if migrating
         }
         
-        const limit = this.stake === 5 || this.stake === 10 ? 6 : 4;
+        const limit = maxCardsPerPlayer(this.stake);
         let count = 0;
         for (const [_, lock] of this.softLocks) {
             if (lock.userId === userId) count++;
@@ -1010,4 +1020,4 @@ class GameEngine extends EventEmitter {
     }
 }
 
-module.exports = { GameEngine, generateCard, ensureWaitingGame, normalizeCardId, computeCommission, commissionRateFor, scatteredCallOrder, TOTAL_CARDS, CARD_COOLDOWN_ROUNDS, REPEAT_WINS_TO_LOCK, REPEAT_WIN_WINDOW_ROUNDS };
+module.exports = { GameEngine, generateCard, ensureWaitingGame, normalizeCardId, computeCommission, commissionRateFor, linesRequiredFor, maxCardsPerPlayer, scatteredCallOrder, TOTAL_CARDS, CARD_COOLDOWN_ROUNDS, REPEAT_WINS_TO_LOCK, REPEAT_WIN_WINDOW_ROUNDS };

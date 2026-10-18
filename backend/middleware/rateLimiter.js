@@ -53,6 +53,20 @@ const webhookLimiter = rateLimit({
     keyGenerator: (req) => req.ip
 });
 
+// Help chat (AI) rate limiter - 6 questions per minute per player. Every
+// question is a paid AI call, so this is deliberately tight; /api/chat also
+// enforces a daily cap per player.
+const chatLimiter = rateLimit({
+    windowMs: 60 * 1000,
+    max: 6,
+    message: { error: 'Too many questions. Please wait a moment.' },
+    standardHeaders: true,
+    legacyHeaders: false,
+    keyGenerator: (req) => {
+        return req.user?.telegramId || req.ip;
+    }
+});
+
 // Admin API rate limiter - 60 requests per minute
 const adminLimiter = rateLimit({
     windowMs: 60 * 1000,
@@ -68,5 +82,6 @@ module.exports = {
     financialLimiter,
     gameLimiter,
     webhookLimiter,
+    chatLimiter,
     adminLimiter
 };

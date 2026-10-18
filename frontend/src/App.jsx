@@ -3,6 +3,7 @@ import { io } from 'socket.io-client';
 import GameRoom from './components/GameRoom';
 import CardSelection from './components/CardSelection';
 import RoomSelection from './components/RoomSelection';
+import HelpChat from './components/HelpChat';
 import WinnerCard from './components/WinnerCard';
 import { getAuthHeaders } from './utils/auth';
 import { speakNumber, preloadNumberSounds } from './utils/amharicNumbers';
@@ -581,6 +582,9 @@ function App() {
       {view === 'roomSelection' && (
         <RoomSelection onSelectRoom={handleSelectRoom} roomStatuses={roomStatuses} />
       )}
+
+      {/* Help chat only on the room list, where it can't cover cards in play */}
+      {view === 'roomSelection' && <HelpChat />}
 
       {view === 'joining' && (
         <div className="glass-panel" style={{ textAlign: 'center', padding: '30px 16px' }}>

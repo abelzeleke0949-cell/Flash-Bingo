@@ -13,6 +13,13 @@ export function linesRequired(stake) {
   return s === 30 ? 2 : s === 50 ? 3 : 4;
 }
 
+// Most cards one player may hold in a round — client copy of the server's
+// maxCardsPerPlayer (backend/game/engine.js)
+export function maxCardsPerPlayer(stake) {
+  const s = Number(stake);
+  return s === 5 || s === 10 ? 6 : 4;
+}
+
 export function hasBingo(cardNumbers, markedNumbers, stake) {
   const marked = new Set(markedNumbers);
   const grid = cardNumbers.map(n => marked.has(n));

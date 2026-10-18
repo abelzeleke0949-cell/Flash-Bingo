@@ -2,6 +2,7 @@ import { useState, useEffect } from 'react';
 import { getAuthHeaders } from '../utils/auth';
 import { parseNumber } from '../utils/bingoFormat';
 import { generateCardNumbers } from '../utils/cardGenerator';
+import { maxCardsPerPlayer } from '../utils/bingoWin';
 
 async function authFetch(url, body = {}) {
   const res = await fetch(url, {
@@ -62,7 +63,7 @@ export default function CardSelection({ gameState, user, roomStake, socket, onBu
         socket.emit('release-card', { cardNum: num, stake: roomStake, userId: user.telegramId });
       }
     } else {
-      const limit = roomStake === 5 || roomStake === 10 ? 6 : 4;
+      const limit = maxCardsPerPlayer(roomStake);
       if (selectedCards.length < limit) {
         setSelectedCards([...selectedCards, num]);
         setPreviewCard(num);
@@ -116,7 +117,7 @@ export default function CardSelection({ gameState, user, roomStake, socket, onBu
   const totalCost = selectedCards.length * (gameState?.stakePerCard || roomStake || 10);
   const canAfford = user.balance >= totalCost;
   const countdownActive = gameState?.countdown > 0;
-  const maxCards = roomStake === 5 || roomStake === 10 ? 6 : 4;
+  const maxCards = maxCardsPerPlayer(roomStake);
   const totalCards = 500;
 
   return (
