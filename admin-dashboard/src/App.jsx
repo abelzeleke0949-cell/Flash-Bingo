@@ -3,6 +3,16 @@ import { io } from 'socket.io-client';
 import './App.css';
 
 const API_BASE = import.meta.env.VITE_API_URL || '/api/admin';
+
+// A stored date as the "YYYY-MM-DDTHH:mm" a datetime-local input wants, in
+// the admin's own time zone ('' when there's no date)
+function toLocalInput(value) {
+  if (!value) return '';
+  const d = new Date(value);
+  if (isNaN(d)) return '';
+  const pad = (n) => String(n).padStart(2, '0');
+  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(d.getHours())}:${pad(d.getMinutes())}`;
+}
 // The dashboard is deployed separately from the game backend (admin.lightb.tech
 // vs lightb.tech), so the socket has to follow the admin API's origin rather
 // than this page's own. A relative VITE_API_URL keeps it same-origin.
@@ -41,6 +51,9 @@ export default function App() {
   const [botPlayers, setBotPlayers] = useState([]);
   const [botRoomFilter, setBotRoomFilter] = useState('all');
   const [agents, setAgents] = useState([]);
+  // Deposit-bonus promotion: the form's values and whether it's running now
+  const [promoDraft, setPromoDraft] = useState(null);
+  const [promoActive, setPromoActive] = useState(false);
 
   // Balance modal state
   const [selectedUser, setSelectedUser] = useState(null);
@@ -308,6 +321,18 @@ export default function App() {
       } else if (tab === 'agents') {
         const data = await apiFetch('/agents');
         setAgents(data.agents || []);
+      } else if (tab === 'promotion') {
+        const data = await apiFetch('/promotion');
+        const p = data.promotion || {};
+        setPromoDraft({
+          enabled: !!p.enabled,
+          bannerText: p.bannerText || '',
+          depositBonusPercent: p.depositBonusPercent ?? 0,
+          maxBonusPerDeposit: p.maxBonusPerDeposit ?? 0,
+          startsAt: toLocalInput(p.startsAt),
+          endsAt: toLocalInput(p.endsAt)
+        });
+        setPromoActive(!!data.active);
       }
     } catch (err) {
       setErrorMsg(err.message);
@@ -467,6 +492,33 @@ export default function App() {
       ...prev,
       [stake]: { ...prev[stake], [field]: value }
     }));
+  };
+
+  const handlePromoChange = (field, value) => {
+    setPromoDraft(prev => ({ ...prev, [field]: value }));
+  };
+
+  const handleSavePromotion = async (e) => {
+    e.preventDefault();
+    try {
+      const data = await apiFetch('/promotion', {
+        method: 'PUT',
+        body: JSON.stringify({
+          ...promoDraft,
+          depositBonusPercent: Number(promoDraft.depositBonusPercent),
+          maxBonusPerDeposit: Number(promoDraft.maxBonusPerDeposit),
+          // datetime-local is the admin's local time; send it as an exact moment
+          startsAt: promoDraft.startsAt ? new Date(promoDraft.startsAt).toISOString() : null,
+          endsAt: promoDraft.endsAt ? new Date(promoDraft.endsAt).toISOString() : null
+        })
+      });
+      setPromoActive(!!data.active);
+      alert(data.active
+        ? '✅ Promotion saved — it is running now. Players see the banner and get the bonus on deposits.'
+        : '✅ Promotion saved — it is not running right now (switched off, or outside its dates).');
+    } catch (err) {
+      alert(`❌ Error: ${err.message}`);
+    }
   };
 
   const handleSaveBotConfig = async (stake) => {
@@ -635,6 +687,9 @@ export default function App() {
           <div className={`nav-item ${activeTab === 'broadcast' ? 'active' : ''}`} onClick={() => handleNavClick('broadcast')}>
             <span className="nav-icon">📣</span> Telegram Broadcaster
           </div>
+          <div className={`nav-item ${activeTab === 'promotion' ? 'active' : ''}`} onClick={() => handleNavClick('promotion')}>
+            <span className="nav-icon">🎁</span> Promotions
+          </div>
         </nav>
 
         <div className="sidebar-footer">
@@ -661,6 +716,7 @@ export default function App() {
               {activeTab === 'botProfit' && 'Bot-Only Room Profit — Rounds With No Real Players'}
               {activeTab === 'agents' && 'Agents & Affiliates — Revenue Share'}
               {activeTab === 'broadcast' && 'Community Telegram Broadcaster'}
+              {activeTab === 'promotion' && 'Deposit Bonus Promotion & Banner'}
             </h1>
             <span style={{ color: socketConnected ? 'var(--emerald)' : 'var(--text-secondary)', fontSize: '0.9rem' }}>
               <span className="pulse-indicator" style={{ background: socketConnected ? 'var(--emerald)' : 'var(--text-muted)' }}></span> 
@@ -1409,6 +1465,109 @@ export default function App() {
         )}
 
         {/* TAB 7: TELEGRAM BROADCASTER */}
+        {activeTab === 'promotion' && promoDraft && (
+          <div className="glass-panel" style={{ padding: '32px', maxWidth: '700px' }}>
+            <h2 style={{ marginBottom: '8px' }}>
+              🎁 Deposit Bonus Promotion{' '}
+              <span style={{ fontSize: '0.9rem', color: promoActive ? 'var(--emerald)' : 'var(--text-secondary)' }}>
+                {promoActive ? '● Running now' : '○ Not running'}
+              </span>
+            </h2>
+            <p style={{ color: 'var(--text-secondary)', marginBottom: '24px' }}>
+              While the promotion is running, players see the banner at the top of the mini app, and every deposit
+              (Telebirr/CBE auto-deposits and deposits you claim for a player) gets the bonus added on top as
+              <strong> real, withdrawable money</strong>. Leave the dates empty to run it until you switch it off.
+            </p>
+            <form onSubmit={handleSavePromotion} style={{ display: 'flex', flexDirection: 'column', gap: '18px' }}>
+              <label style={{ display: 'flex', alignItems: 'center', gap: '10px', fontWeight: 600 }}>
+                <input
+                  type="checkbox"
+                  checked={promoDraft.enabled}
+                  onChange={(e) => handlePromoChange('enabled', e.target.checked)}
+                />
+                Promotion switched on
+              </label>
+
+              <label style={{ display: 'flex', flexDirection: 'column', gap: '6px' }}>
+                Banner text (shown to players, Amharic)
+                <textarea
+                  className="input-field"
+                  rows="2"
+                  maxLength={200}
+                  placeholder="Example: 🎁 ዛሬ ብቻ! በሚያስገቡት ገንዘብ ላይ 20% ቦነስ ያግኙ!"
+                  value={promoDraft.bannerText}
+                  onChange={(e) => handlePromoChange('bannerText', e.target.value)}
+                />
+              </label>
+
+              <div style={{ display: 'flex', gap: '16px', flexWrap: 'wrap' }}>
+                <label style={{ display: 'flex', flexDirection: 'column', gap: '6px' }}>
+                  Deposit bonus (%)
+                  <input
+                    type="number"
+                    min="0"
+                    max="100"
+                    step="0.5"
+                    className="input-field"
+                    style={{ width: '140px' }}
+                    value={promoDraft.depositBonusPercent}
+                    onChange={(e) => handlePromoChange('depositBonusPercent', e.target.value)}
+                  />
+                </label>
+                <label style={{ display: 'flex', flexDirection: 'column', gap: '6px' }}>
+                  Max bonus per deposit (ETB, 0 = no max)
+                  <input
+                    type="number"
+                    min="0"
+                    className="input-field"
+                    style={{ width: '200px' }}
+                    value={promoDraft.maxBonusPerDeposit}
+                    onChange={(e) => handlePromoChange('maxBonusPerDeposit', e.target.value)}
+                  />
+                </label>
+              </div>
+
+              <div style={{ display: 'flex', gap: '16px', flexWrap: 'wrap' }}>
+                <label style={{ display: 'flex', flexDirection: 'column', gap: '6px' }}>
+                  Starts (optional)
+                  <input
+                    type="datetime-local"
+                    className="input-field"
+                    value={promoDraft.startsAt}
+                    onChange={(e) => handlePromoChange('startsAt', e.target.value)}
+                  />
+                </label>
+                <label style={{ display: 'flex', flexDirection: 'column', gap: '6px' }}>
+                  Ends (optional)
+                  <input
+                    type="datetime-local"
+                    className="input-field"
+                    value={promoDraft.endsAt}
+                    onChange={(e) => handlePromoChange('endsAt', e.target.value)}
+                  />
+                </label>
+              </div>
+
+              {Number(promoDraft.depositBonusPercent) > 0 && (
+                <div style={{ color: 'var(--text-secondary)', fontSize: '0.9rem' }}>
+                  Example: a 500 ETB deposit gets{' '}
+                  <strong>
+                    {Math.min(
+                      500 * Number(promoDraft.depositBonusPercent) / 100,
+                      Number(promoDraft.maxBonusPerDeposit) > 0 ? Number(promoDraft.maxBonusPerDeposit) : Infinity
+                    )} ETB
+                  </strong>{' '}
+                  bonus.
+                </div>
+              )}
+
+              <button type="submit" className="btn-primary" style={{ padding: '14px', fontSize: '1.1rem' }}>
+                💾 Save Promotion
+              </button>
+            </form>
+          </div>
+        )}
+
         {activeTab === 'broadcast' && (
           <div className="glass-panel" style={{ padding: '32px', maxWidth: '700px' }}>
             <h2 style={{ marginBottom: '8px' }}>📣 Broadcast Announcement to All Telegram Players</h2>

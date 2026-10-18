@@ -51,6 +51,7 @@ const {
 // Services
 const walletService = require('./services/walletService');
 const chatAssistant = require('./services/chatAssistant');
+const promotionService = require('./services/promotionService');
 
 const app = express();
 
@@ -429,6 +430,16 @@ app.post('/api/user', requireTelegramAuth, async (req, res) => {
     res.json(user);
 });
 
+// The running deposit-bonus promotion for the mini app's header banner, or
+// null. Public: it's the same for every player.
+app.get('/api/promotion', async (req, res) => {
+    try {
+        res.json({ promotion: await promotionService.getActivePromotion() });
+    } catch (err) {
+        res.json({ promotion: null });
+    }
+});
+
 // ============================================
 // HELP CHAT (AI assistant, Amharic)
 // ============================================
@@ -569,13 +580,22 @@ app.post('/api/sms-webhook', webhookLimiter, requireWebhookAuth, async (req, res
             const result = await walletService.creditDeposit(autoClaimedUser.telegramId, amount);
 
             console.log(`✅ AUTO-CLAIMED transaction: ${txnId} for ${amount} ETB by ${autoClaimedUser.telegramId}`);
-            
+
+            // Deposit-bonus promotion, if one is running. A failure here must
+            // not undo or hide the deposit itself, which is already credited.
+            const bonusInfo = await promotionService.applyDepositBonus(txn, autoClaimedUser.telegramId)
+                .catch(err => {
+                    console.error(`[Promotion] Bonus failed for ${txnId}:`, err.message);
+                    return { bonus: 0, percent: 0 };
+                });
+            const balance = (bonusInfo.user || result.user).balance;
+
             // Notify User
             const bot = require('./bot/index');
             try {
                 await bot.telegram.sendMessage(
                     autoClaimedUser.telegramId,
-                    `🎉 ሰበር ዜና! የ ${amount} ብር ክፍያዎ በተሳካ ሁኔታ ገቢ ሆኗል!\n\nአዲሱ ቀሪ ሂሳብዎ: ${result.user.balance} ብር።`
+                    promotionService.depositNotice(amount, bonusInfo, balance)
                 );
             } catch (err) {
                 console.error("Could not notify user of auto-deposit:", err.message);

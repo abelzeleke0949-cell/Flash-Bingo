@@ -1,0 +1,21 @@
+const mongoose = require('mongoose');
+
+// The deposit-bonus promotion, edited from the admin dashboard's Promotions
+// tab. There's only ever one document (key 'current'). It's active while
+// `enabled` is on and the current time is inside the optional
+// startsAt..endsAt window — see services/promotionService.js.
+const promotionSchema = new mongoose.Schema({
+    key: { type: String, default: 'current', unique: true },
+    enabled: { type: Boolean, default: false },
+    // Shown in the mini app header while the promotion is active
+    bannerText: { type: String, default: '' },
+    // Added on top of every deposit while active, as real (withdrawable) money
+    depositBonusPercent: { type: Number, default: 0 },
+    // Most bonus one deposit can get; 0 = no maximum
+    maxBonusPerDeposit: { type: Number, default: 0 },
+    // Optional window; null = no limit on that side
+    startsAt: { type: Date, default: null },
+    endsAt: { type: Date, default: null }
+}, { timestamps: true });
+
+module.exports = mongoose.model('Promotion', promotionSchema);

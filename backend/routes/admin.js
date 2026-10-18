@@ -11,6 +11,8 @@ const BotName = require('../models/BotName');
 const { syncBotPool } = require('../services/botManager');
 const bot = require('../bot/index');
 const walletService = require('../services/walletService');
+const promotionService = require('../services/promotionService');
+const Promotion = require('../models/Promotion');
 const agentService = require('../services/agentService');
 const { notifyAgent } = require('../bot/agentBot');
 
@@ -504,16 +506,78 @@ router.post('/transactions/:id/claim', async (req, res) => {
         // bump, so it raises how much this user can later withdraw.
         const result = await walletService.creditDeposit(user.telegramId, txn.amount);
 
+        // Deposit-bonus promotion: judged by when the money arrived, so a
+        // deposit sent during a promotion keeps its bonus when claimed later
+        const bonusInfo = await promotionService.applyDepositBonus(txn, user.telegramId)
+            .catch(err => {
+                console.error(`[Promotion] Bonus failed for ${txn.txnId}:`, err.message);
+                return { bonus: 0, percent: 0 };
+            });
+        const balance = (bonusInfo.user || result.user).balance;
+
         try {
             await bot.telegram.sendMessage(
                 user.telegramId,
-                `🎉 ሰበር ዜና! የ ${txn.amount} ብር ክፍያዎ በተሳካ ሁኔታ ገቢ ሆኗል!\n\nአዲሱ ቀሪ ሂሳብዎ: ${result.user.balance} ብር።`
+                promotionService.depositNotice(txn.amount, bonusInfo, balance)
             );
         } catch (botErr) {
             console.warn(`Could not notify user ${user.telegramId} of manual claim:`, botErr.message);
         }
 
-        res.json({ success: true, transaction: txn, user: result.user });
+        res.json({ success: true, transaction: txn, user: bonusInfo.user || result.user, bonus: bonusInfo.bonus });
+    } catch (err) {
+        res.status(500).json({ error: err.message });
+    }
+});
+
+// ============================================
+// PROMOTION — deposit bonus + mini app banner
+// ============================================
+router.get('/promotion', async (req, res) => {
+    try {
+        const promo = await promotionService.getPromotion();
+        res.json({ promotion: promo, active: promotionService.isActive(promo) });
+    } catch (err) {
+        res.status(500).json({ error: err.message });
+    }
+});
+
+router.put('/promotion', async (req, res) => {
+    try {
+        const { enabled, bannerText, depositBonusPercent, maxBonusPerDeposit, startsAt, endsAt } = req.body;
+
+        const percent = Number(depositBonusPercent) || 0;
+        if (percent < 0 || percent > 100) {
+            return res.status(400).json({ error: 'Bonus percent must be between 0 and 100' });
+        }
+        const maxBonus = Number(maxBonusPerDeposit) || 0;
+        if (maxBonus < 0) {
+            return res.status(400).json({ error: 'Maximum bonus can\'t be negative' });
+        }
+        const text = String(bannerText || '').trim();
+        if (text.length > 200) {
+            return res.status(400).json({ error: 'Banner text is too long (200 characters max)' });
+        }
+        if (enabled && !text) {
+            return res.status(400).json({ error: 'Write the banner text before switching the promotion on' });
+        }
+        const start = startsAt ? new Date(startsAt) : null;
+        const end = endsAt ? new Date(endsAt) : null;
+        if ((start && isNaN(start)) || (end && isNaN(end))) {
+            return res.status(400).json({ error: 'Invalid start or end date' });
+        }
+        if (start && end && end <= start) {
+            return res.status(400).json({ error: 'The end date must be after the start date' });
+        }
+
+        const promo = await Promotion.findOneAndUpdate(
+            { key: 'current' },
+            { $set: { enabled: !!enabled, bannerText: text, depositBonusPercent: percent, maxBonusPerDeposit: maxBonus, startsAt: start, endsAt: end } },
+            { upsert: true, returnDocument: 'after', setDefaultsOnInsert: true }
+        ).lean();
+        promotionService.clearCache();
+
+        res.json({ success: true, promotion: promo, active: promotionService.isActive(promo) });
     } catch (err) {
         res.status(500).json({ error: err.message });
     }

@@ -8,6 +8,10 @@ const transactionSchema = new mongoose.Schema({
     claimedBy: { type: String }, // Telegram ID of the user who claimed it
     claimedAt: { type: Date },
     receivedAt: { type: Date, default: Date.now },
+    // Promotion bonus paid on top of this deposit (0 = none). Set once, before
+    // the bonus is credited, so a deposit can never get its bonus twice —
+    // see promotionService.applyDepositBonus.
+    bonusAmount: { type: Number, default: 0 },
     rawSms: { type: String } // Save the raw SMS for auditing
 });
 

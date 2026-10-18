@@ -28,6 +28,8 @@ function App() {
   const [winnerInfo, setWinnerInfo] = useState(null);
   const [winWindowNotice, setWinWindowNotice] = useState(false);
   const [playerCount, setPlayerCount] = useState(null);
+  // Running deposit-bonus promotion (header banner), or null
+  const [promotion, setPromotion] = useState(null);
   const [isDisconnected, setIsDisconnected] = useState(false);
   // Per-room live status for the room-list badges ({ [stake]: { state, playing } })
   const [roomStatuses, setRoomStatuses] = useState(null);
@@ -173,6 +175,32 @@ function App() {
     };
     fetchPlayerCount();
     const timer = setInterval(fetchPlayerCount, 30000);
+    return () => {
+      cancelled = true;
+      clearInterval(timer);
+    };
+  }, []);
+
+  // ============================================
+  // EFFECT 1.6: Promotion banner (refreshed every minute, so it appears and
+  // goes away on its own when the admin switches it or its dates pass)
+  // ============================================
+  useEffect(() => {
+    let cancelled = false;
+    const fetchPromotion = () => {
+      fetch('/api/promotion')
+        .then(res => res.json())
+        .then(d => {
+          if (cancelled) return;
+          const p = d && d.promotion;
+          // Hide it the moment its end date passes, without waiting for the server
+          const ended = p && p.endsAt && new Date(p.endsAt) <= new Date();
+          setPromotion(p && p.bannerText && !ended ? p : null);
+        })
+        .catch(() => {});
+    };
+    fetchPromotion();
+    const timer = setInterval(fetchPromotion, 60000);
     return () => {
       cancelled = true;
       clearInterval(timer);
@@ -578,6 +606,13 @@ function App() {
           </div>
         </div>
       </div>
+
+      {promotion && (
+        <div className="promo-banner" role="status">
+          <span className="promo-banner-icon" aria-hidden="true">🎁</span>
+          <span className="promo-banner-text">{promotion.bannerText}</span>
+        </div>
+      )}
 
       {view === 'roomSelection' && (
         <RoomSelection onSelectRoom={handleSelectRoom} roomStatuses={roomStatuses} />
