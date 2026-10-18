@@ -632,9 +632,9 @@ body {
   .room-shards { display: none; }
 }
 
-/* Room list: one full-width row per stake, replacing the old 2-3-across card
-   grid. Each row carries three labelled fields (BET / POSSIBLE WIN / STATUS)
-   in a column on the left, with the JOIN button pinned right. */
+/* Room list: one full-width card per stake. The whole card is the button —
+   tap anywhere to join. Left to right: the room's emoji, the stake with its
+   live status pill under it, the prize, and a › hint that the card opens. */
 .room-selection-screen {
   display: flex;
   flex-direction: column;
@@ -642,97 +642,152 @@ body {
   width: 100%;
   padding: 24px 12px 32px;
   text-align: center;
+  /* Every room card uses the same two colours: A (cyan, --primary-color) and
+     B (deep blue, --accent-color). Kept as "r, g, b" triplets so they work at
+     any alpha through rgba() — color-mix() isn't supported by older Telegram
+     Android WebViews. */
+  --room-a: 0, 200, 255;
+  --room-b: 0, 87, 255;
 }
 
 .room-list {
   display: flex;
   flex-direction: column;
-  gap: 10px;
+  gap: 12px;
   width: 100%;
   max-width: 500px;
 }
 
-/* One chip per room rather than one per field, so it reads as a list. Each row
-   carries its room's colour as --room-accent, an "r, g, b" triplet set inline in
-   RoomSelection.jsx and used through rgba() rather than color-mix(), which older
-   Telegram Android WebViews don't support. The colour shows as the border, a
-   gradient fading in from the left edge and a soft glow. Depth comes from the
-   shadow in dark mode and from the border plus tint alone in light mode, where
-   the blanket rule near the top of this file strips every box-shadow with
-   !important. */
+/* The card's tint and its border are both an A -> B -> A gradient twice the
+   card's width that drifts slowly back and forth, so the colour flows from
+   the first colour to the second and back. The border is the same gradient
+   on the border box, behind an opaque fill on the padding box. Depth comes
+   from the shadow in dark mode; light mode strips every box-shadow with
+   !important (blanket rule at the top). */
 .room-row {
   display: flex;
   align-items: center;
-  gap: 12px;
+  gap: 14px;
   width: 100%;
-  padding: 12px 14px;
-  border: 1px solid rgba(var(--room-accent), 0.55);
-  border-radius: 14px;
+  min-height: 78px;
+  margin: 0;
+  padding: 14px 16px;
+  border: 1.5px solid transparent;
+  border-radius: 16px;
   background:
-    linear-gradient(100deg, rgba(var(--room-accent), 0.24) 0%, rgba(var(--room-accent), 0.07) 45%, transparent 80%),
-    var(--chip-bg);
-  box-shadow: 0 4px 14px rgba(0, 0, 0, 0.28), 0 0 16px rgba(var(--room-accent), 0.16);
+    linear-gradient(110deg, rgba(var(--room-a), 0.2), rgba(var(--room-b), 0.22), rgba(var(--room-a), 0.2)) padding-box,
+    linear-gradient(var(--bg-color), var(--bg-color)) padding-box,
+    linear-gradient(110deg, rgba(var(--room-a), 0.9), rgba(var(--room-b), 0.9), rgba(var(--room-a), 0.9)) border-box;
+  background-size: 200% 100%, 100% 100%, 200% 100%;
+  box-shadow: 0 4px 14px rgba(0, 0, 0, 0.28), 0 0 16px rgba(var(--room-a), 0.14);
+  color: var(--text-color);
+  font: inherit;
   text-align: left;
+  cursor: pointer;
+  -webkit-tap-highlight-color: transparent;
+  transition: transform 0.12s ease;
+  animation: room-gradient-drift 6s ease-in-out infinite alternate;
+}
+
+@keyframes room-gradient-drift {
+  from { background-position: 0% 0, 0 0, 0% 0; }
+  to { background-position: 100% 0, 0 0, 100% 0; }
+}
+
+/* Press feedback, since there's no separate JOIN button any more */
+.room-row:active {
+  transform: scale(0.98);
+}
+
+.room-row:focus-visible {
+  outline: 2px solid rgb(var(--room-a));
+  outline-offset: 2px;
 }
 
 /* A round is being played in this room right now: the glow pulses so the
    eye goes to the live rooms first */
 .room-row.is-playing {
-  border-color: rgba(var(--room-accent), 0.9);
-  animation: room-live-glow 2s ease-in-out infinite;
+  animation:
+    room-gradient-drift 6s ease-in-out infinite alternate,
+    room-live-glow 2s ease-in-out infinite;
 }
 
 @keyframes room-live-glow {
-  0%, 100% { box-shadow: 0 4px 14px rgba(0, 0, 0, 0.28), 0 0 10px rgba(var(--room-accent), 0.25); }
-  50% { box-shadow: 0 4px 14px rgba(0, 0, 0, 0.28), 0 0 26px rgba(var(--room-accent), 0.6); }
+  0%, 100% { box-shadow: 0 4px 14px rgba(0, 0, 0, 0.28), 0 0 10px rgba(var(--room-a), 0.25); }
+  50% { box-shadow: 0 4px 14px rgba(0, 0, 0, 0.28), 0 0 26px rgba(var(--room-a), 0.6); }
 }
 
-/* Per-room emoji tile on the left of each row, tinted from the row's
-   --room-accent */
+[data-theme="light"] .room-row {
+  background:
+    linear-gradient(110deg, rgba(var(--room-a), 0.12), rgba(var(--room-b), 0.14), rgba(var(--room-a), 0.12)) padding-box,
+    linear-gradient(#ffffff, #ffffff) padding-box,
+    linear-gradient(110deg, rgba(var(--room-a), 0.85), rgba(var(--room-b), 0.85), rgba(var(--room-a), 0.85)) border-box;
+  background-size: 200% 100%, 100% 100%, 200% 100%;
+}
+
+/* No shadows in light mode, so a live room pulses an outline instead */
+[data-theme="light"] .room-row.is-playing {
+  animation:
+    room-gradient-drift 6s ease-in-out infinite alternate,
+    room-live-outline 2s ease-in-out infinite;
+  outline: 2px solid rgba(var(--room-b), 0.35);
+  outline-offset: 1px;
+}
+
+@keyframes room-live-outline {
+  0%, 100% { outline-color: rgba(var(--room-b), 0.2); }
+  50% { outline-color: rgba(var(--room-b), 0.75); }
+}
+
+/* Emoji tile on the left of each card */
 .room-icon {
   flex: 0 0 auto;
   display: flex;
   align-items: center;
   justify-content: center;
-  width: 46px;
-  height: 46px;
-  border-radius: 12px;
-  font-size: 26px;
+  width: 50px;
+  height: 50px;
+  border-radius: 13px;
+  font-size: 28px;
   line-height: 1;
-  background: rgba(var(--room-accent), 0.16);
-  border: 1px solid rgba(var(--room-accent), 0.45);
+  background: linear-gradient(135deg, rgba(var(--room-a), 0.2), rgba(var(--room-b), 0.24));
+  border: 1px solid rgba(var(--room-a), 0.45);
 }
 
-[data-theme="light"] .room-icon {
-  background: rgba(var(--room-accent), 0.12);
-}
-
-.room-fields {
+/* The stake and its status pill, stacked */
+.room-main {
   display: flex;
   flex-direction: column;
-  gap: 4px;
+  align-items: flex-start;
+  gap: 6px;
   flex: 1 1 auto;
-  min-width: 0; /* let the fields shrink rather than shove JOIN off the row */
+  min-width: 0;
 }
 
-.room-field {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 8px;
-  min-height: 20px; /* reserves the STATUS line before the first snapshot lands */
-}
-
-/* Typography borrowed from the card-selection stat chips (.selection-stat-label
-   / -value) so the two screens read as one system, without inheriting that
-   component's fixed 30% width and column direction. */
-.room-field-label {
-  font-size: 11px;
-  font-weight: 700;
-  letter-spacing: 0.6px;
-  color: var(--text-muted);
-  line-height: 1.2;
+/* The stake is what players choose by, so it's the biggest, boldest text on
+   the card, in the same A -> B gradient. Light mode keeps plain black. */
+.room-stake {
+  font-size: 24px;
+  font-weight: 900;
+  line-height: 1.1;
   white-space: nowrap;
+  background: linear-gradient(90deg, rgb(var(--room-a)), rgb(var(--room-b)));
+  -webkit-background-clip: text;
+  background-clip: text;
+  -webkit-text-fill-color: transparent;
+}
+
+[data-theme="light"] .room-stake {
+  background: none;
+  -webkit-text-fill-color: var(--primary-color);
+  color: var(--primary-color);
+}
+
+/* The status pill centres itself with `margin: 0 auto 6px` for the old
+   stacked card; here it sits under the stake, so no margins. Scoped override
+   so the shipped pill rules stay untouched. */
+.room-main .room-status-badge {
+  margin: 0;
 }
 
 .room-field-value {
@@ -745,18 +800,12 @@ body {
   text-overflow: ellipsis;
 }
 
-/* The stake is what players choose by, so it's the biggest, boldest text on
-   the card, in the room's own colour. Light mode keeps --primary-color (black):
-   the lighter accents (gold, green) are unreadable on white, and the row's
-   tint already carries the colour there. */
-.room-field-value.is-bet {
-  font-size: 22px;
-  font-weight: 900;
-  color: rgb(var(--room-accent));
-}
-
-[data-theme="light"] .room-field-value.is-bet {
-  color: var(--primary-color);
+/* The prize sits on the right; it may shrink (with an ellipsis) on the
+   narrowest phones rather than push the card wider */
+.room-prize {
+  flex: 0 1 auto;
+  min-width: 0;
+  text-align: right;
 }
 
 /* "ደራሽ" in front of the prize amount — smaller so the number stays the focus */
@@ -809,7 +858,27 @@ body {
   50% { background-color: rgba(245, 158, 11, 0.3); }
 }
 
+/* "›" — tells players the card itself opens the room */
+.room-chevron {
+  flex: 0 0 auto;
+  margin-left: -4px;
+  font-size: 28px;
+  font-weight: 700;
+  line-height: 1;
+  color: rgb(var(--room-a));
+  opacity: 0.85;
+}
+
+[data-theme="light"] .room-chevron {
+  color: var(--primary-color);
+  opacity: 0.45;
+}
+
 @media (prefers-reduced-motion: reduce) {
+  .room-row,
+  .room-row.is-playing,
+  [data-theme="light"] .room-row.is-playing { animation: none; }
+  .room-row:active { transform: none; }
   .room-field-value.is-win.has-prize {
     animation: none;
     filter: drop-shadow(0 0 5px rgba(255, 215, 0, 0.8));
@@ -829,53 +898,16 @@ body {
   color: #a16207;
 }
 
-/* The status pill centres itself with `margin: 0 auto 6px` for the old stacked
-   card; in a label/value row the auto margin would shove it and the 6px would
-   add phantom height. Scoped override so the shipped pill rules stay untouched. */
-.room-field .room-status-badge {
-  margin: 0;
-}
-
-/* Size-only modifier — .btn/.btn-primary already own the colours, the disabled
-   state and the light-theme variants. */
-.btn.btn-join {
-  flex: 0 0 auto;
-  padding: 10px 18px;
-  font-size: 14px;
-  letter-spacing: 0.5px;
-  border-radius: 10px;
-}
-
-[data-theme="light"] .room-row {
-  background:
-    linear-gradient(100deg, rgba(var(--room-accent), 0.16) 0%, rgba(var(--room-accent), 0.04) 45%, transparent 80%),
-    #ffffff;
-  border: 1px solid rgba(var(--room-accent), 0.6);
-}
-
-/* No shadows in light mode, so a live room pulses a coloured outline instead */
-[data-theme="light"] .room-row.is-playing {
-  animation: room-live-outline 2s ease-in-out infinite;
-  outline: 2px solid rgba(var(--room-accent), 0.35);
-  outline-offset: -1px;
-}
-
-@keyframes room-live-outline {
-  0%, 100% { outline-color: rgba(var(--room-accent), 0.25); }
-  50% { outline-color: rgba(var(--room-accent), 0.85); }
-}
-
-/* Narrow phones (Telegram WebView at 320-360px): tighten padding, label size
-   and the button before anything wraps or clips. */
+/* Narrow phones (Telegram WebView at 320-360px): tighten spacing and sizes
+   before anything wraps or clips */
 @media (max-width: 400px) {
   .room-selection-screen { padding: 16px 8px 24px; }
-  .room-row { gap: 8px; padding: 10px; }
-  .room-icon { width: 38px; height: 38px; font-size: 21px; border-radius: 10px; }
-  .room-field-label { font-size: 10px; letter-spacing: 0.4px; }
+  .room-row { gap: 10px; min-height: 70px; padding: 12px; }
+  .room-icon { width: 42px; height: 42px; font-size: 24px; border-radius: 11px; }
+  .room-stake { font-size: 20px; }
   .room-field-value { font-size: 14px; }
-  .room-field-value.is-bet { font-size: 19px; }
   .room-field-value.is-win.has-prize { font-size: 15px; }
-  .btn.btn-join { padding: 10px 14px; font-size: 13px; }
+  .room-chevron { font-size: 24px; }
 }
 
 /* Live room status pill, sitting above the stake amount on each room card.

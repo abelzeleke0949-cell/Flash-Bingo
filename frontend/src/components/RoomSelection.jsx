@@ -5,15 +5,16 @@ import React, { useEffect, useRef, useState } from 'react';
 // server-side rule it had already drifted from (the engine grants 6 cards in the
 // 5 and 10 birr rooms and 4 everywhere else) while the card-selection screen already
 // states the limit — so both fields are gone.
-// `emoji` and `accent` (an "r, g, b" triplet, so the CSS can tint it with any
-// alpha) give each room its own icon tile; they climb in value with the stake.
+// `emoji` gives each room its own icon tile; they climb in value with the
+// stake. Every card shares the same two colours — see .room-selection-screen
+// in index.css.
 const ROOMS = [
-  { stake: 5, label: '5 ብር', emoji: '💸', accent: '34, 197, 94' },
-  { stake: 10, label: '10 ብር', emoji: '🎯', accent: '59, 130, 246' },
+  { stake: 5, label: '5 ብር', emoji: '💸' },
+  { stake: 10, label: '10 ብር', emoji: '🎯' },
   // { stake: 20, label: '20 ብር' },
-  { stake: 30, label: '30 ብር', emoji: '🔥', accent: '249, 115, 22' },
-  { stake: 50, label: '50 ብር', emoji: '💎', accent: '168, 85, 247' },
-  { stake: 100, label: '100 ብር', emoji: '👑', accent: '234, 179, 8' },
+  { stake: 30, label: '30 ብር', emoji: '🔥' },
+  { stake: 50, label: '50 ብር', emoji: '💎' },
+  { stake: 100, label: '100 ብር', emoji: '👑' },
 ];
 
 // Amounts elsewhere print as plain digits + ' ብር' (header balance, the in-game
@@ -150,6 +151,10 @@ export default function RoomSelection({ onSelectRoom, roomStatuses }) {
   const headingRef = useRef(null);
   const gapRef = useRef(null);
   const rowRefs = useRef({});
+  // When the real cards mounted, i.e. when their gradient drift started. The
+  // broken copies shown during a strike start their drift this far in, so
+  // swapping between them and the real cards doesn't make the colours jump.
+  const mountedAt = useRef(performance.now());
 
   useEffect(() => {
     // No lightning for players who've asked their phone to reduce motion
@@ -176,7 +181,9 @@ export default function RoomSelection({ onSelectRoom, roomStatuses }) {
     };
   }, []);
 
-  const renderRow = ({ stake, label, emoji, accent }, isCopy) => {
+  // The whole card is the button: tap anywhere on it to join the room. The
+  // broken copies shown during a strike are plain, unfocusable divs.
+  const renderRow = ({ stake, label, emoji }, isCopy) => {
     // null until the first 'roomsStatus' arrives — the rows keep their
     // full height and show placeholders so nothing jumps when it lands.
     const status = roomStatuses ? roomStatuses[stake] : null;
@@ -185,60 +192,40 @@ export default function RoomSelection({ onSelectRoom, roomStatuses }) {
     // predates it, so guard rather than printing 'undefined ብር'. A pool
     // of 0 is a real value (nobody has bought in yet) and prints as such.
     const pool = formatBirr(status?.pool);
+    const Card = isCopy ? 'div' : 'button';
 
     return (
-      // --room-accent is set on the whole row: the border, tint, glow,
-      // icon tile and stake amount all take the room's colour from it
-      <div
+      <Card
+        {...(isCopy
+          ? { style: { animationDelay: `-${Math.round(performance.now() - mountedAt.current)}ms` } }
+          : { type: 'button', onClick: () => onSelectRoom(stake), ref: (el) => { rowRefs.current[stake] = el; } })}
         className={`room-row ${isPlaying ? 'is-playing' : ''}`}
-        style={{ '--room-accent': accent }}
-        ref={isCopy ? undefined : (el) => { rowRefs.current[stake] = el; }}
       >
-        {/* Decorative — the stake is already read out by the BET field */}
-        <div className="room-icon" aria-hidden="true">
-          {emoji}
-        </div>
+        <span className="room-icon" aria-hidden="true">{emoji}</span>
 
-        <div className="room-fields">
-          <div className="room-field">
-            <span className="room-field-label">BET</span>
-            <span className="room-field-value is-bet">{label}</span>
-          </div>
+        {/* The stake, with the live status pill under it */}
+        <span className="room-main">
+          <span className="room-stake">{label}</span>
+          {/* Unchanged from the shipped badge — same classes, same Amharic
+              values — so the pill styling, the pulse and the light-theme
+              colour exceptions all still apply. */}
+          <span className={`room-status-badge ${!status ? 'is-unknown' : isPlaying ? 'is-playing' : 'is-waiting'}`}>
+            <span className="room-status-dot" />
+            {status ? (isPlaying ? 'በጨዋታ ላይ' : 'በመጠባበቅ') : '\u00a0'}
+          </span>
+        </span>
 
-          <div className="room-field">
-            <span className="room-field-label">POSSIBLE WIN</span>
-            {/* Gold only for a real amount — a gold em-dash would read as
-                a broken value rather than "not available yet". */}
-            {/* has-prize: only a real, non-zero prize gets the breathing glow */}
-            <span className={`room-field-value ${pool !== null ? 'is-win' : ''} ${status?.pool > 0 ? 'has-prize' : ''}`}>
-              {pool !== null ? (
-                <><span className="room-win-prefix">ደራሽ</span>{pool} ብር</>
-              ) : '—'}
-            </span>
-          </div>
+        {/* Gold only for a real amount — a gold em-dash would read as a broken
+            value rather than "not available yet". has-prize: only a real,
+            non-zero prize gets the breathing glow. */}
+        <span className={`room-field-value room-prize ${pool !== null ? 'is-win' : ''} ${status?.pool > 0 ? 'has-prize' : ''}`}>
+          {pool !== null ? (
+            <><span className="room-win-prefix">ደራሽ</span>{pool} ብር</>
+          ) : '—'}
+        </span>
 
-          <div className="room-field">
-            <span className="room-field-label">STATUS</span>
-            {/* Unchanged from the shipped badge — same classes, same
-                Amharic values — so the pill styling, the pulse and the
-                light-theme colour exceptions all still apply. */}
-            <div className={`room-status-badge ${!status ? 'is-unknown' : isPlaying ? 'is-playing' : 'is-waiting'}`}>
-              <span className="room-status-dot" />
-              {status ? (isPlaying ? 'በጨዋታ ላይ' : 'በመጠባበቅ') : ' '}
-            </div>
-          </div>
-        </div>
-
-        <button
-          type="button"
-          className="btn btn-primary btn-join"
-          onClick={isCopy ? undefined : () => onSelectRoom(stake)}
-          tabIndex={isCopy ? -1 : undefined}
-          aria-label={`${label} ክፍል ይቀላቀሉ`}
-        >
-          JOIN
-        </button>
-      </div>
+        <span className="room-chevron" aria-hidden="true">›</span>
+      </Card>
     );
   };
 
