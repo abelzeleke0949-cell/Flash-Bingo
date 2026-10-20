@@ -821,9 +821,26 @@ router.put('/bot-config/:stake', async (req, res) => {
             return res.status(400).json({ error: 'Invalid top-up amount' });
         }
 
+        // Only write the fields actually sent. A full overwrite made a partial
+        // save destructive: a payload carrying just botCount set `enabled` to
+        // !!undefined === false, switching the room's robots off, and reset
+        // topUpAmount to 1000 — so changing the robot count silently stopped
+        // robots joining from the next countdown. The validation above already
+        // treats every field as optional; this keeps the write consistent with
+        // that. Omitted fields keep their stored value, or take the schema
+        // default on insert via setDefaultsOnInsert.
+        const update = {};
+        if (enabled !== undefined) update.enabled = !!enabled;
+        if (botCount !== undefined) update.botCount = Number(botCount);
+        if (topUpAmount !== undefined) update.topUpAmount = Number(topUpAmount);
+
+        if (Object.keys(update).length === 0) {
+            return res.status(400).json({ error: 'No settings provided' });
+        }
+
         const config = await BotRoomConfig.findOneAndUpdate(
             { stake },
-            { $set: { enabled: !!enabled, botCount: Number(botCount) || 0, topUpAmount: Number(topUpAmount) || 1000 } },
+            { $set: update },
             { upsert: true, new: true, setDefaultsOnInsert: true }
         );
 

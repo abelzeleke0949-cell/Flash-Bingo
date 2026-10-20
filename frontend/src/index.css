@@ -1405,56 +1405,96 @@ body {
   to { opacity: 1; transform: none; }
 }
 
-/* Selection popup — little card with its numbers, shown while a card is selected */
-.card-hover-preview {
-  position: fixed;
-  top: 90px;
-  left: 50%;
-  transform: translateX(-50%);
-  z-index: 8000;
-  width: min(150px, 46vw);
+/* Your hand — the selected cards, docked above the confirm button.
+   Replaces a fixed-position overlay that floated at top:90px over the picker
+   grid, which is what made this screen fight itself (the stats row is still
+   split left/right to dodge where it used to sit). Being in normal flow, it
+   occludes nothing; it only mounts once a card is selected, so the picker
+   keeps its full height while browsing. */
+.selected-hand {
+  flex: 0 0 auto;
+  margin: 0 0 10px;
+  padding: 8px;
   background: var(--popup-bg);
   border: 1px solid var(--glass-border);
-  border-radius: 10px;
-  padding: 6px;
-  box-shadow: 0 10px 30px rgba(0, 0, 0, 0.35), 0 0 22px rgba(0, 200, 255, 0.25);
-  pointer-events: none;
+  border-radius: 12px;
   animation: previewIn 0.15s ease;
 }
 
-[data-theme="light"] .card-hover-preview {
-  box-shadow: none;
+/* Horizontal strip: up to 6 cards in the 10 birr room, so it scrolls sideways
+   rather than shrinking each card below legibility. */
+.selected-hand-strip {
+  display: flex;
+  gap: 8px;
+  overflow-x: auto;
+  overflow-y: hidden;
+  padding-bottom: 2px;
+  scroll-snap-type: x proximity;
 }
 
-.card-hover-preview .bingo-card {
+.selected-hand-card {
+  position: relative;
+  flex: 0 0 auto;
+  width: 132px;
+  scroll-snap-align: start;
+}
+
+/* Tap target to drop a card straight from the hand, so correcting a mistake
+   doesn't mean hunting for its number back in the 500-card grid. */
+.selected-hand-remove {
+  position: absolute;
+  top: -4px;
+  right: -4px;
+  width: 22px;
+  height: 22px;
+  padding: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  border: 1px solid var(--glass-border);
+  border-radius: 50%;
+  background: var(--popup-bg);
+  color: var(--text-color);
+  font-size: 11px;
+  font-weight: 800;
+  line-height: 1;
+  cursor: pointer;
+  touch-action: manipulation;
+}
+
+.selected-hand-card .bingo-card {
   margin-bottom: 0;
   background: transparent;
   box-shadow: none;
   max-width: none;
 }
 
-.card-hover-preview .card-header {
+.selected-hand-card .card-header {
   padding: 4px 6px;
   font-size: 11px;
 }
 
-.card-hover-preview .bingo-header-row {
+.selected-hand-card .bingo-header-row {
   padding: 3px 3px 1px 3px;
-  font-size: 10px;
+  font-size: 11px;
 }
 
-.card-hover-preview .bingo-grid {
+.selected-hand-card .bingo-grid {
   gap: 2px;
   padding: 3px;
 }
 
-.card-hover-preview .grid-cell {
+/* The legibility win: ~24px cells carrying a 13px numeral. The old floating
+   popup had similar-sized cells but set the number at 9px, which is what made
+   it unreadable. Card width drives card height here (.grid-cell is
+   aspect-ratio 1), so widening this costs picker rows — see .selected-hand. */
+.selected-hand-card .grid-cell {
   border-radius: 5px;
-  font-size: 9px;
+  font-size: 13px;
 }
 
-.card-hover-preview .free-cell {
-  font-size: 7px;
+.selected-hand-card .free-cell {
+  font-size: 9px;
 }
 
 /* Live Numbers */

@@ -488,10 +488,13 @@ export default function App() {
   };
 
   const handleBotDraftChange = (stake, field, value) => {
-    setBotConfigDrafts(prev => ({
-      ...prev,
-      [stake]: { ...prev[stake], [field]: value }
-    }));
+    setBotConfigDrafts(prev => {
+      // Seed from the loaded row, not from {}. Spreading an absent draft used
+      // to yield a draft holding only the field just touched, so saving after
+      // editing one box sent the other two as undefined.
+      const base = prev[stake] || botConfigs.find(c => c.stake === stake) || {};
+      return { ...prev, [stake]: { ...base, [field]: value } };
+    });
   };
 
   const handlePromoChange = (field, value) => {
@@ -522,12 +525,26 @@ export default function App() {
   };
 
   const handleSaveBotConfig = async (stake) => {
-    const draft = botConfigDrafts[stake];
+    const draft = botConfigDrafts[stake] || botConfigs.find(c => c.stake === stake);
+    if (!draft) return;
+
+    // The inputs hold raw strings, and a cleared box coerces to 0 — which for
+    // botCount means "robots off". Make that a visible refusal rather than a
+    // silent shutdown of the room.
+    if (draft.botCount === '' || draft.botCount === null || isNaN(Number(draft.botCount))) {
+      alert('❌ Enter a robot count before saving.');
+      return;
+    }
+    if (draft.topUpAmount === '' || Number(draft.topUpAmount) <= 0 || isNaN(Number(draft.topUpAmount))) {
+      alert('❌ Top-up amount must be greater than 0.');
+      return;
+    }
+
     try {
       await apiFetch(`/bot-config/${stake}`, {
         method: 'PUT',
         body: JSON.stringify({
-          enabled: draft.enabled,
+          enabled: !!draft.enabled,
           botCount: Number(draft.botCount),
           topUpAmount: Number(draft.topUpAmount)
         })

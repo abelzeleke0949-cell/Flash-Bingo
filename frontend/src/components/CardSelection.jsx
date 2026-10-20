@@ -44,7 +44,6 @@ export default function CardSelection({ gameState, user, roomStake, socket, onBu
   const [selectedCards, setSelectedCards] = useState([]);
   const [buying, setBuying] = useState(false);
   const [error, setError] = useState(null);
-  const [previewCard, setPreviewCard] = useState(null);
 
   const takenCards = gameState?.takenCards || [];
 
@@ -56,9 +55,6 @@ export default function CardSelection({ gameState, user, roomStake, socket, onBu
     if (selectedCards.includes(num)) {
       const remaining = selectedCards.filter(c => c !== num);
       setSelectedCards(remaining);
-      if (previewCard === num) {
-        setPreviewCard(remaining.length > 0 ? remaining[remaining.length - 1] : null);
-      }
       if (socket) {
         socket.emit('release-card', { cardNum: num, stake: roomStake, userId: user.telegramId });
       }
@@ -66,7 +62,6 @@ export default function CardSelection({ gameState, user, roomStake, socket, onBu
       const limit = maxCardsPerPlayer(roomStake);
       if (selectedCards.length < limit) {
         setSelectedCards([...selectedCards, num]);
-        setPreviewCard(num);
         if (socket) {
           socket.emit('reserve-card', { cardNum: num, stake: roomStake, userId: user.telegramId });
         }
@@ -213,10 +208,34 @@ export default function CardSelection({ gameState, user, roomStake, socket, onBu
         })}
       </div>
       
+      {/* Your hand: every selected card at a readable size, docked directly
+          above the confirm button so the last thing you see before paying is
+          what you're actually buying. Only mounted once something is selected,
+          so the picker above keeps its full height while you browse. */}
+      {selectedCards.length > 0 && (
+        <div className="selected-hand">
+          <div className="selected-hand-strip">
+            {selectedCards.map(num => (
+              <div className="selected-hand-card" key={num}>
+                <BingoPreview id={num} />
+                <button
+                  type="button"
+                  className="selected-hand-remove"
+                  onClick={() => toggleCard(num)}
+                  aria-label={`ካርድ ${num} ያስወግዱ`}
+                >
+                  ✕
+                </button>
+              </div>
+            ))}
+          </div>
+        </div>
+      )}
+
       <p style={{ textAlign: 'center', color: 'var(--text-muted)', marginBottom: 10 }}>
         ጠቅላላ ዋጋ: {totalCost} ብር
       </p>
-      
+
       <div className="lobby-actions">
         <button
           className="btn back-btn"
@@ -234,13 +253,6 @@ export default function CardSelection({ gameState, user, roomStake, socket, onBu
         </button>
       </div>
 
-      {/* Selection popup — little card with its numbers, visible on PC and mobile.
-          Appears when a card is selected, disappears when it's deselected. */}
-      {previewCard != null && (
-        <div className="card-hover-preview">
-          <BingoPreview id={previewCard} />
-        </div>
-      )}
     </div>
   );
 }
