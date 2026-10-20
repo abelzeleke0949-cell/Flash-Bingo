@@ -1411,32 +1411,57 @@ body {
    split left/right to dodge where it used to sit). Being in normal flow, it
    occludes nothing; it only mounts once a card is selected, so the picker
    keeps its full height while browsing. */
-.selected-hand {
+/* Footer row: preview on the left, price + buttons on the right. Stacking them
+   instead cost the picker ~75px for no reason — the card is tall and narrow,
+   the actions are short and wide, so they belong side by side. */
+.selection-footer {
   flex: 0 0 auto;
-  margin: 0 0 10px;
-  padding: 8px;
-  background: var(--popup-bg);
-  border: 1px solid var(--glass-border);
-  border-radius: 12px;
-  animation: previewIn 0.15s ease;
+  display: flex;
+  align-items: center;
+  gap: 10px;
 }
 
-/* Horizontal strip: up to 6 cards in the 10 birr room, so it scrolls sideways
-   rather than shrinking each card below legibility. */
-.selected-hand-strip {
+.selection-footer-actions {
+  flex: 1 1 auto;
+  min-width: 0;
   display: flex;
+  flex-direction: column;
+  justify-content: center;
   gap: 8px;
-  overflow-x: auto;
-  overflow-y: hidden;
-  padding-bottom: 2px;
-  scroll-snap-type: x proximity;
+}
+
+.selection-total {
+  margin: 0;
+  text-align: center;
+  color: var(--text-muted);
+}
+
+/* The footer's own buttons wrap inside a narrower column than the full-width
+   .lobby-actions was designed for. With a card previewed, this column is only
+   ~118px at 320px, so they size down and stack rather than overflow. When
+   nothing is selected there's no card and the column takes the full width, so
+   they render as before. */
+.selection-footer-actions .lobby-actions {
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.selection-footer-actions .btn {
+  flex: 1 1 auto;
+  min-width: 0;
+  padding: 10px 12px;
+  font-size: 13px;
 }
 
 .selected-hand-card {
   position: relative;
   flex: 0 0 auto;
   width: 132px;
-  scroll-snap-align: start;
+  padding: 6px;
+  background: var(--popup-bg);
+  border: 1px solid var(--glass-border);
+  border-radius: 12px;
+  animation: previewIn 0.15s ease;
 }
 
 /* Tap target to drop a card straight from the hand, so correcting a mistake

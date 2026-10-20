@@ -114,6 +114,10 @@ export default function CardSelection({ gameState, user, roomStake, socket, onBu
   const countdownActive = gameState?.countdown > 0;
   const maxCards = maxCardsPerPlayer(roomStake);
   const totalCards = 500;
+  // One preview at a time — the most recently picked card. Derived from
+  // selectedCards rather than held in its own state, so it can never disagree
+  // with what's actually selected.
+  const previewCard = selectedCards.length > 0 ? selectedCards[selectedCards.length - 1] : null;
 
   return (
     <div className="glass-panel" style={{ display: 'flex', flexDirection: 'column', maxHeight: '80vh' }}>
@@ -208,35 +212,31 @@ export default function CardSelection({ gameState, user, roomStake, socket, onBu
         })}
       </div>
       
-      {/* Your hand: every selected card at a readable size, docked directly
-          above the confirm button so the last thing you see before paying is
-          what you're actually buying. Only mounted once something is selected,
-          so the picker above keeps its full height while you browse. */}
-      {selectedCards.length > 0 && (
-        <div className="selected-hand">
-          <div className="selected-hand-strip">
-            {selectedCards.map(num => (
-              <div className="selected-hand-card" key={num}>
-                <BingoPreview id={num} />
-                <button
-                  type="button"
-                  className="selected-hand-remove"
-                  onClick={() => toggleCard(num)}
-                  aria-label={`ካርድ ${num} ያስወግዱ`}
-                >
-                  ✕
-                </button>
-              </div>
-            ))}
+      {/* Footer: the preview sits BESIDE the price and buttons rather than above
+          them, so the bottom block is only as tall as the card instead of card +
+          price + buttons stacked. That difference goes back to the picker grid,
+          which is what the preview was crowding out. */}
+      <div className="selection-footer">
+        {previewCard != null && (
+          <div className="selected-hand-card">
+            <BingoPreview id={previewCard} />
+            <button
+              type="button"
+              className="selected-hand-remove"
+              onClick={() => toggleCard(previewCard)}
+              aria-label={`ካርድ ${previewCard} ያስወግዱ`}
+            >
+              ✕
+            </button>
           </div>
-        </div>
-      )}
+        )}
 
-      <p style={{ textAlign: 'center', color: 'var(--text-muted)', marginBottom: 10 }}>
-        ጠቅላላ ዋጋ: {totalCost} ብር
-      </p>
+        <div className="selection-footer-actions">
+          <p className="selection-total">
+            ጠቅላላ ዋጋ: {totalCost} ብር
+          </p>
 
-      <div className="lobby-actions">
+          <div className="lobby-actions">
         <button
           className="btn back-btn"
           onClick={onCancel}
@@ -251,8 +251,9 @@ export default function CardSelection({ gameState, user, roomStake, socket, onBu
         >
           {buying ? 'በመግዛት ላይ...' : 'ግዢውን ያረጋግጡ'}
         </button>
+          </div>
+        </div>
       </div>
-
     </div>
   );
 }
