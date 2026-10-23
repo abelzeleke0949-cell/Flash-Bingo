@@ -3,7 +3,7 @@ const User = require('../models/User');
 const Transaction = require('../models/Transaction');
 const Withdrawal = require('../models/Withdrawal');
 const walletService = require('../services/walletService');
-const { COMMISSION_RATE } = require('../services/agentService');
+const { COMMISSION_RATE, agentCommissionRateFor } = require('../services/agentService');
 const { FIRST_DEPOSIT_BONUS_PERCENT, FIRST_DEPOSIT_BONUS_MAX } = require('../services/promotionService');
 const bot = new Telegraf(process.env.BOT_TOKEN || process.env.TELEGRAM_BOT_TOKEN);
 
@@ -644,7 +644,7 @@ bot.hears(/^\/agent|Work as Agent 💼/i, async (ctx) => {
     }
     await ctx.reply(
         `💼 Light Bingo ኤጀንት ይሁኑ! (Work as an Agent)\n\n` +
-        `ጓደኞችዎን በግል ሊንክዎ ይጋብዙ፤ የጋበዙት ሰው በሚጫወተው እያንዳንዱ ዙር ከካርድ ዋጋው ${Math.round(COMMISSION_RATE * 100)}% ኮሚሽን ያገኛሉ። (Invite friends with your link and earn ${Math.round(COMMISSION_RATE * 100)}% of their card spend every round they play.)\n\n` +
+        `ጓደኞችዎን በግል ሊንክዎ ይጋብዙ፤ የጋበዙት ሰው በሚጫወተው እያንዳንዱ ዙር ከካርድ ዋጋው ${Math.round(COMMISSION_RATE * 100)}% ኮሚሽን ያገኛሉ (በ5 ብር ክፍል ${Math.round(agentCommissionRateFor(5) * 100)}%)። (Invite friends with your link and earn ${Math.round(COMMISSION_RATE * 100)}% of their card spend every round they play — ${Math.round(agentCommissionRateFor(5) * 100)}% in the 5 birr room.)\n\n` +
         `ለመቀላቀል ከታች ያለውን ቁልፍ ይጫኑ። (Tap the button below to join.)`,
         Markup.inlineKeyboard([Markup.button.url('💼 ኤጀንት ቦት ክፈት (Open Agent Bot)', `https://t.me/${agentBotUsername}`)])
     );

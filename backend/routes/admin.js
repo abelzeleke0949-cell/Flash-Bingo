@@ -21,6 +21,8 @@ const { notifyAgent } = require('../bot/agentBot');
 // DB-driven room config in this app, so bot settings are still keyed by
 // this fixed stake list.
 const STAKES = [5, 10, 30, 50, 100];
+// Robot players' telegramIds always start with bot_ (services/botManager.js)
+const ROBOT_ID = /^bot_/;
 
 // ============================================
 // ADMIN AUTHENTICATION MIDDLEWARE
@@ -599,14 +601,70 @@ router.get('/games', async (req, res) => {
             drawnCount: (drawnNumbers || []).length
         }));
 
-        // Only what the winners table shows — not every card of every game
-        const recentFinished = await Game.find({ status: 'finished', winners: { $exists: true, $ne: [] } })
+        // Only what the winners table shows — not every card of every game.
+        // ?winners=real / robot keeps only rounds with a real / robot winner.
+        const winnerQuery = { status: 'finished', winners: { $exists: true, $ne: [] } };
+        if (req.query.winners === 'real') winnerQuery.winners = { $elemMatch: { userId: { $not: ROBOT_ID } } };
+        if (req.query.winners === 'robot') winnerQuery['winners.userId'] = ROBOT_ID;
+        const recentFinished = (await Game.find(winnerQuery)
             .sort({ startTime: -1 })
             .limit(20)
             .select('stakePerCard startTime winners')
-            .lean();
+            .lean())
+            .map(g => ({ ...g, winners: (g.winners || []).map(w => ({ ...w, isRobot: ROBOT_ID.test(w.userId || '') })) }));
         const shuffle = await CardShuffle.findOne({ key: 'current' }).lean();
         res.json({ activeRooms, recentFinished, cardsShuffledAt: shuffle?.shuffledAt || null });
+    } catch (err) {
+        res.status(500).json({ error: err.message });
+    }
+});
+
+// Who is in each room's current round, real players apart from robots. Admin
+// only: the live 'gameState' push goes to players' sockets too, so it must
+// never say which players are robots.
+router.get('/room-players', async (req, res) => {
+    try {
+        const engines = req.app.locals.engines || {};
+        const rooms = await Promise.all(STAKES.filter(s => engines[s]?.currentGameId).map(async (stake) => {
+            const game = await Game.findById(engines[stake].currentGameId)
+                .select('status cards.ownerId cards.ownerName cards.cardId').lean();
+            const owners = new Map();
+            for (const c of game?.cards || []) {
+                const o = owners.get(c.ownerId) || { telegramId: c.ownerId, name: c.ownerName, cards: [] };
+                o.cards.push(c.cardId);
+                owners.set(c.ownerId, o);
+            }
+            const users = await User.find({ telegramId: { $in: [...owners.keys()] } })
+                .select('telegramId username phoneNumber isBot').lean();
+            const userById = new Map(users.map(u => [u.telegramId, u]));
+
+            const real = [];
+            const robots = [];
+            for (const o of owners.values()) {
+                const u = userById.get(o.telegramId);
+                o.cards.sort((a, b) => Number(a) - Number(b));
+                if (u?.isBot || ROBOT_ID.test(o.telegramId)) {
+                    robots.push({ name: u?.username || o.name || o.telegramId, cards: o.cards });
+                } else {
+                    real.push({
+                        telegramId: o.telegramId,
+                        name: u?.username ? `@${u.username}` : (o.name || o.telegramId),
+                        phoneNumber: u?.phoneNumber || null,
+                        cards: o.cards
+                    });
+                }
+            }
+            const byName = (a, b) => String(a.name).localeCompare(String(b.name));
+            return {
+                stake,
+                status: game?.status || null,
+                real: real.sort(byName),
+                robots: robots.sort(byName),
+                realCards: real.reduce((n, p) => n + p.cards.length, 0),
+                robotCards: robots.reduce((n, p) => n + p.cards.length, 0)
+            };
+        }));
+        res.json({ rooms });
     } catch (err) {
         res.status(500).json({ error: err.message });
     }

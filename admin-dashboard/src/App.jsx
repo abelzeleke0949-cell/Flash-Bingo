@@ -81,6 +81,11 @@ export default function App() {
   // Live state of each room straight from the socket's 'gameState' pushes,
   // keyed by stake — the rooms tab renders this without re-fetching /games
   const [liveRooms, setLiveRooms] = useState({});
+  // Real players vs robots in each room's current round, keyed by stake.
+  // Admin-only data (the socket push goes to players too), so it's polled.
+  const [roomPlayers, setRoomPlayers] = useState({});
+  // Winners table filter: 'all' | 'real' | 'robot'
+  const [winnerFilter, setWinnerFilter] = useState('all');
 
   // Helper for API calls
   const apiFetch = async (endpoint, options = {}) => {
@@ -251,6 +256,26 @@ export default function App() {
     return () => clearInterval(t);
   }, [isAuth, socketConnected, activeTab]);
 
+  // Who's in each room changes with every card bought, but that list isn't in
+  // the live socket push (players get that push too), so poll it every 4s
+  useEffect(() => {
+    if (!isAuth || activeTab !== 'rooms') return;
+    const t = setInterval(async () => {
+      try {
+        const players = await apiFetch('/room-players');
+        setRoomPlayers(Object.fromEntries((players.rooms || []).map(r => [r.stake, r])));
+      } catch (err) {
+        // Next tick tries again
+      }
+    }, 4000);
+    return () => clearInterval(t);
+  }, [isAuth, activeTab]);
+
+  // Reload the winners list as soon as its real/robot filter changes
+  useEffect(() => {
+    if (isAuth && activeTab === 'rooms') loadTabData('rooms');
+  }, [winnerFilter]);
+
   // Reload the player list as soon as the deposit filter changes
   useEffect(() => {
     if (isAuth && activeTab === 'players') loadTabData('players');
@@ -294,10 +319,14 @@ export default function App() {
         const data = await apiFetch('/transactions');
         setTransactions(data.txns || data.transactions || (Array.isArray(data) ? data : []));
       } else if (tab === 'rooms') {
-        const data = await apiFetch('/games');
+        const [data, players] = await Promise.all([
+          apiFetch(`/games?winners=${winnerFilter}`),
+          apiFetch('/room-players')
+        ]);
         setGamesData(data);
         // Seed the live room cards; socket 'gameState' pushes keep them current
         setLiveRooms(Object.fromEntries((data.activeRooms || []).map(r => [r.stakePerCard, r])));
+        setRoomPlayers(Object.fromEntries((players.rooms || []).map(r => [r.stake, r])));
       } else if (tab === 'profit') {
         const data = await apiFetch('/profit-report');
         setProfitData(data);
@@ -1053,12 +1082,65 @@ export default function App() {
                     <div style={{ color: 'var(--text-muted)', fontSize: '0.75rem', marginTop: '8px' }}>
                       Min 2 players required to start draw
                     </div>
+
+                    {(() => {
+                      const rp = roomPlayers[room.stakePerCard];
+                      if (!rp) return null;
+                      return (
+                        <div style={{ marginTop: '16px', paddingTop: '12px', borderTop: '1px solid rgba(255,255,255,0.08)' }}>
+                          <div style={{ fontWeight: 700, fontSize: '0.85rem', marginBottom: '8px', color: 'var(--emerald)' }}>
+                            👤 Real players: {rp.real.length} <span style={{ color: 'var(--text-muted)', fontWeight: 400 }}>({rp.realCards} cards)</span>
+                          </div>
+                          {rp.real.length === 0 ? (
+                            <div style={{ color: 'var(--text-muted)', fontSize: '0.8rem', fontStyle: 'italic' }}>No real players in this round</div>
+                          ) : (
+                            <div style={{ display: 'flex', flexDirection: 'column', gap: '6px' }}>
+                              {rp.real.map((p) => (
+                                <div key={p.telegramId} style={{ display: 'flex', justifyContent: 'space-between', gap: '8px', fontSize: '0.8rem', flexWrap: 'wrap' }}>
+                                  <span style={{ fontWeight: 600, overflowWrap: 'anywhere' }}>
+                                    {p.name}
+                                    {p.phoneNumber && p.phoneNumber !== p.name && <span style={{ color: 'var(--text-muted)', fontWeight: 400 }}> · {p.phoneNumber}</span>}
+                                  </span>
+                                  <span style={{ color: 'var(--text-secondary)' }}>Card {p.cards.map(c => `#${c}`).join(', ')}</span>
+                                </div>
+                              ))}
+                            </div>
+                          )}
+                          <details style={{ marginTop: '12px' }}>
+                            <summary style={{ cursor: 'pointer', fontSize: '0.85rem', fontWeight: 700, color: 'var(--text-secondary)' }}>
+                              🤖 Robots: {rp.robots.length} <span style={{ color: 'var(--text-muted)', fontWeight: 400 }}>({rp.robotCards} cards)</span>
+                            </summary>
+                            <div style={{ display: 'flex', flexDirection: 'column', gap: '4px', marginTop: '8px' }}>
+                              {rp.robots.map((b, i) => (
+                                <div key={i} style={{ display: 'flex', justifyContent: 'space-between', gap: '8px', fontSize: '0.75rem', color: 'var(--text-muted)', flexWrap: 'wrap' }}>
+                                  <span style={{ overflowWrap: 'anywhere' }}>{b.name}</span>
+                                  <span>Card {b.cards.map(c => `#${c}`).join(', ')}</span>
+                                </div>
+                              ))}
+                            </div>
+                          </details>
+                        </div>
+                      );
+                    })()}
                   </div>
                 );
               })}
             </div>
 
-            <h2 style={{ marginBottom: '16px' }}>🏆 Recent Jackpot Winners</h2>
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '12px', flexWrap: 'wrap', marginBottom: '16px' }}>
+              <h2 style={{ margin: 0 }}>🏆 Recent Jackpot Winners</h2>
+              <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap' }}>
+                {[['all', 'All'], ['real', '👤 Real players'], ['robot', '🤖 Robots']].map(([value, label]) => (
+                  <button
+                    key={value}
+                    className={winnerFilter === value ? 'btn-primary' : 'btn-ghost'}
+                    onClick={() => setWinnerFilter(value)}
+                  >
+                    {label}
+                  </button>
+                ))}
+              </div>
+            </div>
             <div className="glass-panel table-container">
               <table className="data-table">
                 <thead>
@@ -1094,7 +1176,10 @@ export default function App() {
                             <td rowSpan={winners.length}><strong>{g.stakePerCard} Birr</strong></td>
                           </>
                         )}
-                        <td style={{ color: 'var(--accent-secondary)', fontWeight: 700 }}>
+                        <td style={{ color: winner.isRobot ? 'var(--text-secondary)' : 'var(--accent-secondary)', fontWeight: 700 }}>
+                          {winner.isRobot
+                            ? <span className="badge" style={{ background: 'rgba(255,255,255,0.1)', marginRight: '8px' }}>🤖 Robot</span>
+                            : <span className="badge badge-success" style={{ marginRight: '8px' }}>👤 Real</span>}
                           {winner.name || 'Unknown'}
                           {winners.length > 1 && <span style={{ color: 'var(--text-muted)', fontSize: '0.85rem', marginLeft: '8px' }}>({idx + 1}/{winners.length})</span>}
                         </td>
@@ -1106,7 +1191,9 @@ export default function App() {
                     ));
                   })}
                   {(!gamesData.recentFinished || gamesData.recentFinished.length === 0) && (
-                    <tr><td colSpan="5" style={{ textAlign: 'center', padding: '32px', color: 'var(--text-muted)' }}>No game winner history available yet.</td></tr>
+                    <tr><td colSpan="5" style={{ textAlign: 'center', padding: '32px', color: 'var(--text-muted)' }}>
+                      {winnerFilter === 'real' ? 'No real player has won a round yet.' : winnerFilter === 'robot' ? 'No robot has won a round yet.' : 'No game winner history available yet.'}
+                    </td></tr>
                   )}
                 </tbody>
               </table>
@@ -1458,7 +1545,7 @@ export default function App() {
         {activeTab === 'agents' && (
           <div>
             <p style={{ color: 'var(--text-secondary)', marginBottom: '16px' }}>
-              Agents earn 5% of their invited players' card spend each round, paid from the house cut.
+              Agents earn 5% of their invited players' card spend each round (3% in the 5 birr room), paid from the house cut.
               Agent withdrawals appear in the Withdrawals Queue with a 💼 Agent label.
             </p>
             <div className="glass-panel table-container">

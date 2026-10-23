@@ -66,7 +66,7 @@ async function main() {
         console.log(`Round ${_id} — ${g ? `${g.stakePerCard} birr room, ${g.startTime ? new Date(g.startTime).toLocaleString() : ''}` : 'round record not found'}`);
         console.log(`  Winner: ${winners.length ? winners.join(', ') : 'none / not finished'}`);
         for (const r of lines) {
-            console.log(`  Agent ${label(r.agentId)} got ${r.commissionAmount} birr = 5% of ${r.ticketCost} birr of cards bought by ${label(r.playerId)}`);
+            console.log(`  Agent ${label(r.agentId)} got ${r.commissionAmount} birr from ${r.ticketCost} birr of cards bought by ${label(r.playerId)}`);
         }
         console.log(`  Agent commission this round: ${Math.round(total * 100) / 100} birr\n`);
     }

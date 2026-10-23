@@ -2,9 +2,10 @@
 //
 // Agents are players who invite others with their personal link (main bot
 // /start?<agentTelegramId>). For every round an invited player actually plays,
-// the agent earns COMMISSION_RATE of that player's card spend, paid out of the
-// house's 20% cut (house keeps 15%, agent gets 5%) into a separate
-// agentBalance wallet that the agent withdraws from with admin approval.
+// the agent earns COMMISSION_RATE of that player's card spend (the 5 birr
+// room pays less — see COMMISSION_RATE_BY_STAKE), paid out of the house's cut
+// into a separate agentBalance wallet that the agent withdraws from with
+// admin approval.
 //
 // Every balance change here is a single atomic findOneAndUpdate/updateOne
 // with a conditional filter — never read-modify-save.
@@ -22,6 +23,12 @@ const Withdrawal = require('../models/Withdrawal');
 const AgentEarnings = require('../models/AgentEarnings');
 
 const COMMISSION_RATE = 0.05;
+// Rooms that pay agents a different rate than COMMISSION_RATE, by card price
+const COMMISSION_RATE_BY_STAKE = { 5: 0.03 };
+
+function agentCommissionRateFor(stakePerCard) {
+    return COMMISSION_RATE_BY_STAKE[stakePerCard] ?? COMMISSION_RATE;
+}
 const AGENT_MIN_WITHDRAWAL = 10;
 const AGENT_WITHDRAWAL_METHOD = 'Telebirr';
 // Ethiopian mobile number: 09xxxxxxxx / 07xxxxxxxx, optionally +251 / 251
@@ -64,7 +71,7 @@ function computeRoundCommissions(cards, stakePerCard, players, agentIds) {
         if (!agentId || agentId === playerId || !agentIds.has(agentId)) continue;
 
         const ticketCost = round2(count * stakePerCard);
-        const commissionAmount = round2(ticketCost * COMMISSION_RATE);
+        const commissionAmount = round2(ticketCost * agentCommissionRateFor(stakePerCard));
         if (commissionAmount <= 0) continue;
 
         payouts.push({ agentId, playerId, playerName: name || player.username, ticketCost, commissionAmount });
@@ -335,6 +342,8 @@ async function totalCommission(since) {
 
 module.exports = {
     COMMISSION_RATE,
+    COMMISSION_RATE_BY_STAKE,
+    agentCommissionRateFor,
     AGENT_MIN_WITHDRAWAL,
     AGENT_WITHDRAWAL_METHOD,
     TELEBIRR_PHONE_RE,

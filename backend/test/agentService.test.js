@@ -148,6 +148,19 @@ test('commission is 5% of cards × stake, rounded to 2 decimals', () => {
     assert.equal(odd.commissionAmount, 0.35);
 });
 
+test('the 5 birr room pays agents 3%, every other room 5%', () => {
+    const players = new Map(users.map(u => [u.telegramId, u]));
+    const agents = new Set(['agent1']);
+    const [five] = agentService.computeRoundCommissions([card('p1'), card('p1')], 5, players, agents);
+    assert.equal(five.ticketCost, 10);
+    assert.equal(five.commissionAmount, 0.3);   // 2 cards × 5 birr × 3%
+    const [one] = agentService.computeRoundCommissions([card('p1')], 5, players, agents);
+    assert.equal(one.commissionAmount, 0.15);
+    for (const stake of [10, 30, 50, 100]) {
+        assert.equal(agentService.agentCommissionRateFor(stake), 0.05);
+    }
+});
+
 test('no commission for robots, non-agent inviters, uninvited players or self-referral', () => {
     users.push({ telegramId: 'agent1self', referredBy: 'agent1self', isAgent: true });
     const players = new Map(users.map(u => [u.telegramId, u]));

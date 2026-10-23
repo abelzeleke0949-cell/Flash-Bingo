@@ -104,7 +104,7 @@ Withdrawals (in the bot: /withdraw or "Withdraw 💸")
 Registration, invites and agents
 - Start the bot with /start and share your phone number with the button to register. New players get a 5 birr welcome bonus. Players who registered after the first-deposit offer started (October 2026) also get a 30% bonus on their first deposit (at most 100 birr); that bonus is for playing only and can't be withdrawn. Players who registered before that don't get it.
 - /invite gives you a personal invite link. For every 10 friends who register through it, you can claim a 10 birr reward.
-- Agent program (/agent or "Work as Agent 💼"): agents earn 5% of the card spend of the players they invited, every round those players play. It runs in a separate agent bot.
+- Agent program (/agent or "Work as Agent 💼"): agents earn 5% of the card spend of the players they invited (3% in the 5 birr room), every round those players play. It runs in a separate agent bot.
 
 Bot commands
 /start, /play, /deposit, /withdraw, /balance, /history, /invite, /how_to_play, /update_username, /agent, /help
