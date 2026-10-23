@@ -13,15 +13,20 @@ const mongoose = require('mongoose');
 // genuine wins be cashed out.
 const BONUS_WITHDRAWAL_ALLOWANCE = 30;
 
-// Percentage of every game win payout that becomes genuine, withdrawable
-// money (tracked in user.withdrawableWinnings). The remaining % stays as
-// bonus balance — playable but locked, so pure win-farming can't be fully
-// cashed out while genuine winners can still take a small share home.
-// Rule: out of every 100 birr won, 5 birr goes to the real (withdrawable)
-// wallet and 95 birr stays in the account as spendable-but-locked bonus.
-const WIN_WITHDRAWABLE_PERCENT = 5;
+// Percentage of a win on a BONUS-bought card that becomes genuine,
+// withdrawable money (tracked in user.withdrawableWinnings). The remaining %
+// stays as bonus balance — playable but locked. At 100, every win is fully
+// withdrawable whatever paid for the card; the bonus money itself still
+// can't be withdrawn until it's played. (It was 5 until October 2026: out of
+// every 100 birr won on a bonus card, 5 withdrawable and 95 locked.)
+const WIN_WITHDRAWABLE_PERCENT = 100;
 
 const round2 = (n) => Math.round(n * 100) / 100;
+
+// Balances are sums of 2-decimal amounts stored as doubles, so balance minus
+// bonusBalance can sit a hair under its displayed value. This tolerance lets a
+// player withdraw exactly the withdrawable amount they're shown.
+const BALANCE_EPSILON = 1e-6;
 
 /**
  * Atomically deduct balance from user account.
@@ -111,6 +116,33 @@ async function addBalance(telegramId, amount) {
 }
 
 /**
+ * Atomically add locked bonus money: spendable on cards like any balance, but
+ * it also raises bonusBalance, so it can't be withdrawn (see freezeBalance).
+ * @param {string} telegramId - User's Telegram ID
+ * @param {number} amount - Amount to add
+ * @param {number} [playRequired] - birr of cards the player must play before
+ *   their next withdrawal (added to bonusPlayRemaining)
+ * @returns {Promise<{success: boolean, user?: object, error?: string}>}
+ */
+async function addBonusBalance(telegramId, amount, playRequired = 0) {
+    if (amount <= 0) {
+        return { success: false, error: 'Invalid amount' };
+    }
+
+    const user = await User.findOneAndUpdate(
+        { telegramId: String(telegramId) },
+        { $inc: { balance: amount, bonusBalance: amount, bonusPlayRemaining: Math.max(0, playRequired) } },
+        { returnDocument: 'after', upsert: false }
+    );
+
+    if (!user) {
+        return { success: false, error: 'User not found' };
+    }
+
+    return { success: true, user };
+}
+
+/**
  * Atomically add balance from a REAL deposit (SMS auto-claim or an admin
  * top-up covering a verified deposit). Unlike addBalance(), this also bumps
  * totalDeposited, which raises how much the player can withdraw. Never use
@@ -144,9 +176,9 @@ async function creditDeposit(telegramId, amount) {
  * The withdrawable share of the payout depends on how the winning card was
  * purchased:
  *   - Portion bought with REAL money  → 100 % of that portion is withdrawable
- *   - Portion bought with BONUS money → only WIN_WITHDRAWABLE_PERCENT (5 %) is
- *     withdrawable; the remaining 95 % is added back to bonusBalance so it
- *     stays locked until the player deposits real money.
+ *   - Portion bought with BONUS money → WIN_WITHDRAWABLE_PERCENT of that
+ *     portion is withdrawable (currently 100 %); any remainder is added back
+ *     to bonusBalance so it stays locked.
  *
  * realFraction (0.0 – 1.0) is stored on the card at purchase time and
  * reflects how much of the card cost came from the real wallet vs the bonus
@@ -166,11 +198,11 @@ async function creditWin(telegramId, amount, realFraction = 0) {
     const rf = Math.min(1, Math.max(0, realFraction || 0));
 
     // Real-money portion: 100 % goes to the real (withdrawable) wallet.
-    // Bonus portion     :   5 % becomes withdrawable, 95 % stays locked.
+    // Bonus portion     :   WIN_WITHDRAWABLE_PERCENT becomes withdrawable, the rest stays locked.
     const bonusFraction     = round2(1 - rf);
     const bonusWinAmount    = round2(amount * bonusFraction);
     const newWithdrawable   = round2(bonusWinAmount * (WIN_WITHDRAWABLE_PERCENT / 100));
-    // 95 % of the bonus-funded win is added to bonusBalance to keep it locked
+    // The rest of the bonus-funded win (none at 100 %) is added to bonusBalance to keep it locked
     const newBonusLocked    = round2(bonusWinAmount * (1 - WIN_WITHDRAWABLE_PERCENT / 100));
 
     const user = await User.findOneAndUpdate(
@@ -283,50 +315,37 @@ async function markAsDeposited(telegramId, amount) {
 
 /**
  * Freeze balance for withdrawal (move from balance to frozenBalance).
- * Priority: freeze real money first, bonus only after real runs out.
+ * Only real money can be frozen: locked bonus money (bonusBalance) never
+ * leaves through a withdrawal, and nothing can be withdrawn while the player
+ * still has a bonus to play (bonusPlayRemaining). Both are checked in the
+ * same atomic update that freezes, so a concurrent request can't slip past.
  * @param {string} telegramId - User's Telegram ID
  * @param {number} amount - Amount to freeze
  * @returns {Promise<{success: boolean, user?: object, error?: string}>}
+ *   error: 'Invalid amount', 'BONUS_NOT_PLAYED', or 'Insufficient balance or user not found'
  */
 async function freezeBalance(telegramId, amount) {
     if (amount <= 0) {
         return { success: false, error: 'Invalid amount' };
     }
 
-    // Read current state to calculate real/bonus split
-    const user = await User.findOne({ telegramId: String(telegramId) });
-    if (!user || (user.balance || 0) < amount) {
-        return { success: false, error: 'Insufficient balance or user not found' };
-    }
-
-    // Priority: freeze real money first, then bonus
-    const realMoney = Math.max(0, (user.balance || 0) - (user.bonusBalance || 0));
-    const freezeFromReal = Math.min(amount, realMoney);
-    const freezeFromBonus = amount - freezeFromReal;
-
-    // Only include bonusBalance in the filter when we're actually deducting from
-    // it — see the matching comment in deductBalance() for the full explanation.
-    const freezeFilter = {
-        telegramId: String(telegramId),
-        balance: { $gte: amount },
-    };
-    if (freezeFromBonus > 0) {
-        freezeFilter.bonusBalance = { $gte: freezeFromBonus };
-    }
-
     const updated = await User.findOneAndUpdate(
-        freezeFilter,
         {
-            $inc: {
-                balance: -amount,
-                frozenBalance: amount,
-                bonusBalance: -freezeFromBonus
-            }
+            telegramId: String(telegramId),
+            bonusPlayRemaining: { $not: { $gt: 0 } },
+            // balance - bonusBalance >= amount (BALANCE_EPSILON: 2-decimal sums stored as doubles)
+            $expr: { $gte: [
+                { $subtract: [{ $ifNull: ['$balance', 0] }, { $ifNull: ['$bonusBalance', 0] }] },
+                amount - BALANCE_EPSILON
+            ] }
         },
+        { $inc: { balance: -amount, frozenBalance: amount } },
         { returnDocument: 'after' }
     );
 
     if (!updated) {
+        const user = await User.findOne({ telegramId: String(telegramId) }).select('bonusPlayRemaining').lean();
+        if (user && user.bonusPlayRemaining > 0) return { success: false, error: 'BONUS_NOT_PLAYED' };
         return { success: false, error: 'Insufficient balance or user not found' };
     }
 
@@ -492,6 +511,7 @@ async function resolvePlayerWithdrawal(withdrawalId, action, opts = {}) {
 module.exports = {
     deductBalance,
     addBalance,
+    addBonusBalance,
     creditDeposit,
     creditWin,
     topUpBotBalance,

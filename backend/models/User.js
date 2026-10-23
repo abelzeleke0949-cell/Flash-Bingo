@@ -20,6 +20,14 @@ const userSchema = new mongoose.Schema({
     // percentage of the payout here (see WIN_WITHDRAWABLE_PERCENT), so players
     // can cash out a share of what they win without needing a real deposit.
     withdrawableWinnings: { type: Number, default: 0 },
+    // True from registration until the player's first deposit, which gets the
+    // first-deposit bonus (see promotionService.applyDepositBonus). Players
+    // who registered before the offer existed never have it.
+    firstDepositBonusPending: { type: Boolean, default: false },
+    // Birr of cards the player still has to play before any withdrawal: set
+    // to the first-deposit bonus when it's paid, counted down by the cards
+    // they play (promotionService.recordBonusPlay).
+    bonusPlayRemaining: { type: Number, default: 0 },
     // Telegram ID of the inviter. Set only when the user is first created
     // (main bot /start payload), never overwritten afterwards.
     referredBy: { type: String },

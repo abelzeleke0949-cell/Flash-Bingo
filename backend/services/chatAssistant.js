@@ -99,10 +99,10 @@ Deposits (in the Telegram bot: /deposit or "Deposit 💰")
 Withdrawals (in the bot: /withdraw or "Withdraw 💸")
 - Minimum withdrawal is 50 birr. Methods: Telebirr, CBE account, or another bank.
 - The amount is held from your balance when you request it and sent after an admin approves it. A request that hasn't been processed yet can be cancelled, and the money returns to your balance.
-- Money you deposited, and winnings from cards bought with deposited money, can be withdrawn. Winnings from cards bought with bonus money are mostly kept as bonus balance: you can play with it, but only 5% of such winnings can be withdrawn.
+- Money you deposited and all winnings can be withdrawn, including winnings from cards bought with bonus money. Bonus money itself can only be played, not withdrawn; /balance shows how much is withdrawable. After a first-deposit bonus, the player must play cards worth at least the bonus amount before any withdrawal. (Winnings that were locked as bonus balance before this changed in October 2026 stay play-only.)
 
 Registration, invites and agents
-- Start the bot with /start and share your phone number with the button to register. New players get an 8 birr welcome bonus.
+- Start the bot with /start and share your phone number with the button to register. New players get a 5 birr welcome bonus. Players who registered after the first-deposit offer started (October 2026) also get a 30% bonus on their first deposit (at most 100 birr); that bonus is for playing only and can't be withdrawn. Players who registered before that don't get it.
 - /invite gives you a personal invite link. For every 10 friends who register through it, you can claim a 10 birr reward.
 - Agent program (/agent or "Work as Agent 💼"): agents earn 5% of the card spend of the players they invited, every round those players play. It runs in a separate agent bot.
 

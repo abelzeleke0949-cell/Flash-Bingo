@@ -4,6 +4,7 @@ const Transaction = require('../models/Transaction');
 const Withdrawal = require('../models/Withdrawal');
 const walletService = require('../services/walletService');
 const { COMMISSION_RATE } = require('../services/agentService');
+const { FIRST_DEPOSIT_BONUS_PERCENT, FIRST_DEPOSIT_BONUS_MAX } = require('../services/promotionService');
 const bot = new Telegraf(process.env.BOT_TOKEN || process.env.TELEGRAM_BOT_TOKEN);
 
 // Admin Telegram chat id — withdrawal requests & processing events are
@@ -11,8 +12,7 @@ const bot = new Telegraf(process.env.BOT_TOKEN || process.env.TELEGRAM_BOT_TOKEN
 const ADMIN_TELEGRAM_ID = process.env.ADMIN_TELEGRAM_ID || '653440963';
 
 const round2 = (n) => Math.round(n * 100) / 100;
-
-const WELCOME_BONUS = 8; // birr credited once, when a player first shares their phone
+const WELCOME_BONUS = 5; // birr credited once, when a player first shares their phone
 
 // Register the "/" command list so every action stays reachable even if the
 // custom reply keyboard below (sendMainMenu) gets hidden by the Telegram
@@ -114,11 +114,12 @@ bot.on('contact', async (ctx) => {
     ).catch(err => { if (err.code !== 11000) throw err; });
 
     // Registration = the single atomic update that gives a phone number to a
-    // user who has none, together with the welcome bonus. Two contact
-    // messages arriving at once can't both match, so the bonus is paid once.
+    // user who has none, together with the welcome bonus, and makes them
+    // eligible for the first-deposit bonus. Two contact messages arriving at
+    // once can't both match, so the welcome bonus is paid once.
     let user = await User.findOneAndUpdate(
         { telegramId, $or: [{ phoneNumber: { $exists: false } }, { phoneNumber: null }, { phoneNumber: '' }] },
-        { $set: { phoneNumber }, $inc: { balance: WELCOME_BONUS } },
+        { $set: { phoneNumber, firstDepositBonusPending: true }, $inc: { balance: WELCOME_BONUS } },
         { returnDocument: 'after' }
     );
     const isNewRegistration = !!user;
@@ -143,7 +144,10 @@ bot.on('contact', async (ctx) => {
     }
 
     if (isNewRegistration) {
-        await ctx.reply(`⚡ Light Bingo ምዝገባው ተጠናቋል! 🎉 8 ብር የእንኳን ደህና መጡ ሽልማት አግኝተዋል። አጠቃላይ ሂሳብ: ${user.balance} ብር።`);
+        await ctx.reply(
+            `⚡ Light Bingo ምዝገባው ተጠናቋል! 🎉 ${WELCOME_BONUS} ብር የእንኳን ደህና መጡ ሽልማት አግኝተዋል። አጠቃላይ ሂሳብ: ${user.balance} ብር።\n\n` +
+            `🎁 ለመጀመሪያ ጊዜ ገንዘብ ሲያስገቡ ${FIRST_DEPOSIT_BONUS_PERCENT}% ቦነስ ያገኛሉ (እስከ ${FIRST_DEPOSIT_BONUS_MAX} ብር)!`
+        );
         await sendMainMenu(ctx, user);
     } else {
         await ctx.reply("ስልክ ቁጥርዎ ተሻሽሏል!");
@@ -205,8 +209,16 @@ bot.command('pay', async (ctx) => {
 // The /claim command has been completely removed in favor of automatic deposits based on masked phone numbers.
 
 
+// Shown when a player still has a first-deposit bonus to play before withdrawing
+const bonusNotPlayedMsg = (remaining) =>
+    `❌ ገንዘብ ከማውጣትዎ በፊት የተሰጠዎትን ቦነስ መጫወት አለብዎት። ቢያንስ ${round2(remaining)} ብር የሚያወጣ ካርድ ገዝተው ይጫወቱ፤ ከዚያ ማውጣት ይችላሉ።`;
+
 // Withdrawal flow with Admin Queue recording
 bot.hears(/^\/withdraw|Withdraw 💸/i, async (ctx) => {
+    const user = await User.findOne({ telegramId: ctx.from.id.toString() }).select('bonusPlayRemaining').lean();
+    if (user && user.bonusPlayRemaining > 0) {
+        return ctx.reply(bonusNotPlayedMsg(user.bonusPlayRemaining));
+    }
     await ctx.reply(
         "⚡ Light Bingo - የገንዘብ ማውጫ አማራጭዎን ይምረጡ:",
         Markup.inlineKeyboard([
@@ -295,13 +307,29 @@ bot.on('text', async (ctx, next) => {
         return ctx.reply(`❌ ቢያንስ ${MIN_WITHDRAW} ብር ማውጣት ይችላሉ። ከ${MIN_WITHDRAW} ብር በታች ማውጣት አይቻልም።`);
     }
 
+    if (user.bonusPlayRemaining > 0) {
+        withdrawalState.delete(telegramId);
+        return ctx.reply(bonusNotPlayedMsg(user.bonusPlayRemaining));
+    }
+
     if (user.balance < amount) {
         return ctx.reply(`❌ ለማውጣት በቂ ቀሪ ሂሳብ የለዎትም። (ቀሪ ሂሳብዎ: ${user.balance} ብር ነው)`);
+    }
+
+    // Locked bonus money can be played but never withdrawn
+    const { realWallet, bonusBalance } = walletService.computeWithdrawSplit(user);
+    if (round2(realWallet) < amount) {
+        return ctx.reply(`❌ ማውጣት የሚችሉት እስከ ${round2(realWallet)} ብር ብቻ ነው። (${round2(bonusBalance)} ብር የቦነስ ገንዘብ ለጨዋታ ብቻ ነው)`);
     }
 
     const result = await walletService.freezeBalance(telegramId, amount);
 
     if (!result.success) {
+        if (result.error === 'BONUS_NOT_PLAYED') {
+            withdrawalState.delete(telegramId);
+            const fresh = await User.findOne({ telegramId }).select('bonusPlayRemaining').lean();
+            return ctx.reply(bonusNotPlayedMsg(fresh?.bonusPlayRemaining || 0));
+        }
         return ctx.reply("❌ የሂሳብ ማውጫ ጥያቄ አልተሳካም። እባክዎ እንደገና ይሞክሩ።");
     }
 
@@ -419,7 +447,15 @@ bot.hears(/^\/balance|Balance 💳/i, async (ctx) => {
         return ctx.reply("ተጠቃሚው አልተገኘም። እባክዎ እንደገና /start ይበሉ።");
     }
 
-    await ctx.reply(`⚡ Light Bingo - የሂሳብ ዝርዝር (Balance)\n\n💰 ቀሪ ሂሳብ (Balance): ${round2(user.balance)} ብር`);
+    // Show the withdrawable / play-only split only when there is locked bonus money
+    const { realWallet, bonusBalance } = walletService.computeWithdrawSplit(user);
+    const splitLines = bonusBalance > 0
+        ? `\n💵 ማውጣት የሚቻል (Withdrawable): ${round2(realWallet)} ብር\n🎁 ቦነስ - ለጨዋታ ብቻ (Bonus, play only): ${round2(bonusBalance)} ብር`
+        : '';
+    const playLine = user.bonusPlayRemaining > 0
+        ? `\n\n⚠️ ገንዘብ ለማውጣት ቢያንስ ${round2(user.bonusPlayRemaining)} ብር የሚያወጣ ካርድ መጫወት አለብዎት።`
+        : '';
+    await ctx.reply(`⚡ Light Bingo - የሂሳብ ዝርዝር (Balance)\n\n💰 ቀሪ ሂሳብ (Balance): ${round2(user.balance)} ብር${splitLines}${playLine}`);
 });
 
 // History Command

@@ -688,7 +688,7 @@ app.post('/api/buy-cards', requireTelegramAuth, financialLimiter, async (req, re
     // realFraction: proportion of this purchase funded by real (deposited) money.
     // Stored on every card now so creditWin() can enforce the correct payout rule:
     //   real-money card → 100 % of win is withdrawable
-    //   bonus-money card → only 5 % is withdrawable, 95 % stays locked
+    //   bonus-money card → WIN_WITHDRAWABLE_PERCENT is withdrawable (currently 100 %)
     const realFraction = totalCost > 0
         ? Math.min(1, (result.deductFromReal || 0) / totalCost)
         : 0;

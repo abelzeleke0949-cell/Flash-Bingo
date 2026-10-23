@@ -7,6 +7,7 @@ const CardLock = require('../models/CardLock');
 const CardShuffle = require('../models/CardShuffle');
 const { addBalance, creditWin } = require('../services/walletService');
 const { payRoundCommissions } = require('../services/agentService');
+const { recordBonusPlay } = require('../services/promotionService');
 
 // Short window after the first valid bingo during which simultaneous
 // claims can still join; afterwards the pot is split equally among them
@@ -414,6 +415,8 @@ class GameEngine extends EventEmitter {
         // awaited, and payRoundCommissions never throws, so a payout problem
         // can't delay or break the round.
         payRoundCommissions(this.currentGameId);
+        // Same for counting cards toward a first-deposit bonus's play requirement
+        recordBonusPlay(this.currentGameId);
     }
 
     async callNextNumber() {

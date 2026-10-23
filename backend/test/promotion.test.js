@@ -6,18 +6,33 @@ const assert = require('node:assert/strict');
 
 const Promotion = require('../models/Promotion');
 const Transaction = require('../models/Transaction');
+const User = require('../models/User');
 const walletService = require('../services/walletService');
 const promotionService = require('../services/promotionService');
 
 const DAY = 24 * 60 * 60 * 1000;
 const lean = (result) => ({ lean: async () => result });
 
-let promo, txns, credited;
+let promo, txns, credited, users;
 beforeEach(() => {
     promo = { key: 'current', enabled: true, bannerText: '🎁 20% ቦነስ', depositBonusPercent: 20, maxBonusPerDeposit: 0, startsAt: null, endsAt: null };
     txns = new Map();
     credited = [];
+    users = new Map(); // telegramId -> { firstDepositBonusPending }
     Promotion.findOne = () => lean(promo);
+    // Atomic "use up the first-deposit offer only if it's still pending"
+    User.findOneAndUpdate = async (filter, update) => {
+        const u = users.get(filter.telegramId);
+        if (!u || u.firstDepositBonusPending !== filter.firstDepositBonusPending) return null;
+        Object.assign(u, update.$set);
+        return u;
+    };
+    walletService.addBonusBalance = async (telegramId, amount, playRequired) => {
+        // The player must play cards worth the whole bonus before withdrawing
+        assert.equal(playRequired, amount);
+        credited.push({ telegramId, amount, locked: true });
+        return { success: true, user: { telegramId, balance: 1000 + amount } };
+    };
     // Atomic "record the bonus only if none is recorded yet"
     Transaction.findOneAndUpdate = async (filter, update) => {
         const t = txns.get(filter._id);
@@ -85,6 +100,59 @@ test('a deposit made during the promotion keeps its bonus when claimed after it 
     const t = deposit('e', 100, new Date(Date.now() - 2 * DAY)); // money arrived while it ran
     const info = await promotionService.applyDepositBonus(t, 'p1');
     assert.equal(info.bonus, 20);
+});
+
+// ---------- first-deposit bonus ----------
+const newPlayer = (id) => users.set(id, { firstDepositBonusPending: true });
+
+test('the first-deposit bonus is 30% of the deposit, at most 100 birr', () => {
+    assert.equal(promotionService.firstDepositBonusFor(20), 6);
+    assert.equal(promotionService.firstDepositBonusFor(150), 45);
+    assert.equal(promotionService.firstDepositBonusFor(1000), 100);
+    assert.equal(promotionService.firstDepositBonusFor(5000), 100);
+});
+
+test('a new player\'s first deposit gets the locked first-deposit bonus, only once', async () => {
+    promo.enabled = false;
+    newPlayer('n1');
+    const first = await promotionService.applyDepositBonus(deposit('f1', 100), 'n1');
+    assert.equal(first.bonus, 30);
+    assert.equal(first.firstDeposit, true);
+    const second = await promotionService.applyDepositBonus(deposit('f2', 100), 'n1');
+    assert.equal(second.bonus, 0);
+    assert.deepEqual(credited, [{ telegramId: 'n1', amount: 30, locked: true }]);
+});
+
+test('players who registered before the offer get no first-deposit bonus', async () => {
+    promo.enabled = false;
+    users.set('old', { firstDepositBonusPending: false });
+    await promotionService.applyDepositBonus(deposit('o1', 100), 'old');
+    await promotionService.applyDepositBonus(deposit('o2', 100), 'unknown'); // no flag at all
+    assert.equal(credited.length, 0);
+});
+
+test('with a promotion running, a first deposit gets only the bigger bonus', async () => {
+    // 100 birr: first-deposit 30 beats the 20% promotion's 20
+    newPlayer('n2');
+    const small = await promotionService.applyDepositBonus(deposit('p1', 100), 'n2');
+    assert.equal(small.bonus, 30);
+    assert.equal(small.firstDeposit, true);
+
+    // 1000 birr with a 30% promotion: the promotion's 300 beats the capped 100,
+    // and the first-deposit offer is used up either way
+    promo.depositBonusPercent = 30;
+    newPlayer('n3');
+    const big = await promotionService.applyDepositBonus(deposit('p2', 1000), 'n3');
+    assert.equal(big.bonus, 300);
+    assert.equal(big.firstDeposit, false);
+    assert.equal(users.get('n3').firstDepositBonusPending, false);
+    assert.deepEqual(credited, [{ telegramId: 'n2', amount: 30, locked: true }, { telegramId: 'n3', amount: 300 }]);
+});
+
+test('the deposit message says when the bonus is a play-only first-deposit bonus', () => {
+    const msg = promotionService.depositNotice(100, { bonus: 50, percent: 50, firstDeposit: true }, 158);
+    assert.match(msg, /የመጀመሪያ ክፍያ 50% ቦነስ: \+50 ብር/);
+    assert.match(msg, /ወጪ ማድረግ አይቻልም/);
 });
 
 test('the deposit message shows the bonus only when there is one', () => {
