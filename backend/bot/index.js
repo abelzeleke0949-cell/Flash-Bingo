@@ -173,7 +173,7 @@ bot.action('pay_telebirr', async (ctx) => {
 // deposit notification's masked sender account against this field).
 const cbeLinkState = new Set();
 
-const CBE_DEPOSIT_INFO_MSG = `🏦 Light Bingo - የኢትዮጵያ ንግድ ባንክ (CBE) መክፈያ አድራሻ:\n\n1. አካውንት ቁጥር: 1000413101038\n2. የባለቤት ስም: Ezana Haile\n\nማስገባት የሚፈልጉትን ገንዘብ ወደዚህ አካውንት ይላኩ (20 - 10,000 ብር)።`;
+const CBE_DEPOSIT_INFO_MSG = `🏦 Light Bingo - የኢትዮጵያ ንግድ ባንክ (CBE) መክፈያ አድራሻ:\n\n1. አካውንት ቁጥር: 1000413101038\n   የባለቤት ስም: Ezana Haile\n\n2. አካውንት ቁጥር: 1000475368588\n   የባለቤት ስም: Abel Zeleke\n\nማስገባት የሚፈልጉትን ገንዘብ ወደ ማንኛውም አካውንት ይላኩ (20 - 10,000 ብር)።`;
 
 // Registered players get the deposit info immediately. New ones must link
 // their sending CBE account first — the deposit info only comes back after

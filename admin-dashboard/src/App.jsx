@@ -427,6 +427,17 @@ export default function App() {
     }
   };
 
+  const handleShuffleCards = async () => {
+    if (!window.confirm('Shuffle all card numbers? Every card gets a new set of numbers in every room, starting from each room\'s next round. Cards in the round counting down now keep their numbers.')) return;
+    try {
+      const data = await apiFetch('/cards/shuffle', { method: 'POST' });
+      setGamesData(prev => ({ ...prev, cardsShuffledAt: data.cardsShuffledAt }));
+      alert('✅ Cards shuffled. New numbers apply from each room\'s next round.');
+    } catch (err) {
+      alert(`❌ Error: ${err.message}`);
+    }
+  };
+
   const handleAgentRevoke = async (agent) => {
     if (!window.confirm(`Revoke agent status for ${agent.username || agent.telegramId}? They stop earning new commission. Their ${agent.agentBalance} ETB agent balance is kept.`)) return;
     try {
@@ -1003,6 +1014,19 @@ export default function App() {
         {/* TAB 5: LIVE BINGO ROOMS */}
         {activeTab === 'rooms' && gamesData && (
           <div>
+            <div className="glass-card" style={{ padding: '20px', marginBottom: '24px', display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '16px', flexWrap: 'wrap' }}>
+              <div>
+                <div style={{ fontWeight: 700, marginBottom: '4px' }}>🔀 Card Numbers</div>
+                <div style={{ color: 'var(--text-secondary)', fontSize: '0.85rem' }}>
+                  Gives every card a new set of numbers in all rooms, from each room's next round.
+                </div>
+                <div style={{ color: 'var(--text-muted)', fontSize: '0.75rem', marginTop: '6px' }}>
+                  Last shuffled: {gamesData.cardsShuffledAt ? new Date(gamesData.cardsShuffledAt).toLocaleString() : 'never (original numbers)'}
+                </div>
+              </div>
+              <button className="btn-primary" onClick={handleShuffleCards}>🔀 Shuffle Cards Now</button>
+            </div>
+
             <h2 style={{ marginBottom: '16px' }}>🟢 Live Rooms Status</h2>
             <div className="kpi-grid" style={{ marginBottom: '36px' }}>
               {Object.values(liveRooms).sort((a, b) => a.stakePerCard - b.stakePerCard).map((room) => {

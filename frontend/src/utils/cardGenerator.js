@@ -33,7 +33,8 @@ function mulberry32(seed) {
   };
 }
 
-export function generateCardNumbers(cardId) {
+// salt: the round's deck shuffle (gameState.cardSalt); 0 = original grids
+export function generateCardNumbers(cardId, salt = 0) {
   const idStr = String(cardId);
 
   let seed = parseInt(idStr, 10);
@@ -44,6 +45,7 @@ export function generateCardNumbers(cardId) {
       seed |= 0;
     }
   }
+  if (salt) seed = Math.imul(seed ^ salt, 0x9e3779b1);
 
   const rng = mulberry32(seed);
   const b = getSeededRandom(BINGO_RANGES.B, 5, rng).map((n) => `B${n}`);

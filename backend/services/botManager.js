@@ -395,7 +395,7 @@ class BotManager {
         bot = result.user;
 
         const newCards = cardIds.map(cardId => {
-            const c = generateCard(botId, bot.username || 'Player', cardId);
+            const c = generateCard(botId, bot.username || 'Player', cardId, game.cardSalt);
             c.realFraction = 0; // bot balance is admin-injected, never a real deposit
             return c;
         });

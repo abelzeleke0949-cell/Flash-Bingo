@@ -8,6 +8,7 @@ const Withdrawal = require('../models/Withdrawal');
 const Game = require('../models/Game');
 const BotRoomConfig = require('../models/BotRoomConfig');
 const BotName = require('../models/BotName');
+const CardShuffle = require('../models/CardShuffle');
 const { syncBotPool } = require('../services/botManager');
 const bot = require('../bot/index');
 const walletService = require('../services/walletService');
@@ -604,7 +605,27 @@ router.get('/games', async (req, res) => {
             .limit(20)
             .select('stakePerCard startTime winners')
             .lean();
-        res.json({ activeRooms, recentFinished });
+        const shuffle = await CardShuffle.findOne({ key: 'current' }).lean();
+        res.json({ activeRooms, recentFinished, cardsShuffledAt: shuffle?.shuffledAt || null });
+    } catch (err) {
+        res.status(500).json({ error: err.message });
+    }
+});
+
+// ============================================
+// CARD SHUFFLE — a new grid for every card number, in every room, from each
+// room's next round (rounds already counting down keep their grids). See
+// models/CardShuffle.js.
+// ============================================
+router.post('/cards/shuffle', async (req, res) => {
+    try {
+        const shuffle = await CardShuffle.findOneAndUpdate(
+            { key: 'current' },
+            { $set: { salt: crypto.randomInt(1, 2 ** 31), shuffledAt: new Date() } },
+            { upsert: true, returnDocument: 'after' }
+        );
+        console.log(`[CardShuffle] Card grids shuffled by admin — applies from each room's next round`);
+        res.json({ success: true, cardsShuffledAt: shuffle.shuffledAt });
     } catch (err) {
         res.status(500).json({ error: err.message });
     }

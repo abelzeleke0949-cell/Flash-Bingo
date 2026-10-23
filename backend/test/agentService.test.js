@@ -156,6 +156,12 @@ test('no commission for robots, non-agent inviters, uninvited players or self-re
     assert.deepEqual(agentService.computeRoundCommissions(cards, 10, players, agents), []);
 });
 
+test('a bot_ account earns its agent nothing even without the isBot flag', () => {
+    users.push({ telegramId: 'bot_unflagged', referredBy: 'agent1' });
+    const players = new Map(users.map(u => [u.telegramId, u]));
+    assert.deepEqual(agentService.computeRoundCommissions([card('bot_unflagged')], 10, players, new Set(['agent1'])), []);
+});
+
 // ---------- payout ----------
 test('round payout credits each agent once per invited player', async () => {
     games.push({ _id: 'g1', status: 'active', stakePerCard: 10, cards: [card('p1'), card('p1'), card('p2'), card('p3'), card('bot_x')] });
@@ -284,7 +290,7 @@ test('stats count invitees and sum all earnings', async () => {
         earnings.push({ agentId: 'agent1', playerId: 'p1', gameId: `g${i}`, commissionAmount: 0.5 });
     }
     const stats = await agentService.getAgentStats('agent1');
-    assert.equal(stats.inviteeCount, 3); // p1, p2 and the robot record bot_x
+    assert.equal(stats.inviteeCount, 2); // p1 and p2 — the robot bot_x doesn't count
     assert.equal(stats.lifetimeCommission, 15);
     assert.equal(stats.agentBalance, 3);
 });

@@ -4,6 +4,7 @@ const Game = require('../models/Game');
 const User = require('../models/User');
 const RoomState = require('../models/RoomState');
 const CardLock = require('../models/CardLock');
+const CardShuffle = require('../models/CardShuffle');
 const { addBalance, creditWin } = require('../services/walletService');
 const { payRoundCommissions } = require('../services/agentService');
 
@@ -133,7 +134,10 @@ function scatteredCallOrder() {
     return order;
 }
 
-function generateCard(ownerId, ownerName, cardId) {
+// salt: the round's deck shuffle (Game.cardSalt). 0 keeps the original grid
+// for each card number; any other value gives every card number a new one.
+// Keep in sync with frontend/src/utils/cardGenerator.js.
+function generateCard(ownerId, ownerName, cardId, salt = 0) {
     let rng = Math.random;
     let finalCardId = cardId !== undefined ? cardId.toString() : Math.random().toString(36).substring(7);
 
@@ -147,7 +151,10 @@ function generateCard(ownerId, ownerName, cardId) {
                 seed |= 0;
             }
         }
-        
+        // XOR then multiply by an odd constant is one-to-one, so no two card
+        // numbers in a round share a grid
+        if (salt) seed = Math.imul(seed ^ salt, 0x9E3779B1);
+
         // Mulberry32 deterministic PRNG
         rng = function() {
             let t = seed += 0x6D2B79F5;
@@ -210,7 +217,10 @@ function normalizeCardId(raw) {
 async function ensureWaitingGame(stake) {
     let game = await Game.findOne({ status: 'waiting', stakePerCard: stake });
     if (!game) {
-        game = new Game({ status: 'waiting', stakePerCard: stake });
+        // A new round deals from the current shuffle; a round already waiting
+        // keeps the one it was created with, so a shuffle starts next round
+        const shuffle = await CardShuffle.findOne({ key: 'current' }).lean();
+        game = new Game({ status: 'waiting', stakePerCard: stake, cardSalt: shuffle?.salt || 0 });
         await game.save();
     }
     return game;
@@ -1014,6 +1024,7 @@ class GameEngine extends EventEmitter {
             playersCount: uniquePlayers,
             cardsCount: game.cards ? game.cards.length : 0, // Total cards bought this round, vs playersCount (unique buyers)
             stakePerCard: game.stakePerCard,
+            cardSalt: game.cardSalt || 0, // the mini app's card preview deals from this
             drawnNumbers: game.drawnNumbers,
             takenCards: takenCards
         };

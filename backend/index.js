@@ -549,8 +549,24 @@ app.post('/api/sms-webhook', webhookLimiter, requireWebhookAuth, async (req, res
             matchQuery = { phoneNumber: new RegExp(`${phoneMatch[1]}$`) };
         }
     } else if (text.includes('CBE') || text.includes('cbe.com.et') || text.includes('ንግድ ባንክ') || text.toLowerCase().includes('cbe')) {
+        // CBE shows only the last 4 digits of both accounts:
+        //   "...received ETB 20.00 from account 1**1038 (Name) to your account 1**8588."
+        // Auto-credit only money received INTO one of our deposit accounts
+        // (CBE_ACCOUNT_1/2), and never a transfer between our own accounts.
+        // Anything else is still saved below as unclaimed, for the admin to
+        // review in the deposit log.
         let acctMatch = text.match(/from account\s+[\d*]*(\d{4})\s*\(/i);
-        if (acctMatch) {
+        const toAcctMatch = text.match(/to your account\s+[\d*]*(\d{4})\b/i);
+        const ourLast4 = [process.env.CBE_ACCOUNT_1, process.env.CBE_ACCOUNT_2]
+            .filter(Boolean).map(a => a.trim().slice(-4));
+        const toOurAccount = ourLast4.length === 0 || (toAcctMatch && ourLast4.includes(toAcctMatch[1]));
+        const fromOurAccount = acctMatch && ourLast4.includes(acctMatch[1]);
+
+        if (!toOurAccount) {
+            console.log(`⚠️ CBE deposit ${txnId} is not to one of our accounts (to ${toAcctMatch ? toAcctMatch[1] : 'unknown'}) — saved for review, not auto-credited`);
+        } else if (fromOurAccount) {
+            console.log(`⚠️ CBE deposit ${txnId} came from one of our own accounts (${acctMatch[1]}) — saved for review, not auto-credited`);
+        } else if (acctMatch) {
             matchQuery = { cbeAccountNumber: new RegExp(`${acctMatch[1]}$`) };
         }
     }
@@ -696,7 +712,7 @@ app.post('/api/buy-cards', requireTelegramAuth, financialLimiter, async (req, re
     // Generate the cards to add
     const newCards = cardIds.map(cardId => {
         const ownerName = user.username ? `@${user.username}` : (user.phoneNumber || `Player-${user.telegramId.slice(-4)}`);
-        const c = generateCard(user.telegramId, ownerName, cardId);
+        const c = generateCard(user.telegramId, ownerName, cardId, game.cardSalt);
         c.realFraction = realFraction; // stamp funding source for payout calculation
         return c;
     });

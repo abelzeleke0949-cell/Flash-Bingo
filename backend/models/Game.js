@@ -7,7 +7,10 @@ const gameSchema = new mongoose.Schema({
     totalStake: { type: Number, default: 0 },
     playersCount: { type: Number, default: 0 },
     stakePerCard: { type: Number, default: 10 },
-    winners: [{ 
+    // The deck shuffle this round deals from (CardShuffle.salt when the round
+    // was created). 0 = the original grids.
+    cardSalt: { type: Number, default: 0 },
+    winners: [{
         userId: String, 
         cardId: String, 
         amount: Number, 

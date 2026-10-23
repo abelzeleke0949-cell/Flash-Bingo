@@ -14,7 +14,7 @@ async function authFetch(url, body = {}) {
 }
 
 // Full 5x5 grid preview of a specific card (deterministic — same as server deal)
-function BingoPreview({ id }) {
+function BingoPreview({ id, salt }) {
   return (
     <div className="bingo-card">
       <div className="card-header">
@@ -26,7 +26,7 @@ function BingoPreview({ id }) {
         ))}
       </div>
       <div className="bingo-grid">
-        {generateCardNumbers(id).map((num, i) => (
+        {generateCardNumbers(id, salt).map((num, i) => (
           <div
             key={i}
             className={`grid-cell ${num === 'FREE' ? 'free-cell' : ''}`}
@@ -219,7 +219,7 @@ export default function CardSelection({ gameState, user, roomStake, socket, onBu
       <div className="selection-footer">
         {previewCard != null && (
           <div className="selected-hand-card">
-            <BingoPreview id={previewCard} />
+            <BingoPreview id={previewCard} salt={gameState?.cardSalt || 0} />
             <button
               type="button"
               className="selected-hand-remove"

@@ -35,6 +35,11 @@ const BALANCE_EPSILON = 1e-6;
 
 const round2 = (n) => Math.round(n * 100) / 100;
 
+// Robots never earn an agent anything. Their accounts carry isBot, and their
+// telegramIds always start with bot_ (botManager), so either one marks a robot
+// even if the flag is ever missing from a record.
+const isRobot = (telegramId, user) => !!(user && user.isBot) || String(telegramId).startsWith('bot_');
+
 /**
  * Pure commission calculation for one round.
  * @param {Array<{ownerId: string, ownerName?: string}>} cards - the round's cards
@@ -54,7 +59,7 @@ function computeRoundCommissions(cards, stakePerCard, players, agentIds) {
     const payouts = [];
     for (const [playerId, { count, name }] of byOwner) {
         const player = players.get(playerId);
-        if (!player || player.isBot) continue;
+        if (!player || isRobot(playerId, player)) continue;
         const agentId = player.referredBy;
         if (!agentId || agentId === playerId || !agentIds.has(agentId)) continue;
 
@@ -86,7 +91,7 @@ async function payRoundCommissions(gameId) {
             .select('telegramId referredBy isBot username').lean();
         const players = new Map(owners.map(u => [u.telegramId, u]));
 
-        const referrerIds = [...new Set(owners.filter(u => !u.isBot && u.referredBy).map(u => u.referredBy))];
+        const referrerIds = [...new Set(owners.filter(u => !isRobot(u.telegramId, u) && u.referredBy).map(u => u.referredBy))];
         if (referrerIds.length === 0) return summary;
         const agents = await User.find({ telegramId: { $in: referrerIds }, isAgent: true, isBot: { $ne: true } })
             .select('telegramId').lean();
@@ -267,7 +272,7 @@ async function getAgentStats(telegramId) {
     const user = await User.findOne({ telegramId }).select('telegramId isAgent agentBalance').lean();
     if (!user) return null;
     const [inviteeCount, lifetime] = await Promise.all([
-        User.countDocuments({ referredBy: telegramId }),
+        User.countDocuments({ referredBy: telegramId, isBot: { $ne: true } }),
         lifetimeCommission(telegramId)
     ]);
     return {
@@ -288,7 +293,7 @@ async function listAgents() {
     const ids = agents.map(a => a.telegramId);
     const [invitees, earnings] = await Promise.all([
         User.aggregate([
-            { $match: { referredBy: { $in: ids } } },
+            { $match: { referredBy: { $in: ids }, isBot: { $ne: true } } },
             { $group: { _id: '$referredBy', count: { $sum: 1 } } }
         ]),
         AgentEarnings.aggregate([
