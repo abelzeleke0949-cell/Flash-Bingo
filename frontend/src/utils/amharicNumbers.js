@@ -63,8 +63,15 @@ const ALL_NUMBERS = [
 const VOICE_FORMATS = ['m4a', 'wav', 'mp3', 'ogg'];
 
 let audioCtx = null;
-const decodedVoices = new Map(); // bingoNumber → { buffer, offset }
+const decodedVoices = new Map(); // bingoNumber → { buffer, offset, gain }
 let preloadStarted = false;
+let currentVoice = null; // the voice playing now, stopped if the next number comes first
+
+// The recordings vary by about 10 dB in loudness, so each voice is turned up
+// or down to this speech level (-16 dB RMS), never past the point where its
+// loudest moment would distort.
+const TARGET_SPEECH_RMS = Math.pow(10, -16 / 20);
+const MAX_PEAK = 0.98;
 
 function getAudioContext() {
   if (audioCtx) return audioCtx;
@@ -95,7 +102,10 @@ export function preloadNumberSounds() {
 
   ALL_NUMBERS.forEach(num => {
     loadVoice(ctx, num, 0)
-      .then(decoded => decodedVoices.set(num, { buffer: decoded, offset: speechStart(decoded) }))
+      .then(decoded => {
+        const offset = speechStart(decoded);
+        decodedVoices.set(num, { buffer: decoded, offset, gain: levelGain(decoded, offset) });
+      })
       .catch(() => { /* falls back to the normal player for this number */ });
   });
 }
@@ -125,6 +135,27 @@ function speechStart(buffer) {
   return Math.max(0, first - lead) / buffer.sampleRate;
 }
 
+// How much to turn this voice up or down so its speech plays at
+// TARGET_SPEECH_RMS, measured over the spoken part only (silence would make
+// a short word look quiet), without pushing its peak past MAX_PEAK.
+function levelGain(buffer, offset) {
+  const threshold = 0.02;
+  let sum = 0, count = 0, peak = 0;
+  for (let c = 0; c < buffer.numberOfChannels; c++) {
+    const data = buffer.getChannelData(c);
+    let last = data.length - 1;
+    while (last > 0 && Math.abs(data[last]) <= threshold) last--;
+    for (let i = Math.floor(offset * buffer.sampleRate); i <= last; i++) {
+      sum += data[i] * data[i];
+      count++;
+      peak = Math.max(peak, Math.abs(data[i]));
+    }
+  }
+  if (count === 0 || sum === 0 || peak === 0) return 1;
+  const rms = Math.sqrt(sum / count);
+  return Math.min(TARGET_SPEECH_RMS / rms, MAX_PEAK / peak);
+}
+
 function playDecoded(bingoNumber, volume) {
   const ctx = audioCtx;
   const voice = decodedVoices.get(bingoNumber);
@@ -132,13 +163,23 @@ function playDecoded(bingoNumber, volume) {
   if (ctx.state === 'suspended') ctx.resume().catch(() => {});
   if (ctx.state === 'closed') return null;
 
+  // Never talk over the previous number (e.g. calls bunching up after a
+  // reconnect) — the new number wins
+  if (currentVoice) {
+    try { currentVoice.stop(); } catch (e) { /* already ended */ }
+  }
+
   return new Promise(resolve => {
     const source = ctx.createBufferSource();
     const gain = ctx.createGain();
-    gain.gain.value = volume;
+    gain.gain.value = volume * voice.gain;
     source.buffer = voice.buffer;
     source.connect(gain).connect(ctx.destination);
-    source.onended = () => resolve();
+    source.onended = () => {
+      if (currentVoice === source) currentVoice = null;
+      resolve();
+    };
+    currentVoice = source;
     source.start(0, voice.offset);
   });
 }

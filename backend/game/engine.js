@@ -13,8 +13,10 @@ const { recordBonusPlay } = require('../services/promotionService');
 // claims can still join; afterwards the pot is split equally among them
 // and every winner is paid out immediately.
 const SETTLEMENT_WINDOW_MS = 1200;
-const NUMBER_CALL_INTERVAL_MS = 4000; // gap between called numbers (was 3000)
-const WIN_CLAIM_GRACE_MS = 1000; // extra time (4s call gap + 1s = 5s total) to press BINGO before the next number when a claim window is open
+// Gap between called numbers (was 4000, and 3000 before that). Each voice is
+// about 1.3s of speech (2.5s at most), so it always finishes before the next.
+const NUMBER_CALL_INTERVAL_MS = 3500;
+const WIN_CLAIM_GRACE_MS = 1000; // extra time (3.5s call gap + 1s = 4.5s total) to press BINGO before the next number when a claim window is open
 // Full time a human gets to claim after a number is called — also how long a
 // tie stays open for a real player when a robot claimed first
 const HUMAN_CLAIM_WINDOW_MS = NUMBER_CALL_INTERVAL_MS + WIN_CLAIM_GRACE_MS;
