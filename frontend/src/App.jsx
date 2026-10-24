@@ -26,7 +26,6 @@ function App() {
   const [myCards, setMyCards] = useState([]);
   const [hideBalance, setHideBalance] = useState(false);
   const [winnerInfo, setWinnerInfo] = useState(null);
-  const [winWindowNotice, setWinWindowNotice] = useState(false);
   const [playerCount, setPlayerCount] = useState(null);
   // Running deposit-bonus promotion (header banner), or null
   const [promotion, setPromotion] = useState(null);
@@ -69,13 +68,6 @@ function App() {
       return newValue;
     });
   }, []);
-
-  // The "complete another line" notice is a small toast — hide it on its own
-  useEffect(() => {
-    if (!winWindowNotice) return;
-    const t = setTimeout(() => setWinWindowNotice(false), 4000);
-    return () => clearTimeout(t);
-  }, [winWindowNotice]);
 
   // After a mini-app reload all client state is gone. Once the user is known,
   // ask the server whether they still hold cards in a live game and, if so,
@@ -290,14 +282,6 @@ function App() {
       }
     };
 
-    // Anti-stalling rule: server tells the whole room when a card's claim
-    // window lapsed — only pop the explanation for the affected player.
-    const handleWinWindowExpired = ({ userId }) => {
-      if (userId && userId === userRef.current?.telegramId) {
-        setWinWindowNotice(true);
-      }
-    };
-
     // All-rooms snapshot used by the room list, which isn't joined to any
     // single room and so never sees that room's 'gameState'.
     const handleRoomsStatus = (statuses) => {
@@ -311,7 +295,6 @@ function App() {
     socket.on('numberCalled', handleNumberCalled);
     socket.on('gameEnded', handleGameEnded);
     socket.on('balanceUpdate', handleBalanceUpdate);
-    socket.on('winWindowExpired', handleWinWindowExpired);
     socket.on('roomsStatus', handleRoomsStatus);
 
     return () => {
@@ -322,7 +305,6 @@ function App() {
       socket.off('numberCalled', handleNumberCalled);
       socket.off('gameEnded', handleGameEnded);
       socket.off('balanceUpdate', handleBalanceUpdate);
-      socket.off('winWindowExpired', handleWinWindowExpired);
       socket.off('roomsStatus', handleRoomsStatus);
     };
   }, [soundEnabled]); // Re-run when soundEnabled changes to update the handler closure
@@ -525,7 +507,7 @@ function App() {
         if (!hasBingo(card.numbers || [], marks, roomStake)) continue;
 
         // One attempt per card per called number — if the server says no
-        // (e.g. a missed-claim penalty needs another line), try again next call
+        // (e.g. a mark hadn't reached the server yet), try again next call
         const tryKey = `${card.cardId}:${drawn.length}`;
         if (done.claimTries.has(tryKey)) continue;
         done.claimTries.add(tryKey);
@@ -713,44 +695,6 @@ function App() {
               <div style={{ fontSize: '1.2rem', marginBottom: 20, color: '#cce8ff' }}>ጨዋታው አልቋል — አሸናፊ የለም</div>
             )}
             <button className="btn btn-primary" onClick={() => setWinnerInfo(null)} style={{ width: '100%' }}>አሪፍ!</button>
-          </div>
-        </div>
-      )}
-
-      {winWindowNotice && (
-        <div style={{
-          position: 'fixed',
-          top: 'calc(env(safe-area-inset-top, 0px) + 10px)',
-          left: 0,
-          right: 0,
-          display: 'flex',
-          justifyContent: 'center',
-          padding: '0 12px',
-          pointerEvents: 'none',
-          zIndex: 9999
-        }}>
-          <div style={{
-            pointerEvents: 'auto',
-            display: 'flex',
-            alignItems: 'center',
-            gap: 8,
-            maxWidth: 340,
-            padding: '8px 10px 8px 12px',
-            borderRadius: 12,
-            background: 'rgba(46, 30, 6, 0.96)',
-            color: '#ffe9c7',
-            border: '1px solid rgba(255,165,0,0.5)',
-            boxShadow: '0 4px 16px rgba(0,0,0,0.35)',
-            fontSize: '0.85rem',
-            lineHeight: 1.35
-          }}>
-            <span style={{ fontSize: '1.1rem' }}>⚠️</span>
-            <span>በሰዓቱ ቢንጎ ስላልተጫኑ ሌላ መስመር ያጠናቅቁ።</span>
-            <button
-              onClick={() => setWinWindowNotice(false)}
-              aria-label="close"
-              style={{ background: 'none', border: 'none', color: '#ffb347', fontSize: '1.1rem', cursor: 'pointer', padding: '0 4px' }}
-            >×</button>
           </div>
         </div>
       )}

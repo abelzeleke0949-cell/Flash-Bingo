@@ -5,9 +5,9 @@
  *   node scripts/bot-freeze-check.js
  *
  * Over the last 500 finished rounds with robots, counts robot cards whose
- * called numbers completed a win before the round ended but never won,
- * robot cards that got the missed-claim penalty, and robot cards left with
- * called numbers unmarked. On a healthy server all three are near zero.
+ * called numbers completed a win before the round ended but never won, and
+ * robot cards left with called numbers unmarked. On a healthy server both
+ * are zero.
  */
 
 require('dotenv').config();
@@ -55,7 +55,7 @@ async function main() {
 
     const s = {
         robotWins: 0, humanWins: 0, noWinner: 0, robotCards: 0, humanCards: 0,
-        roundsWithMissedRobot: 0, robotCardsMissedWin: 0, robotCardsPenalized: 0,
+        roundsWithMissedRobot: 0, robotCardsMissedWin: 0,
         robotCardsUnmarked: 0, humanWonWhileRobotMissed: 0
     };
     const examples = [];
@@ -77,7 +77,6 @@ async function main() {
 
             const unmarked = drawn.filter(d => c.numbers.includes(d) && !c.markedNumbers.includes(d)).length;
             if (unmarked) s.robotCardsUnmarked++;
-            if (c.extraLinesRequired > 0) s.robotCardsPenalized++;
 
             // Completed before the last call yet didn't win -> the robot missed it
             const at = firstWinAt(c.numbers, drawn, need);
@@ -88,7 +87,7 @@ async function main() {
                 examples.push({
                     game: String(g._id), stake: g.stakePerCard, start: g.startTime,
                     card: c.cardId, robot: c.ownerName, completedAtCall: at, roundEndedAtCall: drawn.length,
-                    extraLinesRequired: c.extraLinesRequired, unmarkedCalled: unmarked,
+                    unmarkedCalled: unmarked,
                     winners: winners.map(w => `${w.name}${w.userId.startsWith('bot_') ? ' (robot)' : ''}`)
                 });
             }

@@ -86,7 +86,7 @@ A round
 
 Winning
 - A line is a full row, column or diagonal (5 squares, FREE counts as marked). The 4 corners together also count as one line, in every room.
-- Press BINGO before the next number is called. If you miss that moment, your card then needs one more line than before to win.
+- Press BINGO as soon as your card has enough lines. If you're late you still win, unless another player claims first.
 - Pressing BINGO without a valid win doesn't end the game; play continues.
 - If several players win on the same number, the prize is split equally between them.
 - The prize is paid into your balance straight away.

@@ -32,7 +32,7 @@ function commissionRateFor(stake) {
     return COMMISSION_RATE_BY_STAKE[stake] ?? DEFAULT_COMMISSION_RATE;
 }
 
-// Completed lines needed to win in a room, before any anti-stalling penalty.
+// Completed lines needed to win in a room.
 // Kept in step with the client's copy in utils/bingoWin.js — if they ever
 // disagree the auto-play button fires on a pattern the server rejects, or the
 // watch-mode rule shows the wrong count.
@@ -443,9 +443,9 @@ class GameEngine extends EventEmitter {
         // Board is frozen once a bingo claim opens the settlement window
         if (!game || game.status !== 'active') return;
 
-        // Claim windows opened by the previous call end HERE, before the next
-        // number exists, so a late BINGO can no longer slip through.
-        await this.lapseOpenWinWindows();
+        // Claim windows opened by the previous call end here. A late BINGO
+        // still wins; the window only sets the pause and the human tie hold.
+        await this.closeOpenWinWindows();
 
         // A claim can land while the windows above were being lapsed. Only
         // add the next number if the board is still open — checked in the
@@ -476,53 +476,42 @@ class GameEngine extends EventEmitter {
         // We will expose an endpoint to claim bingo.
     }
 
-    // Anti-stalling rule: the number that completes a card's win requirement
-    // opens a claim window lasting until the NEXT number is called. Called at the
-    // start of every call, this closes every open window: the player missed it, so
-    // the card now needs one more completed line than before. Progress is judged
-    // on the called numbers (plus FREE), not on the player's taps. Each card is
-    // updated with a targeted positional $set so it can never race/clobber a
-    // concurrent mark-number write on a different card.
-    async lapseOpenWinWindows() {
+    // The number that completes a card's win requirement opens a claim window
+    // lasting until the NEXT number is called; while one is open the next call
+    // waits WIN_CLAIM_GRACE_MS longer, and a human's tie with a robot is held
+    // open (settlementDelayMs). Called at the start of every call, this closes
+    // every open window. Missing it costs nothing: the card can still claim
+    // later with the room's normal line count. Each card is updated with a
+    // targeted positional $set so it can never race/clobber a concurrent
+    // mark-number write on a different card.
+    async closeOpenWinWindows() {
         const game = await Game.findById(this.currentGameId).lean();
         if (!game) return;
 
-        const calledMarks = ['FREE', ...game.drawnNumbers];
-
         for (const card of game.cards) {
             if (card.winWindowStartDrawCount == null) continue;
-
-            const newExtra = (card.extraLinesRequired || 0) + 1;
-            const stillWinning = this.fullCheckWin(card.numbers, calledMarks, newExtra);
-
             await Game.findOneAndUpdate(
                 { _id: this.currentGameId, cards: { $elemMatch: { cardId: card.cardId, ownerId: card.ownerId } } },
-                { $set: {
-                    'cards.$.extraLinesRequired': newExtra,
-                    'cards.$.winWindowStartDrawCount': stillWinning ? game.drawnNumbers.length : null
-                }}
+                { $set: { 'cards.$.winWindowStartDrawCount': null } }
             );
-
-            // Let the affected player's own client know why their win didn't
-            // count, so it can show the Amharic explanation popup.
-            this.io.to(`room-${this.stake}`).emit('winWindowExpired', {
-                userId: card.ownerId,
-                cardId: card.cardId
-            });
         }
     }
 
-    // Opens the claim window for every card whose called numbers (plus FREE)
-    // satisfy its (possibly penalized) win requirement and has no window open yet.
+    // Opens the claim window for every card that the newest called number just
+    // completed (called numbers plus FREE). A card that was already complete
+    // before it doesn't get a new window, or an unclaimed card would slow every
+    // remaining call by the grace pause.
     async openWinWindowsFromDrawn() {
         const game = await Game.findById(this.currentGameId).lean();
         if (!game) return;
 
         const calledMarks = ['FREE', ...game.drawnNumbers];
+        const calledBefore = calledMarks.slice(0, -1);
 
         for (const card of game.cards) {
             if (card.winWindowStartDrawCount != null) continue;
-            if (!this.fullCheckWin(card.numbers, calledMarks, card.extraLinesRequired || 0)) continue;
+            if (!this.fullCheckWin(card.numbers, calledMarks)) continue;
+            if (this.fullCheckWin(card.numbers, calledBefore)) continue;
 
             await Game.findOneAndUpdate(
                 { _id: this.currentGameId, cards: { $elemMatch: { cardId: card.cardId, ownerId: card.ownerId, winWindowStartDrawCount: null } } },
@@ -536,7 +525,7 @@ class GameEngine extends EventEmitter {
         return linesRequiredFor(this.stake);
     }
 
-    fullCheckWin(cardNumbers, markedNumbers, extraLinesRequired = 0) {
+    fullCheckWin(cardNumbers, markedNumbers) {
         const grid = Array(25).fill(false);
         markedNumbers.forEach(num => {
             const idx = cardNumbers.indexOf(num);
@@ -575,13 +564,7 @@ class GameEngine extends EventEmitter {
         // Stake-specific win conditions (see linesRequired):
         // 5 / 10 birr: 1 line (4 corners alone wins)
         // 30 birr: 2 lines, 50 birr: 3 lines, 100 birr: 4 lines
-
-        // extraLinesRequired is an anti-stalling penalty: it goes up by 1 each
-        // time a player lets a completed line's claim window lapse without
-        // hitting the bingo button — see lapseOpenWinWindows().
-        const requiredLines = this.linesRequired + extraLinesRequired;
-
-        if (completedLines.length >= requiredLines) {
+        if (completedLines.length >= this.linesRequired) {
             return true;
         }
 
@@ -663,7 +646,7 @@ class GameEngine extends EventEmitter {
         const invalidMark = card.markedNumbers.find(n => n !== 'FREE' && !game.drawnNumbers.includes(n));
         if (invalidMark) return { success: false, message: 'Invalid marks found' };
 
-        if (!this.fullCheckWin(card.numbers, card.markedNumbers, card.extraLinesRequired || 0)) {
+        if (!this.fullCheckWin(card.numbers, card.markedNumbers)) {
             console.log(`[BINGO MISS] userId=${userId} cardId=${cardId} - invalid claim, game continues.`);
             return { success: false, message: '1 ዝግ ይዝጉ' };
         }

@@ -192,14 +192,60 @@ test('cancel-refund does nothing once the round has started', async () => {
     assert.equal(result.success, false);
 });
 
+// ---------- claim windows ----------
+// Top row B1 I16 N31 G46 O61 — one line, enough in the 10 birr room
+const ROW_CARD = ['B1', 'I16', 'N31', 'G46', 'O61', ...Array(7).fill('X'), 'FREE', ...Array(12).fill('Y')];
+
+test('closing a missed claim window adds no extra line to the card', async () => {
+    const engine = bareEngine();
+    Game.findById = () => query({ drawnNumbers: ['B1'], cards: [{ cardId: '1', ownerId: 'me', winWindowStartDrawCount: 5 }] });
+    let update;
+    Game.findOneAndUpdate = async (_f, upd) => { update = upd; };
+    await engine.closeOpenWinWindows();
+    assert.deepEqual(update, { $set: { 'cards.$.winWindowStartDrawCount': null } });
+});
+
+test('a claim window opens only on the number that completes the card', async () => {
+    const engine = bareEngine();
+    const opened = [];
+    Game.findOneAndUpdate = async (f) => { opened.push(f.cards.$elemMatch.cardId); };
+
+    // Newest number B2: card 1 was already complete before it (its window
+    // was missed), card 2's top row is completed by it
+    Game.findById = () => query({
+        drawnNumbers: ['B1', 'I16', 'N31', 'G46', 'O61', 'B2'],
+        cards: [
+            { cardId: '1', ownerId: 'a', numbers: ROW_CARD, winWindowStartDrawCount: null },
+            { cardId: '2', ownerId: 'b', numbers: ['B2', ...ROW_CARD.slice(1)], winWindowStartDrawCount: null }
+        ]
+    });
+    await engine.openWinWindowsFromDrawn();
+    assert.deepEqual(opened, ['2']);
+});
+
+test('a card claimed after its window closed still wins with the normal line count', async () => {
+    const engine = bareEngine();
+    engine.state = 'PLAYING';
+    const game = {
+        status: 'active',
+        drawnNumbers: ['B1', 'I16', 'N31', 'G46', 'O61', 'B2', 'B3'],
+        winners: [],
+        cards: [{ cardId: '1', ownerId: 'me', numbers: ROW_CARD, markedNumbers: ['FREE', 'B1', 'I16', 'N31', 'G46', 'O61'], winWindowStartDrawCount: null }]
+    };
+    Game.findById = async () => game;
+    Game.findOneAndUpdate = async () => ({ ...game, winners: [{ userId: 'me' }] });
+    const result = await engine.claimBingoCorrect('g1', '1', 'me');
+    clearTimeout(engine.settleTimer);
+    assert.equal(result.success, true);
+});
+
 // ---------- robots ----------
 function robotSetup(status) {
     const card = {
         cardId: '5',
         ownerId: 'bot_1',
         numbers: ['B1', 'I16', 'N31', 'G46', 'O61', ...Array(20).fill('X')],
-        markedNumbers: ['FREE'],
-        extraLinesRequired: 0
+        markedNumbers: ['FREE']
     };
     const game = { status, drawnNumbers: ['B1', 'I16', 'N31'], cards: [card] };
     let update, arrayFilters;

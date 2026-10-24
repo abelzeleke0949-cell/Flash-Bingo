@@ -29,8 +29,8 @@ const BOT_CLAIM_DELAY_MS = [50, 250];
 // the engine and the human mark endpoint accept
 const PLAYABLE_STATUSES = ['active', 'settling'];
 // A failed mark/claim write (e.g. "not primary" during a Mongo failover) is
-// retried inside the claim window. Waiting for the next number instead means
-// the window has lapsed and the card needs an extra line (anti-stalling rule).
+// retried at once rather than waiting for the next number, by which time
+// another card may already have won.
 const WRITE_RETRIES = 3;
 const WRITE_RETRY_DELAY_MS = 400;
 
@@ -532,6 +532,13 @@ class BotManager {
         const toMark = current.numbers.filter(n => drawn.has(n) && !current.markedNumbers.includes(n));
         if (toMark.length === 0) return;
 
+        // Anything besides the newest number means an earlier mark was missed
+        const newest = game.drawnNumbers[game.drawnNumbers.length - 1];
+        const missed = toMark.filter(n => n !== newest);
+        if (missed.length > 0) {
+            console.warn(`[BotManager] bot ${botId} card ${cardId} catching up on missed marks: ${missed.join(', ')}`);
+        }
+
         const updated = await Game.findOneAndUpdate(
             { _id: gameId },
             { $addToSet: { 'cards.$[c].markedNumbers': { $each: toMark } } },
@@ -542,9 +549,8 @@ class BotManager {
         const card = updated.cards.find(c => c.cardId === cardId && c.ownerId === botId);
         if (!card) return;
 
-        // Anti-stalling rule applies to bots too — same fullCheckWin and
-        // claim path real players go through (engine.js).
-        if (!engine.fullCheckWin(card.numbers, card.markedNumbers, card.extraLinesRequired || 0)) return;
+        // Same fullCheckWin and claim path real players go through (engine.js)
+        if (!engine.fullCheckWin(card.numbers, card.markedNumbers)) return;
 
         setTimeout(() => {
             withRetry(`claim for ${botId}`, () =>
