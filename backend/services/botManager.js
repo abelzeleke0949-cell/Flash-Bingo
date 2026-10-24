@@ -28,6 +28,11 @@ const BOT_CLAIM_DELAY_MS = [50, 250];
 // Game statuses in which marking and claiming still count — the same ones
 // the engine and the human mark endpoint accept
 const PLAYABLE_STATUSES = ['active', 'settling'];
+// A failed mark/claim write (e.g. "not primary" during a Mongo failover) is
+// retried inside the claim window. Waiting for the next number instead means
+// the window has lapsed and the card needs an extra line (anti-stalling rule).
+const WRITE_RETRIES = 3;
+const WRITE_RETRY_DELAY_MS = 400;
 
 // One robot per complete block of this many robots buys more than one card
 // (rounded down, never fewer than 1): 10 bots -> 1, 20 -> 2, 30 -> 3.
@@ -71,6 +76,20 @@ function shuffled(list) {
 
 function randomDelayMs(minMs, maxMs) {
     return minMs + Math.floor(Math.random() * (maxMs - minMs));
+}
+
+// Runs fn, retrying a thrown error up to WRITE_RETRIES attempts in total.
+// Only for idempotent steps (marking uses $addToSet, a claim is one per user).
+async function withRetry(label, fn) {
+    for (let attempt = 1; ; attempt++) {
+        try {
+            return await fn();
+        } catch (err) {
+            if (attempt >= WRITE_RETRIES) throw err;
+            console.warn(`[BotManager] ${label} failed (attempt ${attempt}/${WRITE_RETRIES}): ${err.message} — retrying`);
+            await new Promise(resolve => setTimeout(resolve, WRITE_RETRY_DELAY_MS));
+        }
+    }
 }
 
 const normName = (n) => String(n || '').trim().toLowerCase();
@@ -333,11 +352,19 @@ class BotManager {
     // `forcedCardIds` (used for cooldown cards). Returns true if it bought.
     async buyCardsForBot(stake, engine, gameId, botId, config, seededSet, isMultiCardBot = false, forcedCardIds = null) {
         // Defensive re-checks — the round may have moved on since this was scheduled
-        if (String(engine.currentGameId) !== String(gameId) || engine.state !== 'COUNTDOWN') return false;
+        if (String(engine.currentGameId) !== String(gameId) || engine.state !== 'COUNTDOWN') {
+            if (!seededSet.has(botId)) {
+                console.warn(`[BotManager] ${stake} birr: bot ${botId} skipped — countdown already over (state ${engine.state})`);
+            }
+            return false;
+        }
         if (seededSet.has(botId)) return false;
 
         const game = await Game.findById(gameId);
-        if (!game || game.status !== 'waiting') return false;
+        if (!game || game.status !== 'waiting') {
+            console.warn(`[BotManager] ${stake} birr: bot ${botId} skipped — round is ${game ? game.status : 'missing'}`);
+            return false;
+        }
         if (game.cards.some(c => c.ownerId === botId)) {
             seededSet.add(botId); // already bought (race with an earlier timer) — just record it
             return false;
@@ -378,13 +405,21 @@ class BotManager {
         const totalCost = game.stakePerCard * cardIds.length;
 
         let bot = await User.findOne({ telegramId: botId });
-        if (!bot) return false;
+        if (!bot) {
+            // Deleted since it was picked (e.g. a lower robot count was saved)
+            console.warn(`[BotManager] ${stake} birr: bot ${botId} skipped — account no longer exists`);
+            return false;
+        }
         if ((bot.balance || 0) < totalCost) {
             // Always top up at least enough to cover the card — a top-up amount
             // set lower than a pricier room's card would otherwise leave every
             // robot there unable to buy in.
             const shortfall = totalCost - (bot.balance || 0);
-            await walletService.topUpBotBalance(botId, Math.max(config.topUpAmount || 0, shortfall));
+            const topUp = await walletService.topUpBotBalance(botId, Math.max(config.topUpAmount || 0, shortfall));
+            if (!topUp.success) {
+                console.warn(`[BotManager] ${stake} birr: top-up failed for bot ${botId}: ${topUp.error}`);
+                return false;
+            }
         }
 
         const result = await walletService.deductBalance(botId, totalCost);
@@ -474,7 +509,9 @@ class BotManager {
         for (const card of botCards) {
             const delay = randomDelayMs(...BOT_MARK_DELAY_MS);
             setTimeout(() => {
-                this.markAndMaybeClaim(engine, gameId, card.ownerId, card.cardId).catch(err =>
+                withRetry(`mark for ${card.ownerId}`, () =>
+                    this.markAndMaybeClaim(engine, gameId, card.ownerId, card.cardId)
+                ).catch(err =>
                     console.error(`[BotManager] mark error for ${card.ownerId}:`, err.message)
                 );
             }, delay);
@@ -510,7 +547,9 @@ class BotManager {
         if (!engine.fullCheckWin(card.numbers, card.markedNumbers, card.extraLinesRequired || 0)) return;
 
         setTimeout(() => {
-            engine.claimBingoCorrect(gameId, cardId, botId).catch(err =>
+            withRetry(`claim for ${botId}`, () =>
+                engine.claimBingoCorrect(gameId, cardId, botId)
+            ).catch(err =>
                 console.error(`[BotManager] claim error for ${botId}:`, err.message)
             );
         }, randomDelayMs(...BOT_CLAIM_DELAY_MS));
