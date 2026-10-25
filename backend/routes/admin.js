@@ -874,9 +874,13 @@ router.get('/bot-config', async (req, res) => {
             const c = byStake.get(stake);
             return {
                 stake,
-                enabled: c ? c.enabled : false,
-                botCount: c ? c.botCount : 0,
-                topUpAmount: c ? c.topUpAmount : 1000
+                enabled:      c ? c.enabled      : false,
+                botCount:     c ? c.botCount      : 0,
+                topUpAmount:  c ? c.topUpAmount   : 1000,
+                markDelayMin:  c?.markDelayMin  ?? 20,
+                markDelayMax:  c?.markDelayMax  ?? 100,
+                claimDelayMin: c?.claimDelayMin ?? 10,
+                claimDelayMax: c?.claimDelayMax ?? 40,
             };
         });
         res.json({ configs });
@@ -892,12 +896,25 @@ router.put('/bot-config/:stake', async (req, res) => {
             return res.status(400).json({ error: 'Invalid stake room' });
         }
 
-        const { enabled, botCount, topUpAmount } = req.body;
+        const { enabled, botCount, topUpAmount, markDelayMin, markDelayMax, claimDelayMin, claimDelayMax } = req.body;
         if (botCount !== undefined && (isNaN(botCount) || botCount < 0)) {
             return res.status(400).json({ error: 'Invalid bot count' });
         }
         if (topUpAmount !== undefined && (isNaN(topUpAmount) || topUpAmount <= 0)) {
             return res.status(400).json({ error: 'Invalid top-up amount' });
+        }
+        // Validate delay fields: non-negative integers, min < max
+        const delayFields = { markDelayMin, markDelayMax, claimDelayMin, claimDelayMax };
+        for (const [key, val] of Object.entries(delayFields)) {
+            if (val !== undefined && (isNaN(val) || Number(val) < 0)) {
+                return res.status(400).json({ error: `Invalid ${key}: must be a non-negative number` });
+            }
+        }
+        if (markDelayMin !== undefined && markDelayMax !== undefined && Number(markDelayMin) >= Number(markDelayMax)) {
+            return res.status(400).json({ error: 'markDelayMin must be less than markDelayMax' });
+        }
+        if (claimDelayMin !== undefined && claimDelayMax !== undefined && Number(claimDelayMin) >= Number(claimDelayMax)) {
+            return res.status(400).json({ error: 'claimDelayMin must be less than claimDelayMax' });
         }
 
         // Only write the fields actually sent. A full overwrite made a partial
@@ -912,6 +929,10 @@ router.put('/bot-config/:stake', async (req, res) => {
         if (enabled !== undefined) update.enabled = !!enabled;
         if (botCount !== undefined) update.botCount = Number(botCount);
         if (topUpAmount !== undefined) update.topUpAmount = Number(topUpAmount);
+        if (markDelayMin  !== undefined) update.markDelayMin  = Number(markDelayMin);
+        if (markDelayMax  !== undefined) update.markDelayMax  = Number(markDelayMax);
+        if (claimDelayMin !== undefined) update.claimDelayMin = Number(claimDelayMin);
+        if (claimDelayMax !== undefined) update.claimDelayMax = Number(claimDelayMax);
 
         if (Object.keys(update).length === 0) {
             return res.status(400).json({ error: 'No settings provided' });

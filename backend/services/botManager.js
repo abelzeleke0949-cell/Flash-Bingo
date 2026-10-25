@@ -23,8 +23,8 @@ const MIN_BOTS_PER_ROUND = 2; // floor so a misconfigured botCount can never str
 // Bot reaction speed after a number is called. Kept small so a bot that
 // completes a line hits BINGO almost instantly; the small random spread stops
 // several bots from all firing on the exact same millisecond.
-const BOT_MARK_DELAY_MS = [150, 600];
-const BOT_CLAIM_DELAY_MS = [50, 250];
+const BOT_MARK_DELAY_MS = [20, 100];
+const BOT_CLAIM_DELAY_MS = [10, 40];
 // Game statuses in which marking and claiming still count — the same ones
 // the engine and the human mark endpoint accept
 const PLAYABLE_STATUSES = ['active', 'settling'];
@@ -498,6 +498,13 @@ class BotManager {
         // on the same number — humans can mark and claim then, so robots must too
         if (!game || !PLAYABLE_STATUSES.includes(game.status)) return;
 
+        // Read per-room delay config; fall back to the module-level defaults
+        const cfg = await BotRoomConfig.findOne({ stake }).lean();
+        const markMin  = cfg?.markDelayMin  ?? BOT_MARK_DELAY_MS[0];
+        const markMax  = cfg?.markDelayMax  ?? BOT_MARK_DELAY_MS[1];
+        const claimMin = cfg?.claimDelayMin ?? BOT_CLAIM_DELAY_MS[0];
+        const claimMax = cfg?.claimDelayMax ?? BOT_CLAIM_DELAY_MS[1];
+
         // Any robot card with a called number not yet marked — normally just
         // the new number, but this also picks up a mark that failed earlier
         const drawn = new Set(game.drawnNumbers);
@@ -507,10 +514,10 @@ class BotManager {
         );
 
         for (const card of botCards) {
-            const delay = randomDelayMs(...BOT_MARK_DELAY_MS);
+            const delay = randomDelayMs(markMin, markMax);
             setTimeout(() => {
                 withRetry(`mark for ${card.ownerId}`, () =>
-                    this.markAndMaybeClaim(engine, gameId, card.ownerId, card.cardId)
+                    this.markAndMaybeClaim(engine, gameId, card.ownerId, card.cardId, [claimMin, claimMax])
                 ).catch(err =>
                     console.error(`[BotManager] mark error for ${card.ownerId}:`, err.message)
                 );
@@ -521,7 +528,7 @@ class BotManager {
     // Marks every called number on this robot card (not only the newest), the
     // same as human auto-play does, so one failed write can't leave a robot
     // card permanently a number short.
-    async markAndMaybeClaim(engine, gameId, botId, cardId) {
+    async markAndMaybeClaim(engine, gameId, botId, cardId, claimDelayMs = BOT_CLAIM_DELAY_MS) {
         if (String(engine.currentGameId) !== String(gameId)) return;
         const game = await Game.findById(gameId);
         if (!game || !PLAYABLE_STATUSES.includes(game.status)) return;
@@ -558,7 +565,7 @@ class BotManager {
             ).catch(err =>
                 console.error(`[BotManager] claim error for ${botId}:`, err.message)
             );
-        }, randomDelayMs(...BOT_CLAIM_DELAY_MS));
+        }, randomDelayMs(...claimDelayMs));
     }
 }
 

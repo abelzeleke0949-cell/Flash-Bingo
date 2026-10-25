@@ -7,7 +7,13 @@ const botRoomConfigSchema = new mongoose.Schema({
     stake: { type: Number, required: true, unique: true },
     enabled: { type: Boolean, default: false },
     botCount: { type: Number, default: 0 },
-    topUpAmount: { type: Number, default: 1000 }
+    topUpAmount: { type: Number, default: 1000 },
+    // Per-room bot reaction speed (ms). Lower = faster bots.
+    // Defaults match the BOT_MARK_DELAY_MS / BOT_CLAIM_DELAY_MS constants.
+    markDelayMin:  { type: Number, default: 20  },
+    markDelayMax:  { type: Number, default: 100 },
+    claimDelayMin: { type: Number, default: 10  },
+    claimDelayMax: { type: Number, default: 40  },
 });
 
 module.exports = mongoose.model('BotRoomConfig', botRoomConfigSchema);

@@ -701,22 +701,17 @@ class GameEngine extends EventEmitter {
         return { success: true, message: 'BINGO!', pendingSettlement: true };
     }
 
-    // Robots press BINGO in under a second; a human needs a few seconds to tap
-    // the number and press BINGO. If a real player's card ALSO completed on the
-    // called numbers and they haven't claimed yet, keep the window open for the
-    // same claim time a human normally gets (measured from the call), so a tie
-    // between a human and a robot is shared instead of always going to the robot.
+    // Any player whose card just completed gets the full claim window, whether
+    // human or robot. Both sides share the pot if they both claim in time.
     settlementDelayMs(game) {
         const claimed = new Set((game.winners || []).map(w => w.userId));
-        const humanStillToClaim = (game.cards || []).some(c =>
-            !c.ownerId.startsWith('bot_') &&
+        const anyStillToClaim = (game.cards || []).some(c =>
             c.winWindowStartDrawCount != null &&
             !claimed.has(c.ownerId)
         );
-        if (!humanStillToClaim || !this.lastCallAt) return SETTLEMENT_WINDOW_MS;
-
-        const untilHumanDeadline = this.lastCallAt + HUMAN_CLAIM_WINDOW_MS - Date.now();
-        return Math.max(SETTLEMENT_WINDOW_MS, untilHumanDeadline);
+        if (!anyStillToClaim || !this.lastCallAt) return SETTLEMENT_WINDOW_MS;
+        const untilDeadline = this.lastCallAt + HUMAN_CLAIM_WINDOW_MS - Date.now();
+        return Math.max(SETTLEMENT_WINDOW_MS, untilDeadline);
     }
 
     // Build and broadcast the final results (all winners + their cards)

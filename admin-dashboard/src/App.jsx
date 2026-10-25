@@ -339,7 +339,7 @@ export default function App() {
         setBotConfigs(configData.configs || []);
         const drafts = {};
         (configData.configs || []).forEach(c => {
-          drafts[c.stake] = { enabled: c.enabled, botCount: c.botCount, topUpAmount: c.topUpAmount };
+        drafts[c.stake] = { enabled: c.enabled, botCount: c.botCount, topUpAmount: c.topUpAmount, markDelayMin: c.markDelayMin, markDelayMax: c.markDelayMax, claimDelayMin: c.claimDelayMin, claimDelayMax: c.claimDelayMax };
         });
         setBotConfigDrafts(drafts);
         setBotNames(namesData.names || []);
@@ -586,7 +586,11 @@ export default function App() {
         body: JSON.stringify({
           enabled: !!draft.enabled,
           botCount: Number(draft.botCount),
-          topUpAmount: Number(draft.topUpAmount)
+          topUpAmount: Number(draft.topUpAmount),
+          markDelayMin:  Number(draft.markDelayMin  ?? 20),
+          markDelayMax:  Number(draft.markDelayMax  ?? 100),
+          claimDelayMin: Number(draft.claimDelayMin ?? 10),
+          claimDelayMax: Number(draft.claimDelayMax ?? 40),
         })
       });
       loadTabData('bots');
@@ -1314,6 +1318,7 @@ export default function App() {
                     <th>Enabled</th>
                     <th>Bot Count</th>
                     <th>Auto Top-Up Amount</th>
+                    <th>Reaction Speed (ms)</th>
                     <th>Action</th>
                   </tr>
                 </thead>
@@ -1349,6 +1354,45 @@ export default function App() {
                             value={draft.topUpAmount}
                             onChange={(e) => handleBotDraftChange(c.stake, 'topUpAmount', e.target.value)}
                           />
+                        </td>
+                        <td>
+                          <div style={{ display: 'flex', flexDirection: 'column', gap: '6px' }}>
+                            <div style={{ display: 'flex', alignItems: 'center', gap: '6px', fontSize: '0.8rem' }}>
+                              <span style={{ color: 'var(--text-secondary)', minWidth: '42px' }}>Mark:</span>
+                              <input
+                                type="number" min="0" className="input-field"
+                                style={{ width: '65px' }}
+                                value={draft.markDelayMin ?? 20}
+                                onChange={(e) => handleBotDraftChange(c.stake, 'markDelayMin', e.target.value)}
+                              />
+                              <span style={{ color: 'var(--text-secondary)' }}>–</span>
+                              <input
+                                type="number" min="1" className="input-field"
+                                style={{ width: '65px' }}
+                                value={draft.markDelayMax ?? 100}
+                                onChange={(e) => handleBotDraftChange(c.stake, 'markDelayMax', e.target.value)}
+                              />
+                            </div>
+                            <div style={{ display: 'flex', alignItems: 'center', gap: '6px', fontSize: '0.8rem' }}>
+                              <span style={{ color: 'var(--text-secondary)', minWidth: '42px' }}>Claim:</span>
+                              <input
+                                type="number" min="0" className="input-field"
+                                style={{ width: '65px' }}
+                                value={draft.claimDelayMin ?? 10}
+                                onChange={(e) => handleBotDraftChange(c.stake, 'claimDelayMin', e.target.value)}
+                              />
+                              <span style={{ color: 'var(--text-secondary)' }}>–</span>
+                              <input
+                                type="number" min="1" className="input-field"
+                                style={{ width: '65px' }}
+                                value={draft.claimDelayMax ?? 40}
+                                onChange={(e) => handleBotDraftChange(c.stake, 'claimDelayMax', e.target.value)}
+                              />
+                            </div>
+                            <span style={{ color: 'var(--emerald)', fontSize: '0.75rem' }}>
+                              ⚡ React in {Number(draft.markDelayMin ?? 20) + Number(draft.claimDelayMin ?? 10)}–{Number(draft.markDelayMax ?? 100) + Number(draft.claimDelayMax ?? 40)}ms total
+                            </span>
+                          </div>
                         </td>
                         <td>
                           <button className="btn-primary" onClick={() => handleSaveBotConfig(c.stake)}>
