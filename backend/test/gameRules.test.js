@@ -278,6 +278,56 @@ test('a robot stops once the round is finished', async () => {
     assert.equal(s.update, undefined);
 });
 
+// ---------- robot claimed first ----------
+// A settling game whose first winner is `firstWinner`; the stubbed write
+// applies the "first winner isn't a robot" guard the way MongoDB would.
+function claimSetup(firstWinner) {
+    const engine = bareEngine();
+    engine.state = 'SETTLING';
+    engine.fullCheckWin = () => true;
+    engine.getWinningPatternIndexes = () => [];
+    const game = {
+        status: 'settling',
+        drawnNumbers: ['B1'],
+        winners: [{ userId: firstWinner }],
+        cards: [{ cardId: '7', ownerId: 'human', numbers: ['B1'], markedNumbers: ['B1'] },
+                { cardId: '8', ownerId: 'bot_b', numbers: ['B1'], markedNumbers: ['B1'] }]
+    };
+    Game.findById = async () => game;
+    Game.findOneAndUpdate = async (filter, update) => {
+        const guard = filter['winners.0.userId'];
+        if (guard && guard.$not.test(game.winners[0]?.userId || '')) return null;
+        game.winners.push(update.$push.winners);
+        return game;
+    };
+    return { engine, game };
+}
+
+test('a human cannot join a win a robot claimed first', async () => {
+    const { engine, game } = claimSetup('bot_a');
+    const result = await engine.claimBingoCorrect('g1', '7', 'human');
+    assert.equal(result.success, false);
+    assert.equal(game.winners.length, 1);
+});
+
+test('another robot can still share a win a robot claimed first, and it pays out quickly', async () => {
+    const { ROBOT_WIN_SETTLEMENT_MS } = require('../game/engine');
+    const { engine, game } = claimSetup('bot_a');
+    const result = await engine.claimBingoCorrect('g1', '8', 'bot_b');
+    assert.equal(result.success, true);
+    assert.equal(game.winners.length, 2);
+    assert.equal(engine.settlementDelayMs(game), ROBOT_WIN_SETTLEMENT_MS);
+    clearTimeout(engine.settleTimer);
+});
+
+test('when a human claimed first, other humans can still join the tie', async () => {
+    const { engine, game } = claimSetup('human2');
+    const result = await engine.claimBingoCorrect('g1', '7', 'human');
+    assert.equal(result.success, true);
+    assert.equal(game.winners.length, 2);
+    clearTimeout(engine.settleTimer);
+});
+
 // ---------- draw ----------
 test('every round calls all 75 numbers once, never the same letter twice in a row', () => {
     for (let round = 0; round < 500; round++) {
@@ -419,6 +469,82 @@ test('a robot taken out of a round gets its stake back', async () => {
     await engine.removeBotCard('bot_a');
     assert.equal(pulled.$inc.totalStake, -20);
     assert.equal(refunded, 20);
+});
+
+// ---------- robot name rotation ----------
+function stubRobotNames({ roomBots, otherBots, cardNames, roster }) {
+    const User = require('../models/User');
+    const BotName = require('../models/BotName');
+    const bots = roomBots.map(username => ({ username, save: async () => {} }));
+    User.find = (filter) => query(filter.botStake !== undefined
+        ? bots
+        : [...bots, ...otherBots.map(username => ({ username }))]);
+    Game.find = () => query([{ cards: cardNames.map(ownerName => ({ ownerName })) }]);
+    BotName.find = () => query(roster.map(([name, lastStake]) => ({ name, lastStake })));
+    const freed = {};
+    BotName.updateMany = async (filter, upd) => { freed.names = filter.name.$in; freed.lastStake = upd.$set.lastStake; };
+    return { bots, freed };
+}
+
+test('a room rotating its robot names takes free names from the room before it', async () => {
+    const { rotateBotNames } = require('../services/botManager');
+    const engines = { 5: bareEngine(5), 10: bareEngine(10), 30: bareEngine(30) };
+    const { bots, freed } = stubRobotNames({
+        roomBots: ['Abel', 'Bini'],
+        otherBots: ['Chala'],      // a 30 birr robot holds this one
+        cardNames: ['Dawit'],      // on a card in a round that's still running
+        roster: [['Abel', null], ['Bini', null], ['Chala', null], ['Dawit', 5],
+                 ['Eden', 5], ['Fikir', 30], ['Gech', 10], ['Hana', 5]]
+    });
+
+    assert.equal(await rotateBotNames(10, engines), 2);
+    // The 5 birr room's free names come first; Gech (the room's own old name) never does
+    assert.deepEqual(bots.map(b => b.username).sort(), ['Eden', 'Hana']);
+    // The old names are freed for the next room in line
+    assert.deepEqual([...freed.names].sort(), ['Abel', 'Bini']);
+    assert.equal(freed.lastStake, 10);
+});
+
+test('a robot with no free name to take keeps its own', async () => {
+    const { rotateBotNames } = require('../services/botManager');
+    const engines = { 5: bareEngine(5), 10: bareEngine(10) };
+    const { bots, freed } = stubRobotNames({
+        roomBots: ['Abel', 'Bini'],
+        otherBots: ['Chala'],
+        cardNames: [],
+        roster: [['Abel', null], ['Bini', null], ['Chala', null], ['Eden', 5]]
+    });
+
+    assert.equal(await rotateBotNames(10, engines), 1);
+    const names = bots.map(b => b.username);
+    assert.ok(names.includes('Eden'));
+    assert.ok(names.includes('Abel') || names.includes('Bini'));
+    assert.equal(freed.names.length, 1);
+});
+
+test('robot names rotate after every 2 finished rounds that had robots', async () => {
+    const User = require('../models/User');
+    let rounds = 0;
+    let rotations = 0;
+    let hadBots = true;
+    Game.exists = async () => hadBots;
+    BotRoomConfig.findOneAndUpdate = async (_f, upd) => { rounds += upd.$inc.roundsSinceNameRotation; return { roundsSinceNameRotation: rounds }; };
+    BotRoomConfig.updateOne = async (_f, upd) => { rounds = upd.$set.roundsSinceNameRotation; };
+    // An empty room ends the rename straight away; the call itself shows it ran
+    User.find = () => { rotations++; return query([]); };
+    const manager = new BotManager({}, {});
+
+    await manager.handleRoundCompleted(10, 'g1');
+    assert.equal(rotations, 0);
+    hadBots = false;
+    await manager.handleRoundCompleted(10, 'g2');   // no robots played: doesn't count
+    assert.equal(rotations, 0);
+    hadBots = true;
+    await manager.handleRoundCompleted(10, 'g3');
+    assert.equal(rotations, 1);
+    assert.equal(rounds, 0);
+    await manager.handleRoundCompleted(10, 'g4');
+    assert.equal(rotations, 1);
 });
 
 // ---------- house cut ----------

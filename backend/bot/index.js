@@ -2,6 +2,7 @@ const { Telegraf, Markup } = require('telegraf');
 const User = require('../models/User');
 const Transaction = require('../models/Transaction');
 const Withdrawal = require('../models/Withdrawal');
+const Transfer = require('../models/Transfer');
 const walletService = require('../services/walletService');
 const { COMMISSION_RATE, agentCommissionRateFor } = require('../services/agentService');
 const { FIRST_DEPOSIT_BONUS_PERCENT, FIRST_DEPOSIT_BONUS_MAX } = require('../services/promotionService');
@@ -24,6 +25,7 @@ bot.telegram.setMyCommands([
     { command: 'play', description: '🎮 ጨዋታ ክፈት / Play' },
     { command: 'deposit', description: '💰 ገንዘብ አስገባ / Deposit' },
     { command: 'withdraw', description: '💸 ገንዘብ አውጣ / Withdraw' },
+    { command: 'transfer', description: '🔄 ገንዘብ አስተላልፍ / Transfer' },
     { command: 'balance', description: '💳 ቀሪ ሂሳብ / Balance' },
     { command: 'history', description: '📜 ታሪክ / History' },
     { command: 'invite', description: '👥 ጓደኛ ጋብዝ / Invite friends' },
@@ -41,6 +43,23 @@ async function notifyAdmin(text) {
         console.warn(`Failed notifying admin (${ADMIN_TELEGRAM_ID}):`, err.message);
     }
 }
+
+// Transfer flow state (see the Transfer section below):
+// telegramId -> { step: 'phone' } | { step: 'amount', toId, toLabel } |
+//               { step: 'confirm', toId, toLabel, amount, nonce }
+const transferState = new Map();
+
+// Any other menu button or command ends a half-finished transfer. Registered
+// ahead of every handler because the menu handlers above the transfer text
+// handler (Start, Deposit, Withdraw) never pass the message on to it.
+bot.on('text', (ctx, next) => {
+    const text = ctx.message.text.trim();
+    if (!/^\/transfer|Transfer 🔄/i.test(text)
+        && (text.startsWith('/') || /^(play|deposit|withdraw|balance|history|invite|how|update|help|start|work)/i.test(text))) {
+        transferState.delete(ctx.from.id.toString());
+    }
+    return next();
+});
 
 // Main menu helper
 async function sendMainMenu(ctx, user) {
@@ -257,7 +276,7 @@ bot.on('text', async (ctx, next) => {
     const text = ctx.message.text.trim();
     
     // Cancel withdrawal state if they click a main menu button or send a command
-    const reservedWords = ['play', 'deposit', 'withdraw', 'balance', 'history', 'invite', 'how', 'update', 'help', 'start', 'work'];
+    const reservedWords = ['play', 'deposit', 'withdraw', 'transfer', 'balance', 'history', 'invite', 'how', 'update', 'help', 'start', 'work'];
     if (text.startsWith('/') || reservedWords.some(word => text.toLowerCase().startsWith(word))) {
         withdrawalState.delete(telegramId);
         return next();
@@ -385,7 +404,7 @@ bot.on('text', async (ctx, next) => {
     }
 
     const text = ctx.message.text.trim();
-    const reservedWords = ['play', 'deposit', 'withdraw', 'balance', 'history', 'invite', 'how', 'update', 'help', 'start', 'work'];
+    const reservedWords = ['play', 'deposit', 'withdraw', 'transfer', 'balance', 'history', 'invite', 'how', 'update', 'help', 'start', 'work'];
     if (text.startsWith('/') || reservedWords.some(word => text.toLowerCase().startsWith(word))) {
         cbeLinkState.delete(telegramId);
         return next();
@@ -429,6 +448,138 @@ bot.action(/^cancel_wd_(.+)$/, async (ctx) => {
     await ctx.editMessageText(`↩️ ጥያቄው ተሰርዟል። ${withdrawal.amount} ብር ወደ ሂሳብዎ ተመልሷል።\nቀሪ ሂሳብ: ${walletResult.user.balance} ብር`);
 });
 
+// Transfer flow — send balance to another player, found by their registered
+// phone number: phone -> amount -> confirm button. The money moves in
+// walletService.transferBalance. State lives in transferState (top of file).
+
+// Stored numbers may be "2519...", "+2519..." or "09..." — the last 9 digits identify the line
+const phoneKey = (text) => {
+    const digits = String(text || '').replace(/\D/g, '');
+    return digits.length >= 9 && digits.length <= 12 ? digits.slice(-9) : null;
+};
+const playerLabel = (u) => `${u.username || 'Player'} (📱 ••••${String(u.phoneNumber || '').slice(-4)})`;
+
+bot.hears(/^\/transfer|Transfer 🔄/i, async (ctx) => {
+    const telegramId = ctx.from.id.toString();
+    const user = await User.findOne({ telegramId });
+    if (!user || !user.phoneNumber) {
+        return ctx.reply("እባክዎ መጀመሪያ ይመዝገቡ (/start)");
+    }
+    transferState.set(telegramId, { step: 'phone' });
+    await ctx.reply(
+        `🔄 Light Bingo - ገንዘብ ማስተላለፍ (Transfer)\n\n` +
+        `💰 ቀሪ ሂሳብ (Balance): ${round2(user.balance)} ብር\n` +
+        `ከ${walletService.TRANSFER_MIN} እስከ ${walletService.TRANSFER_MAX.toLocaleString('en-US')} ብር መላክ ይችላሉ።\n\n` +
+        `ገንዘቡን የሚቀበለውን ተጫዋች የተመዘገበ ስልክ ቁጥር ይፃፉ (Type the receiver's registered phone number)።\nምሳሌ: 0912345678`
+    );
+});
+
+bot.on('text', async (ctx, next) => {
+    const telegramId = ctx.from.id.toString();
+    const state = transferState.get(telegramId);
+    if (!state) return next();
+
+    const text = ctx.message.text.trim();
+    const reservedWords = ['play', 'deposit', 'withdraw', 'transfer', 'balance', 'history', 'invite', 'how', 'update', 'help', 'start', 'work'];
+    if (text.startsWith('/') || reservedWords.some(word => text.toLowerCase().startsWith(word))) {
+        transferState.delete(telegramId);
+        return next();
+    }
+
+    if (state.step === 'phone') {
+        const key = phoneKey(text);
+        if (!key) {
+            return ctx.reply("እባክዎ ትክክለኛ ስልክ ቁጥር ይፃፉ (Please type a valid phone number)። ምሳሌ: 0912345678");
+        }
+        const matches = await User.find({ phoneNumber: new RegExp(`${key}$`), isBot: { $ne: true } })
+            .select('telegramId username phoneNumber').limit(2).lean();
+        if (matches.length !== 1) {
+            return ctx.reply("❌ ይህ ስልክ ቁጥር ያለው ተጫዋች አልተገኘም። ቁጥሩን አረጋግጠው እንደገና ይፃፉ። (No single player is registered with this number — check it and try again.)");
+        }
+        const receiver = matches[0];
+        if (receiver.telegramId === telegramId) {
+            return ctx.reply("❌ ለራስዎ ገንዘብ መላክ አይችሉም። (You can't send money to yourself.) የሌላ ተጫዋች ቁጥር ይፃፉ።");
+        }
+        const toLabel = playerLabel(receiver);
+        transferState.set(telegramId, { step: 'amount', toId: receiver.telegramId, toLabel });
+        return ctx.reply(`👤 ተቀባይ (Receiver): ${toLabel}\n\nስንት ብር መላክ ይፈልጋሉ? (How much do you want to send?)\nከ${walletService.TRANSFER_MIN} እስከ ${walletService.TRANSFER_MAX.toLocaleString('en-US')} ብር — የብር መጠኑን ብቻ ይፃፉ (ምሳሌ: 50)`);
+    }
+
+    if (state.step === 'amount') {
+        if (!/^\d+$/.test(text)) {
+            return ctx.reply("እባክዎ ሙሉ የብር መጠን ብቻ ይፃፉ! (Whole birr only, e.g. 50)");
+        }
+        const amount = parseInt(text, 10);
+        if (amount < walletService.TRANSFER_MIN || amount > walletService.TRANSFER_MAX) {
+            return ctx.reply(`❌ ከ${walletService.TRANSFER_MIN} እስከ ${walletService.TRANSFER_MAX.toLocaleString('en-US')} ብር ብቻ መላክ ይቻላል። (Allowed: ${walletService.TRANSFER_MIN} - ${walletService.TRANSFER_MAX} birr)`);
+        }
+        const user = await User.findOne({ telegramId }).select('balance').lean();
+        if (!user || (user.balance || 0) < amount) {
+            return ctx.reply(`❌ በቂ ቀሪ ሂሳብ የለዎትም። (Not enough balance.) ቀሪ ሂሳብዎ: ${round2(user?.balance || 0)} ብር`);
+        }
+        const nonce = Date.now().toString(36);
+        transferState.set(telegramId, { ...state, step: 'confirm', amount, nonce });
+        return ctx.reply(
+            `🔄 እባክዎ ያረጋግጡ (Please confirm):\n\n💰 መጠን (Amount): ${amount} ብር\n👤 ወደ (To): ${state.toLabel}\n\n⚠️ ከተላከ በኋላ መመለስ አይቻልም። (A sent transfer can't be undone.)`,
+            Markup.inlineKeyboard([
+                [Markup.button.callback("✅ አረጋግጥ (Confirm)", `tr_ok_${nonce}`)],
+                [Markup.button.callback("❌ ሰርዝ (Cancel)", `tr_no_${nonce}`)]
+            ])
+        );
+    }
+
+    // Waiting on the confirm button — remind instead of guessing
+    return ctx.reply("እባክዎ ከላይ ያለውን \"✅ አረጋግጥ\" ወይም \"❌ ሰርዝ\" ቁልፍ ይጫኑ። (Tap Confirm or Cancel above.)");
+});
+
+bot.action(/^tr_(ok|no)_(.+)$/, async (ctx) => {
+    const telegramId = ctx.from.id.toString();
+    const state = transferState.get(telegramId);
+    // A button from an older transfer, a double tap, or a bot restart
+    if (!state || state.step !== 'confirm' || state.nonce !== ctx.match[2]) {
+        return ctx.answerCbQuery("ይህ ጥያቄ ጊዜው አልፎበታል። እንደገና Transfer 🔄 ይጫኑ። (This request expired.)", { show_alert: true });
+    }
+    transferState.delete(telegramId);
+
+    if (ctx.match[1] === 'no') {
+        await ctx.answerCbQuery("ተሰርዟል (Cancelled)");
+        return ctx.editMessageText("↩️ ማስተላለፉ ተሰርዟል። ምንም ገንዘብ አልተላከም። (Transfer cancelled — nothing was sent.)").catch(() => {});
+    }
+
+    const result = await walletService.transferBalance(telegramId, state.toId, state.amount)
+        .catch(err => ({ success: false, error: err.message }));
+    if (!result.success) {
+        console.warn(`[Transfer] ${telegramId} -> ${state.toId} (${state.amount} birr) failed: ${result.error}`);
+        const why = result.error === 'INSUFFICIENT_BALANCE'
+            ? "በቂ ቀሪ ሂሳብ የለዎትም። (Not enough balance.)"
+            : "ማስተላለፉ አልተሳካም፣ ምንም ገንዘብ አልተላከም። እባክዎ እንደገና ይሞክሩ። (Transfer failed — nothing was sent. Please try again.)";
+        await ctx.answerCbQuery("❌", { show_alert: false });
+        return ctx.editMessageText(`❌ ${why}`).catch(() => {});
+    }
+
+    const { transfer, sender, receiver } = result;
+    const bonusNote = transfer.bonusAmount > 0
+        ? `\n🎁 ከዚህ ውስጥ ${round2(transfer.bonusAmount)} ብር የቦነስ ገንዘብ ነው — ለጨዋታ ብቻ። (${round2(transfer.bonusAmount)} birr of it is bonus money, play only.)`
+        : '';
+    await ctx.answerCbQuery("✅ ተልኳል! (Sent)");
+    await ctx.editMessageText(
+        `✅ ${transfer.amount} ብር ወደ ${state.toLabel} ተልኳል! (Sent)${bonusNote}\n\n💰 ቀሪ ሂሳብ (Balance): ${round2(sender.balance)} ብር`
+    ).catch(() => {});
+
+    bot.telegram.sendMessage(
+        receiver.telegramId,
+        `💰 Light Bingo: ${playerLabel(sender)} ${transfer.amount} ብር ልኮልዎታል! (sent you ${transfer.amount} birr)${bonusNote}\n\n💰 ቀሪ ሂሳብ (Balance): ${round2(receiver.balance)} ብር`
+    ).catch(err => console.warn(`[Transfer] couldn't notify receiver ${receiver.telegramId}:`, err.message));
+
+    notifyAdmin(
+        `🔄 አዲስ ማስተላለፍ (New Transfer)\n\n` +
+        `👤 ከ (From): ${playerLabel(sender)} — ${sender.telegramId}\n` +
+        `👤 ወደ (To): ${playerLabel(receiver)} — ${receiver.telegramId}\n` +
+        `💰 መጠን: ${transfer.amount} ብር${transfer.bonusAmount > 0 ? ` (ቦነስ ${round2(transfer.bonusAmount)})` : ''}\n` +
+        `#TR-${transfer._id}`
+    );
+});
+
 // Play and Balance commands
 bot.hears(/^\/play|Play 🎮/i, async (ctx) => {
     const webAppUrl = process.env.FRONTEND_URL && process.env.FRONTEND_URL.startsWith('https://') 
@@ -463,9 +614,11 @@ bot.hears(/^\/history|History 📜/i, async (ctx) => {
     const telegramId = ctx.from.id.toString();
     const txns = await Transaction.find({ claimedBy: telegramId }).sort({ claimedAt: -1 }).limit(10);
     const withdrawals = await Withdrawal.find({ telegramId, source: { $ne: 'agent' } }).sort({ createdAt: -1 }).limit(5);
+    const transfers = await Transfer.find({ $or: [{ fromId: telegramId }, { toId: telegramId }], status: 'completed' })
+        .sort({ createdAt: -1 }).limit(5);
 
     let report = "";
-    if (txns.length === 0 && withdrawals.length === 0) {
+    if (txns.length === 0 && withdrawals.length === 0 && transfers.length === 0) {
         return ctx.reply("📜 Light Bingo: እስካሁን ምንም የገቢ/ወጪ ታሪክ የለም (No transaction history found)።");
     }
 
@@ -486,6 +639,17 @@ bot.hears(/^\/history|History 📜/i, async (ctx) => {
                 : w.status === 'cancelled' ? 'በተጠቃሚው የተሰረዘ'
                 : 'በሂደት ላይ (Pending)';
             report += `${i + 1}. -${w.amount} ብር | ${w.method} (${w.accountDetail}) - [${statusAm}]\n`;
+        });
+        report += "\n";
+    }
+
+    if (transfers.length > 0) {
+        report += "🔄 የቅርብ ጊዜ ማስተላለፎች (Recent Transfers):\n";
+        transfers.forEach((t, i) => {
+            const date = new Date(t.createdAt).toLocaleDateString();
+            report += t.fromId === telegramId
+                ? `${i + 1}. -${t.amount} ብር | ወደ (to) ${t.toName || 'Player'} (${date})\n`
+                : `${i + 1}. +${t.amount} ብር | ከ (from) ${t.fromName || 'Player'} (${date})\n`;
         });
     }
 
@@ -627,6 +791,8 @@ bot.hears(/^\/help|Help ❓/i, async (ctx) => {
         `   • ሲስተሙ በራሱ ጊዜ ወዲያውኑ ገቢ ያደርግልዎታል!\n\n` +
         `💸 ገንዘብ ለማውጣት (/withdraw):\n` +
         `   • ያሸነፉትን ገንዘብ ወደ ሂሳብዎ ለማስገባት መጠየቂያ (ቴሌብር፣ CBE አካውንት፣ ሌላ ባንክ)።\n\n` +
+        `🔄 ገንዘብ ለማስተላለፍ (/transfer):\n` +
+        `   • የተቀባዩን የተመዘገበ ስልክ ቁጥር በመፃፍ ለሌላ ተጫዋች ገንዘብ ይላኩ (ከ${walletService.TRANSFER_MIN} እስከ ${walletService.TRANSFER_MAX.toLocaleString('en-US')} ብር)።\n\n` +
         `📖 አጨዋወት (/how_to_play):\n` +
         `   • ጨዋታውንና ማስገቢያውን እንዴት እንደሚጠቀሙ ለማየት።\n\n` +
         `📞 ለተጨማሪ እርዳታ እና ለጥያቄዎች የ Light Bingo ድጋፍ ያግኙ:\n` +

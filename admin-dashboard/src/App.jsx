@@ -587,10 +587,10 @@ export default function App() {
           enabled: !!draft.enabled,
           botCount: Number(draft.botCount),
           topUpAmount: Number(draft.topUpAmount),
-          markDelayMin:  Number(draft.markDelayMin  ?? 20),
-          markDelayMax:  Number(draft.markDelayMax  ?? 100),
-          claimDelayMin: Number(draft.claimDelayMin ?? 10),
-          claimDelayMax: Number(draft.claimDelayMax ?? 40),
+          markDelayMin:  Number(draft.markDelayMin  ?? 0),
+          markDelayMax:  Number(draft.markDelayMax  ?? 20),
+          claimDelayMin: Number(draft.claimDelayMin ?? 0),
+          claimDelayMax: Number(draft.claimDelayMax ?? 10),
         })
       });
       loadTabData('bots');
@@ -1362,14 +1362,14 @@ export default function App() {
                               <input
                                 type="number" min="0" className="input-field"
                                 style={{ width: '65px' }}
-                                value={draft.markDelayMin ?? 20}
+                                value={draft.markDelayMin ?? 0}
                                 onChange={(e) => handleBotDraftChange(c.stake, 'markDelayMin', e.target.value)}
                               />
                               <span style={{ color: 'var(--text-secondary)' }}>–</span>
                               <input
                                 type="number" min="1" className="input-field"
                                 style={{ width: '65px' }}
-                                value={draft.markDelayMax ?? 100}
+                                value={draft.markDelayMax ?? 20}
                                 onChange={(e) => handleBotDraftChange(c.stake, 'markDelayMax', e.target.value)}
                               />
                             </div>
@@ -1378,19 +1378,19 @@ export default function App() {
                               <input
                                 type="number" min="0" className="input-field"
                                 style={{ width: '65px' }}
-                                value={draft.claimDelayMin ?? 10}
+                                value={draft.claimDelayMin ?? 0}
                                 onChange={(e) => handleBotDraftChange(c.stake, 'claimDelayMin', e.target.value)}
                               />
                               <span style={{ color: 'var(--text-secondary)' }}>–</span>
                               <input
                                 type="number" min="1" className="input-field"
                                 style={{ width: '65px' }}
-                                value={draft.claimDelayMax ?? 40}
+                                value={draft.claimDelayMax ?? 10}
                                 onChange={(e) => handleBotDraftChange(c.stake, 'claimDelayMax', e.target.value)}
                               />
                             </div>
                             <span style={{ color: 'var(--emerald)', fontSize: '0.75rem' }}>
-                              ⚡ React in {Number(draft.markDelayMin ?? 20) + Number(draft.claimDelayMin ?? 10)}–{Number(draft.markDelayMax ?? 100) + Number(draft.claimDelayMax ?? 40)}ms total
+                              ⚡ React in {Number(draft.markDelayMin ?? 0) + Number(draft.claimDelayMin ?? 0)}–{Number(draft.markDelayMax ?? 20) + Number(draft.claimDelayMax ?? 10)}ms total
                             </span>
                           </div>
                         </td>

@@ -903,18 +903,18 @@ router.put('/bot-config/:stake', async (req, res) => {
         if (topUpAmount !== undefined && (isNaN(topUpAmount) || topUpAmount <= 0)) {
             return res.status(400).json({ error: 'Invalid top-up amount' });
         }
-        // Validate delay fields: non-negative integers, min < max
+        // Validate delay fields: non-negative integers, min <= max (0 and 0 = instant)
         const delayFields = { markDelayMin, markDelayMax, claimDelayMin, claimDelayMax };
         for (const [key, val] of Object.entries(delayFields)) {
             if (val !== undefined && (isNaN(val) || Number(val) < 0)) {
                 return res.status(400).json({ error: `Invalid ${key}: must be a non-negative number` });
             }
         }
-        if (markDelayMin !== undefined && markDelayMax !== undefined && Number(markDelayMin) >= Number(markDelayMax)) {
-            return res.status(400).json({ error: 'markDelayMin must be less than markDelayMax' });
+        if (markDelayMin !== undefined && markDelayMax !== undefined && Number(markDelayMin) > Number(markDelayMax)) {
+            return res.status(400).json({ error: 'markDelayMin cannot be more than markDelayMax' });
         }
-        if (claimDelayMin !== undefined && claimDelayMax !== undefined && Number(claimDelayMin) >= Number(claimDelayMax)) {
-            return res.status(400).json({ error: 'claimDelayMin must be less than claimDelayMax' });
+        if (claimDelayMin !== undefined && claimDelayMax !== undefined && Number(claimDelayMin) > Number(claimDelayMax)) {
+            return res.status(400).json({ error: 'claimDelayMin cannot be more than claimDelayMax' });
         }
 
         // Only write the fields actually sent. A full overwrite made a partial

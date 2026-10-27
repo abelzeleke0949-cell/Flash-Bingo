@@ -5,6 +5,7 @@
 
 const User = require('../models/User');
 const Withdrawal = require('../models/Withdrawal');
+const Transfer = require('../models/Transfer');
 const mongoose = require('mongoose');
 
 // Max a player can withdraw purely from bonus/referral winnings before
@@ -462,6 +463,96 @@ async function adjustBalance(telegramId, delta) {
     return { success: true, user };
 }
 
+// Per-transfer limits for player-to-player transfers, in birr
+const TRANSFER_MIN = 10;
+const TRANSFER_MAX = 5000;
+
+/**
+ * Send balance from one player to another. Real money goes first, then bonus
+ * (like deductBalance); the bonus part stays locked bonus for the receiver.
+ * Any bonus play requirement the sender still has moves with the money (up to
+ * the amount sent), so a deposit can't be sent to a second account and
+ * withdrawn there without playing the bonus. Robots can't send or receive.
+ *
+ * Steps: record 'pending' -> atomic sender debit -> receiver credit ->
+ * 'completed'. If the credit fails the sender is refunded ('refunded').
+ * @param {string} fromId - Sender's Telegram ID
+ * @param {string} toId - Receiver's Telegram ID
+ * @param {number} amount - Whole birr, TRANSFER_MIN..TRANSFER_MAX
+ * @returns {Promise<{success: boolean, error?: string, transfer?, sender?, receiver?}>}
+ *   error: INVALID_AMOUNT, SAME_USER, NOT_FOUND, INSUFFICIENT_BALANCE, CREDIT_FAILED
+ */
+async function transferBalance(fromId, toId, amount) {
+    fromId = String(fromId);
+    toId = String(toId);
+    if (!Number.isInteger(amount) || amount < TRANSFER_MIN || amount > TRANSFER_MAX) {
+        return { success: false, error: 'INVALID_AMOUNT' };
+    }
+    if (fromId === toId) return { success: false, error: 'SAME_USER' };
+
+    const [sender, receiver] = await Promise.all([
+        User.findOne({ telegramId: fromId, isBot: { $ne: true } }),
+        User.findOne({ telegramId: toId, isBot: { $ne: true } })
+    ]);
+    if (!sender || !receiver) return { success: false, error: 'NOT_FOUND' };
+    if ((sender.balance || 0) < amount - BALANCE_EPSILON) return { success: false, error: 'INSUFFICIENT_BALANCE' };
+
+    const realMoney = Math.max(0, (sender.balance || 0) - (sender.bonusBalance || 0));
+    const fromReal = round2(Math.min(amount, realMoney));
+    const fromBonus = round2(amount - fromReal);
+    const playMoved = round2(Math.min(sender.bonusPlayRemaining || 0, amount));
+
+    const transfer = await Transfer.create({
+        fromId, toId,
+        fromName: sender.username, toName: receiver.username,
+        amount, bonusAmount: fromBonus, playMoved
+    });
+
+    // Same guards as deductBalance; the play requirement must still be what
+    // was read, or the amount moved to the receiver would be wrong
+    const debitFilter = { telegramId: fromId, balance: { $gte: amount - BALANCE_EPSILON } };
+    if (fromBonus > 0) debitFilter.bonusBalance = { $gte: fromBonus - BALANCE_EPSILON };
+    if (playMoved > 0) debitFilter.bonusPlayRemaining = sender.bonusPlayRemaining;
+    const debited = await User.findOneAndUpdate(
+        debitFilter,
+        { $inc: { balance: -amount, bonusBalance: -fromBonus, bonusPlayRemaining: -playMoved } },
+        { returnDocument: 'after' }
+    );
+    if (!debited) {
+        await Transfer.updateOne({ _id: transfer._id }, { $set: { status: 'failed' } }).catch(() => {});
+        return { success: false, error: 'INSUFFICIENT_BALANCE' };
+    }
+
+    let credited = null;
+    try {
+        credited = await User.findOneAndUpdate(
+            { telegramId: toId, isBot: { $ne: true } },
+            { $inc: { balance: amount, bonusBalance: fromBonus, bonusPlayRemaining: playMoved } },
+            { returnDocument: 'after' }
+        );
+    } catch (err) {
+        console.error(`[Transfer] credit of ${transfer._id} to ${toId} failed: ${err.message}`);
+    }
+    if (!credited) {
+        const refunded = await User.findOneAndUpdate(
+            { telegramId: fromId },
+            { $inc: { balance: amount, bonusBalance: fromBonus, bonusPlayRemaining: playMoved } },
+            { returnDocument: 'after' }
+        ).catch(err => {
+            console.error(`[Transfer] REFUND of ${transfer._id} to ${fromId} failed — left pending: ${err.message}`);
+            return null;
+        });
+        if (refunded) await Transfer.updateOne({ _id: transfer._id }, { $set: { status: 'refunded' } }).catch(() => {});
+        return { success: false, error: 'CREDIT_FAILED' };
+    }
+
+    await Transfer.updateOne({ _id: transfer._id }, { $set: { status: 'completed' } }).catch(err =>
+        console.error(`[Transfer] ${transfer._id} moved the money but its status update failed: ${err.message}`)
+    );
+    transfer.status = 'completed';
+    return { success: true, transfer, sender: debited, receiver: credited };
+}
+
 const PLAYER_WITHDRAWAL_STATUS = { approve: 'approved', reject: 'rejected', cancel: 'cancelled' };
 
 /**
@@ -523,6 +614,9 @@ module.exports = {
     deductFrozenBalance,
     adjustBalance,
     resolvePlayerWithdrawal,
+    transferBalance,
+    TRANSFER_MIN,
+    TRANSFER_MAX,
     BONUS_WITHDRAWAL_ALLOWANCE,
     WIN_WITHDRAWABLE_PERCENT
 };

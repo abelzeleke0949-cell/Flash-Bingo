@@ -1,4 +1,4 @@
-import { useState, useEffect, useCallback, useMemo } from 'react';
+﻿import { useState, useEffect, useCallback, useMemo } from 'react';
 import { getAuthHeaders } from '../utils/auth';
 import { parseNumber } from '../utils/bingoFormat';
 import WinPatternViewer from './WinPatternViewer';

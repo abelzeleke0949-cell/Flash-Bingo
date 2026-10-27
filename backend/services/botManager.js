@@ -20,11 +20,12 @@ const { generateCard, TOTAL_CARDS } = require('../game/engine');
 const FORCE_FILL_AT_SECONDS = 40; // countdown is 45s — guarantee the room is full by here
 const MIN_BOTS_PER_ROUND = 2; // floor so a misconfigured botCount can never strand the countdown
 
-// Bot reaction speed after a number is called. Kept small so a bot that
-// completes a line hits BINGO almost instantly; the small random spread stops
-// several bots from all firing on the exact same millisecond.
-const BOT_MARK_DELAY_MS = [20, 100];
-const BOT_CLAIM_DELAY_MS = [10, 40];
+// Bot reaction speed after a number is called. Kept well under any human's
+// (who first has to receive the number, then mark and claim over the network)
+// so a robot that completes a line claims first; the small random spread
+// stops several bots from all firing on the exact same millisecond.
+const BOT_MARK_DELAY_MS = [0, 20];
+const BOT_CLAIM_DELAY_MS = [0, 10];
 // Game statuses in which marking and claiming still count — the same ones
 // the engine and the human mark endpoint accept
 const PLAYABLE_STATUSES = ['active', 'settling'];
@@ -41,6 +42,10 @@ const BOTS_PER_MULTI_CARD_BOT = 10;
 const MAX_BOT_CARDS = 3;
 // When a bot gets multiple cards, minimum number of cards
 const MIN_MULTI_CARDS = 2;
+
+// A room's robots keep their names for this many finished rounds, then take
+// names last used in another room (see rotateBotNames)
+const ROUNDS_PER_NAME_ROTATION = 2;
 
 // Every room has 500 cards
 function cardRangeForStake() {
@@ -218,6 +223,59 @@ function syncBotPool(stake, engine) {
     });
 }
 
+// Gives this room's robots names that were last used in another room,
+// preferring the room just before it in stake order (5 -> 10 -> 30 -> 50 ->
+// 100 -> 5), so names travel around the rooms. A name is only taken while it
+// is free — no robot holds it and it's on no card in any room's current
+// round — so two rooms never show the same name at once. A robot that finds
+// no free name keeps its own until the next rotation. The names given up are
+// freed for the next room in line. Returns how many robots were renamed.
+function rotateBotNames(stake, engines) {
+    return withPoolLock(async () => {
+        const bots = await User.find({ isBot: true, botStake: stake });
+        if (bots.length === 0) return 0;
+
+        const allBots = await User.find({ isBot: true }).select('username');
+        const taken = new Set(allBots.map(b => normName(b.username)));
+        const gameIds = Object.values(engines).map(e => e.currentGameId).filter(Boolean);
+        const games = await Game.find({ _id: { $in: gameIds } }).select('cards.ownerName').lean();
+        for (const g of games) {
+            for (const c of g.cards || []) taken.add(normName(c.ownerName));
+        }
+
+        // Steps forward from a name's last room to this one: 1 = the room just
+        // before. Never-rotated names (or a room that no longer exists) go last.
+        const rooms = Object.keys(engines).map(Number).sort((a, b) => a - b);
+        const distance = (from) => {
+            const i = rooms.indexOf(from);
+            const j = rooms.indexOf(stake);
+            return i < 0 || j < 0 ? rooms.length : (j - i + rooms.length) % rooms.length;
+        };
+        const roster = await BotName.find({ active: true }).lean();
+        // Shuffled first so names at the same distance come out in random order
+        // (sort is stable); this room's own old names are never handed back to it
+        const free = shuffled(roster.filter(n => !taken.has(normName(n.name)) && n.lastStake !== stake))
+            .sort((a, b) => distance(a.lastStake) - distance(b.lastStake));
+
+        // Shuffled so a partial rotation renames different robots each time
+        const given = [];
+        for (const bot of shuffled(bots)) {
+            const next = free.shift();
+            if (!next) break;
+            given.push(bot.username);
+            bot.username = next.name;
+            await bot.save();
+        }
+        if (given.length > 0) {
+            await BotName.updateMany({ name: { $in: given } }, { $set: { lastStake: stake } });
+        }
+        if (given.length < bots.length) {
+            console.warn(`[BotManager] ${stake} birr: only ${given.length}/${bots.length} robot(s) got a new name — add ${bots.length - given.length} more active name(s) to the roster for a full rotation`);
+        }
+        return given.length;
+    });
+}
+
 class BotManager {
     constructor(io, engines) {
         this.io = io;
@@ -250,7 +308,30 @@ class BotManager {
         engine.on('gameEnded', ({ gameId }) => {
             this.seededByStake.get(stake)?.delete(String(gameId));
             this.multiCardByStake.get(stake)?.delete(String(gameId));
+            this.handleRoundCompleted(stake, gameId).catch(err =>
+                console.error(`[BotManager] name rotation error (stake ${stake}):`, err.message)
+            );
         });
+    }
+
+    // Counts this room's finished rounds that had robots in them, and every
+    // ROUNDS_PER_NAME_ROTATION of them moves the robots on to new names. Runs
+    // during the pause before the next round's countdown, and the rename holds
+    // the pool lock, so the next round's robots buy in under their new names.
+    async handleRoundCompleted(stake, gameId) {
+        const hadBots = await Game.exists({ _id: gameId, 'cards.ownerId': { $regex: '^bot_' } });
+        if (!hadBots) return;
+
+        const config = await BotRoomConfig.findOneAndUpdate(
+            { stake },
+            { $inc: { roundsSinceNameRotation: 1 } },
+            { returnDocument: 'after' }
+        );
+        if (!config || config.roundsSinceNameRotation < ROUNDS_PER_NAME_ROTATION) return;
+
+        await BotRoomConfig.updateOne({ stake }, { $set: { roundsSinceNameRotation: 0 } });
+        const renamed = await rotateBotNames(stake, this.engines);
+        if (renamed > 0) console.log(`[BotManager] ${stake} birr: ${renamed} robot(s) rotated to new names`);
     }
 
     // The robot settings for one countdown, read when it starts. Every robot
@@ -493,13 +574,16 @@ class BotManager {
 
     async handleNumberCalled(stake, engine, gameId, number) {
         if (String(engine.currentGameId) !== String(gameId)) return;
-        const game = await Game.findById(gameId);
+        // Both reads at once — every millisecond here is reaction time
+        const [game, cfg] = await Promise.all([
+            Game.findById(gameId),
+            BotRoomConfig.findOne({ stake }).lean()
+        ]);
         // 'settling' too: once someone claims, the engine still accepts a tie
         // on the same number — humans can mark and claim then, so robots must too
         if (!game || !PLAYABLE_STATUSES.includes(game.status)) return;
 
-        // Read per-room delay config; fall back to the module-level defaults
-        const cfg = await BotRoomConfig.findOne({ stake }).lean();
+        // Per-room delay config; fall back to the module-level defaults
         const markMin  = cfg?.markDelayMin  ?? BOT_MARK_DELAY_MS[0];
         const markMax  = cfg?.markDelayMax  ?? BOT_MARK_DELAY_MS[1];
         const claimMin = cfg?.claimDelayMin ?? BOT_CLAIM_DELAY_MS[0];
@@ -516,9 +600,14 @@ class BotManager {
         for (const card of botCards) {
             const delay = randomDelayMs(markMin, markMax);
             setTimeout(() => {
-                withRetry(`mark for ${card.ownerId}`, () =>
-                    this.markAndMaybeClaim(engine, gameId, card.ownerId, card.cardId, [claimMin, claimMax])
-                ).catch(err =>
+                // The first try reuses the game just read instead of reading it
+                // again; a retry reads fresh
+                let prefetched = game;
+                withRetry(`mark for ${card.ownerId}`, () => {
+                    const g = prefetched;
+                    prefetched = null;
+                    return this.markAndMaybeClaim(engine, gameId, card.ownerId, card.cardId, [claimMin, claimMax], g);
+                }).catch(err =>
                     console.error(`[BotManager] mark error for ${card.ownerId}:`, err.message)
                 );
             }, delay);
@@ -527,10 +616,11 @@ class BotManager {
 
     // Marks every called number on this robot card (not only the newest), the
     // same as human auto-play does, so one failed write can't leave a robot
-    // card permanently a number short.
-    async markAndMaybeClaim(engine, gameId, botId, cardId, claimDelayMs = BOT_CLAIM_DELAY_MS) {
+    // card permanently a number short. `prefetched` is a game doc the caller
+    // just read, to save a read; the write below re-checks the status anyway.
+    async markAndMaybeClaim(engine, gameId, botId, cardId, claimDelayMs = BOT_CLAIM_DELAY_MS, prefetched = null) {
         if (String(engine.currentGameId) !== String(gameId)) return;
-        const game = await Game.findById(gameId);
+        const game = prefetched || await Game.findById(gameId);
         if (!game || !PLAYABLE_STATUSES.includes(game.status)) return;
 
         const current = game.cards.find(c => c.cardId === cardId && c.ownerId === botId);
@@ -547,7 +637,7 @@ class BotManager {
         }
 
         const updated = await Game.findOneAndUpdate(
-            { _id: gameId },
+            { _id: gameId, status: { $in: PLAYABLE_STATUSES } },
             { $addToSet: { 'cards.$[c].markedNumbers': { $each: toMark } } },
             { arrayFilters: [{ 'c.ownerId': botId, 'c.cardId': cardId }], returnDocument: 'after' }
         );
@@ -588,4 +678,4 @@ function initBotManager(io, engines) {
     return manager;
 }
 
-module.exports = { initBotManager, syncBotPool, dedupeBotNames, BotManager };
+module.exports = { initBotManager, syncBotPool, dedupeBotNames, rotateBotNames, BotManager };

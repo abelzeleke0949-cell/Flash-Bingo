@@ -18,8 +18,14 @@ const SETTLEMENT_WINDOW_MS = 1200;
 const NUMBER_CALL_INTERVAL_MS = 3500;
 const WIN_CLAIM_GRACE_MS = 1000; // extra time (3.5s call gap + 1s = 4.5s total) to press BINGO before the next number when a claim window is open
 // Full time a human gets to claim after a number is called — also how long a
-// tie stays open for a real player when a robot claimed first
+// tie stays open for anyone whose card completed when a human claimed first
 const HUMAN_CLAIM_WINDOW_MS = NUMBER_CALL_INTERVAL_MS + WIN_CLAIM_GRACE_MS;
+// When a robot claims first, the win is the robots' alone: humans can no
+// longer join it, and it pays out after this short window, just long enough
+// for other robots that completed on the same number to share it.
+const ROBOT_WIN_SETTLEMENT_MS = 300;
+
+const isBotId = (userId) => String(userId).startsWith('bot_');
 
 const round2 = (n) => Math.round(n * 100) / 100;
 
@@ -654,6 +660,9 @@ class GameEngine extends EventEmitter {
         // Valid bingo. Atomically either open the settlement window (first winner)
         // or join as an additional simultaneous winner. One win entry per user.
         const filter = { _id: gameId, status: { $in: ['active', 'settling'] }, 'winners.userId': { $ne: userId } };
+        // A human can't join a win a robot claimed first. Part of the same
+        // atomic write, so a human claim racing the robot's can't slip in.
+        if (!isBotId(userId)) filter['winners.0.userId'] = { $not: /^bot_/ };
         const update = {
             $push: {
                 winners: {
@@ -701,9 +710,12 @@ class GameEngine extends EventEmitter {
         return { success: true, message: 'BINGO!', pendingSettlement: true };
     }
 
-    // Any player whose card just completed gets the full claim window, whether
-    // human or robot. Both sides share the pot if they both claim in time.
+    // When a human claimed first, any player whose card just completed gets the
+    // full claim window, whether human or robot, and they share the pot if they
+    // both claim in time. When a robot claimed first, only other robots can
+    // join, so the round pays out almost at once.
     settlementDelayMs(game) {
+        if (isBotId(game.winners?.[0]?.userId)) return ROBOT_WIN_SETTLEMENT_MS;
         const claimed = new Set((game.winners || []).map(w => w.userId));
         const anyStillToClaim = (game.cards || []).some(c =>
             c.winWindowStartDrawCount != null &&
@@ -1014,4 +1026,4 @@ class GameEngine extends EventEmitter {
     }
 }
 
-module.exports = { GameEngine, generateCard, ensureWaitingGame, normalizeCardId, computeCommission, commissionRateFor, linesRequiredFor, maxCardsPerPlayer, scatteredCallOrder, TOTAL_CARDS, CARD_COOLDOWN_ROUNDS, REPEAT_WINS_TO_LOCK, REPEAT_WIN_WINDOW_ROUNDS };
+module.exports = { GameEngine, ROBOT_WIN_SETTLEMENT_MS, generateCard, ensureWaitingGame, normalizeCardId, computeCommission, commissionRateFor, linesRequiredFor, maxCardsPerPlayer, scatteredCallOrder, TOTAL_CARDS, CARD_COOLDOWN_ROUNDS, REPEAT_WINS_TO_LOCK, REPEAT_WIN_WINDOW_ROUNDS };
