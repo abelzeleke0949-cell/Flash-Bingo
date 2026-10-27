@@ -79,33 +79,62 @@ function firstDepositBonusFor(amount) {
  * the player's first deposit, the promotion bonus if a promotion was active
  * when the money arrived (txn.receivedAt — so a deposit an admin claims later
  * still gets the bonus it was sent under), or the bigger of the two if both
- * apply. Safe to call more than once: the bonus is recorded on the
- * transaction first, atomically, and only the call that records it pays it.
+ * apply. The promotion bonus is paid once per player per promotion
+ * (Promotion.campaign); the first-deposit bonus doesn't use that up. Safe to
+ * call more than once: the bonus is recorded on the transaction first,
+ * atomically, and only the call that records it pays it.
  * @param {object} txn - the claimed Transaction
  * @param {string} telegramId - who it was credited to
- * @returns {Promise<{bonus: number, percent: number, firstDeposit?: boolean, user?: object}>}
+ * @returns {Promise<{bonus: number, percent: number, firstDeposit?: boolean, promoAlreadyUsed?: boolean, user?: object}>}
  */
 async function applyDepositBonus(txn, telegramId) {
+    telegramId = String(telegramId);
     const promo = await getPromotion();
-    const promoBonus = isActive(promo, txn.receivedAt ? new Date(txn.receivedAt) : new Date())
+    let promoBonus = isActive(promo, txn.receivedAt ? new Date(txn.receivedAt) : new Date())
         ? bonusFor(promo, txn.amount)
         : 0;
 
     // The first deposit uses up the first-deposit offer, whichever bonus it ends up paying
     const firstDeposit = await User.findOneAndUpdate(
-        { telegramId: String(telegramId), firstDepositBonusPending: true },
+        { telegramId, firstDepositBonusPending: true },
         { $set: { firstDepositBonusPending: false } }
     );
     const firstBonus = firstDeposit ? firstDepositBonusFor(txn.amount) : 0;
-    const useFirst = firstBonus > 0 && firstBonus >= promoBonus;
+    let useFirst = firstBonus > 0 && firstBonus >= promoBonus;
+
+    // Paying the promotion bonus takes this player's one bonus for this
+    // campaign, in the same atomic write that checks it's still free
+    const campaign = promo?.campaign || 0;
+    let promoAlreadyUsed = false;
+    if (!useFirst && promoBonus > 0) {
+        const claimed = await User.findOneAndUpdate(
+            { telegramId, promoBonusCampaign: { $ne: campaign } },
+            { $set: { promoBonusCampaign: campaign } }
+        );
+        if (!claimed) {
+            promoBonus = 0;
+            promoAlreadyUsed = true;
+            useFirst = firstBonus > 0;
+        }
+    }
+    const usedPromo = !useFirst && promoBonus > 0;
+    // Gives the campaign's bonus back if it ends up not being paid
+    const releasePromo = () => usedPromo && User.updateOne(
+        { telegramId, promoBonusCampaign: campaign },
+        { $unset: { promoBonusCampaign: 1 } }
+    ).catch(() => {});
+
     const bonus = useFirst ? firstBonus : promoBonus;
-    if (bonus <= 0) return { bonus: 0, percent: 0 };
+    if (bonus <= 0) return { bonus: 0, percent: 0, promoAlreadyUsed };
 
     const recorded = await Transaction.findOneAndUpdate(
         { _id: txn._id, $or: [{ bonusAmount: { $exists: false } }, { bonusAmount: { $lte: 0 } }] },
         { $set: { bonusAmount: bonus } }
     );
-    if (!recorded) return { bonus: 0, percent: 0 };
+    if (!recorded) {
+        await releasePromo();
+        return { bonus: 0, percent: 0 };
+    }
 
     // A first-deposit bonus must be played (cards worth the bonus) before the
     // player's next withdrawal — see recordBonusPlay and walletService.freezeBalance
@@ -114,6 +143,7 @@ async function applyDepositBonus(txn, telegramId) {
         : await walletService.addBalance(telegramId, bonus);
     if (!result.success) {
         console.error(`[Promotion] Bonus ${bonus} recorded on ${txn.txnId} but crediting ${telegramId} failed: ${result.error}`);
+        await releasePromo();
         return { bonus: 0, percent: 0 };
     }
     const percent = useFirst ? FIRST_DEPOSIT_BONUS_PERCENT : promo.depositBonusPercent;
@@ -159,7 +189,9 @@ async function recordBonusPlay(gameId) {
 // The bot message a player gets when their deposit lands
 function depositNotice(amount, bonusInfo, balance) {
     const bonusLine = bonusInfo.bonus <= 0
-        ? ''
+        ? (bonusInfo.promoAlreadyUsed
+            ? `\nℹ️ የዚህን ፕሮሞሽን ቦነስ አስቀድመው ወስደዋል። ቀጣዩን ቦነስ በሚቀጥለው ፕሮሞሽን ያገኛሉ። (You already got this promotion's bonus — the next one comes with the next promotion.)`
+            : '')
         : bonusInfo.firstDeposit
             ? `\n🎁 የመጀመሪያ ክፍያ ${bonusInfo.percent}% ቦነስ: +${bonusInfo.bonus} ብር ተጨምሮልዎታል! (ለጨዋታ ብቻ የሚውል፣ ወጪ ማድረግ አይቻልም)`
             : `\n🎁 የ${bonusInfo.percent}% ቦነስ: +${bonusInfo.bonus} ብር ተጨምሮልዎታል!`;

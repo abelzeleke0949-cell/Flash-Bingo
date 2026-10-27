@@ -578,9 +578,16 @@ router.put('/promotion', async (req, res) => {
             return res.status(400).json({ error: 'The end date must be after the start date' });
         }
 
+        // Switching it on when it isn't running (off, or past its end date)
+        // starts a new promotion, so every player can get its bonus once.
+        // Editing a running promotion keeps the same one.
+        const update = { $set: { enabled: !!enabled, bannerText: text, bannerStyle: style, depositBonusPercent: percent, maxBonusPerDeposit: maxBonus, startsAt: start, endsAt: end } };
+        const startsNew = !!enabled && !promotionService.isActive(await promotionService.getPromotion());
+        if (startsNew) update.$inc = { campaign: 1 };
+
         const promo = await Promotion.findOneAndUpdate(
             { key: 'current' },
-            { $set: { enabled: !!enabled, bannerText: text, bannerStyle: style, depositBonusPercent: percent, maxBonusPerDeposit: maxBonus, startsAt: start, endsAt: end } },
+            update,
             { upsert: true, returnDocument: 'after', setDefaultsOnInsert: true }
         ).lean();
         promotionService.clearCache();

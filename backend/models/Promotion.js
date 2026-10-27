@@ -21,7 +21,11 @@ const promotionSchema = new mongoose.Schema({
     maxBonusPerDeposit: { type: Number, default: 0 },
     // Optional window; null = no limit on that side
     startsAt: { type: Date, default: null },
-    endsAt: { type: Date, default: null }
+    endsAt: { type: Date, default: null },
+    // Goes up by one each time the admin switches the promotion on after it
+    // wasn't running (switched off, or its end date had passed). Each player
+    // gets the deposit bonus once per campaign — see User.promoBonusCampaign.
+    campaign: { type: Number, default: 0 }
 }, { timestamps: true });
 
 module.exports = mongoose.model('Promotion', promotionSchema);

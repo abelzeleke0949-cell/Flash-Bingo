@@ -28,6 +28,9 @@ const userSchema = new mongoose.Schema({
     // to the first-deposit bonus when it's paid, counted down by the cards
     // they play (promotionService.recordBonusPlay).
     bonusPlayRemaining: { type: Number, default: 0 },
+    // Promotion.campaign of the last promotion whose deposit bonus this player
+    // got — one bonus per promotion; the next one comes with the next campaign
+    promoBonusCampaign: { type: Number },
     // Telegram ID of the inviter. Set only when the user is first created
     // (main bot /start payload), never overwritten afterwards.
     referredBy: { type: String },

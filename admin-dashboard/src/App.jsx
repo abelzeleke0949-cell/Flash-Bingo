@@ -1650,9 +1650,12 @@ export default function App() {
               </span>
             </h2>
             <p style={{ color: 'var(--text-secondary)', marginBottom: '24px' }}>
-              While the promotion is running, players see the banner at the top of the mini app, and every deposit
+              While the promotion is running, players see the banner on the stake selection screen, and a deposit
               (Telebirr/CBE auto-deposits and deposits you claim for a player) gets the bonus added on top as
-              <strong> real, withdrawable money</strong>. Leave the dates empty to run it until you switch it off.
+              <strong> real, withdrawable money</strong>. Each player gets the bonus <strong>once per promotion</strong>:
+              their later deposits get no bonus until a new promotion. Switching the promotion on after it was off
+              (or after its end date passed) starts a new one; editing a running promotion doesn't.
+              Leave the dates empty to run it until you switch it off.
             </p>
             <form onSubmit={handleSavePromotion} style={{ display: 'flex', flexDirection: 'column', gap: '18px' }}>
               <label style={{ display: 'flex', alignItems: 'center', gap: '10px', fontWeight: 600 }}>

@@ -20,12 +20,19 @@ beforeEach(() => {
     credited = [];
     users = new Map(); // telegramId -> { firstDepositBonusPending }
     Promotion.findOne = () => lean(promo);
-    // Atomic "use up the first-deposit offer only if it's still pending"
+    // Atomic "use up the first-deposit offer only if it's still pending" and
+    // "take this campaign's bonus only if it isn't taken yet"
     User.findOneAndUpdate = async (filter, update) => {
+        if (!users.has(filter.telegramId)) users.set(filter.telegramId, {});
         const u = users.get(filter.telegramId);
-        if (!u || u.firstDepositBonusPending !== filter.firstDepositBonusPending) return null;
+        if ('firstDepositBonusPending' in filter && u.firstDepositBonusPending !== filter.firstDepositBonusPending) return null;
+        if (filter.promoBonusCampaign && u.promoBonusCampaign === filter.promoBonusCampaign.$ne) return null;
         Object.assign(u, update.$set);
         return u;
+    };
+    User.updateOne = async (filter, update) => {
+        const u = users.get(filter.telegramId);
+        if (u && u.promoBonusCampaign === filter.promoBonusCampaign && update.$unset) delete u.promoBonusCampaign;
     };
     walletService.addBonusBalance = async (telegramId, amount, playRequired) => {
         // The player must play cards worth the whole bonus before withdrawing
@@ -100,6 +107,48 @@ test('a deposit made during the promotion keeps its bonus when claimed after it 
     const t = deposit('e', 100, new Date(Date.now() - 2 * DAY)); // money arrived while it ran
     const info = await promotionService.applyDepositBonus(t, 'p1');
     assert.equal(info.bonus, 20);
+});
+
+// ---------- one bonus per promotion ----------
+test('a second deposit in the same promotion gets no bonus, and is told why', async () => {
+    promo.campaign = 3;
+    const first = await promotionService.applyDepositBonus(deposit('c1', 100), 'p1');
+    assert.equal(first.bonus, 20);
+    const second = await promotionService.applyDepositBonus(deposit('c2', 300), 'p1');
+    assert.equal(second.bonus, 0);
+    assert.equal(second.promoAlreadyUsed, true);
+    assert.deepEqual(credited, [{ telegramId: 'p1', amount: 20 }]);
+    assert.match(promotionService.depositNotice(300, second, 420), /አስቀድመው ወስደዋል/);
+    // Other players still get theirs
+    assert.equal((await promotionService.applyDepositBonus(deposit('c3', 100), 'p2')).bonus, 20);
+});
+
+test('the next promotion gives the bonus again', async () => {
+    promo.campaign = 3;
+    await promotionService.applyDepositBonus(deposit('n1', 100), 'p1');
+    promo.campaign = 4; // switched off and on again
+    assert.equal((await promotionService.applyDepositBonus(deposit('n2', 100), 'p1')).bonus, 20);
+    assert.equal(credited.length, 2);
+});
+
+test('a bonus that could not be paid does not use up the promotion', async () => {
+    walletService.addBalance = async () => ({ success: false, error: 'db down' });
+    assert.equal((await promotionService.applyDepositBonus(deposit('r1', 100), 'p1')).bonus, 0);
+    walletService.addBalance = async (telegramId, amount) => {
+        credited.push({ telegramId, amount });
+        return { success: true, user: { telegramId, balance: 1000 + amount } };
+    };
+    assert.equal((await promotionService.applyDepositBonus(deposit('r2', 100), 'p1')).bonus, 20);
+});
+
+test('a first-deposit bonus does not use up the promotion bonus', async () => {
+    users.set('n9', { firstDepositBonusPending: true });
+    const first = await promotionService.applyDepositBonus(deposit('w1', 100), 'n9');
+    assert.equal(first.firstDeposit, true);   // 30 first-deposit beats the 20% promotion
+    const later = await promotionService.applyDepositBonus(deposit('w2', 100), 'n9');
+    assert.equal(later.bonus, 20);             // still gets the promotion bonus once
+    const third = await promotionService.applyDepositBonus(deposit('w3', 100), 'n9');
+    assert.equal(third.bonus, 0);
 });
 
 // ---------- first-deposit bonus ----------
