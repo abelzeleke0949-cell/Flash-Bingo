@@ -547,7 +547,11 @@ router.get('/promotion', async (req, res) => {
 
 router.put('/promotion', async (req, res) => {
     try {
-        const { enabled, bannerText, depositBonusPercent, maxBonusPerDeposit, startsAt, endsAt } = req.body;
+        const { enabled, bannerText, bannerStyle, depositBonusPercent, maxBonusPerDeposit, startsAt, endsAt } = req.body;
+        const style = bannerStyle || 'gold';
+        if (!Promotion.BANNER_STYLES.includes(style)) {
+            return res.status(400).json({ error: 'Unknown banner style' });
+        }
 
         const percent = Number(depositBonusPercent) || 0;
         if (percent < 0 || percent > 100) {
@@ -575,7 +579,7 @@ router.put('/promotion', async (req, res) => {
 
         const promo = await Promotion.findOneAndUpdate(
             { key: 'current' },
-            { $set: { enabled: !!enabled, bannerText: text, depositBonusPercent: percent, maxBonusPerDeposit: maxBonus, startsAt: start, endsAt: end } },
+            { $set: { enabled: !!enabled, bannerText: text, bannerStyle: style, depositBonusPercent: percent, maxBonusPerDeposit: maxBonus, startsAt: start, endsAt: end } },
             { upsert: true, returnDocument: 'after', setDefaultsOnInsert: true }
         ).lean();
         promotionService.clearCache();

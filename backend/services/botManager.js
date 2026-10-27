@@ -46,6 +46,9 @@ const MIN_MULTI_CARDS = 2;
 // A room's robots keep their names for this many finished rounds, then take
 // names last used in another room (see rotateBotNames)
 const ROUNDS_PER_NAME_ROTATION = 2;
+// ...but only while at least this many real players hold cards across all
+// rooms' current rounds. With fewer, the robots keep their names in their room.
+const MIN_REAL_PLAYERS_FOR_ROTATION = 5;
 
 // Every room has 500 cards
 function cardRangeForStake() {
@@ -315,7 +318,9 @@ class BotManager {
     }
 
     // Counts this room's finished rounds that had robots in them, and every
-    // ROUNDS_PER_NAME_ROTATION of them moves the robots on to new names. Runs
+    // ROUNDS_PER_NAME_ROTATION of them moves the robots on to new names. With
+    // fewer than MIN_REAL_PLAYERS_FOR_ROTATION real players in all rooms the
+    // rotation waits, and is checked again after each following round. Runs
     // during the pause before the next round's countdown, and the rename holds
     // the pool lock, so the next round's robots buy in under their new names.
     async handleRoundCompleted(stake, gameId) {
@@ -329,9 +334,22 @@ class BotManager {
         );
         if (!config || config.roundsSinceNameRotation < ROUNDS_PER_NAME_ROTATION) return;
 
+        const realPlayers = await this.countRealPlayers();
+        if (realPlayers < MIN_REAL_PLAYERS_FOR_ROTATION) return; // counter stays due
+
         await BotRoomConfig.updateOne({ stake }, { $set: { roundsSinceNameRotation: 0 } });
         const renamed = await rotateBotNames(stake, this.engines);
         if (renamed > 0) console.log(`[BotManager] ${stake} birr: ${renamed} robot(s) rotated to new names`);
+    }
+
+    // Distinct real (non-robot) players holding a card in any room's current
+    // round. A room that just finished still points at its finished round
+    // here, so the players who just played it count too.
+    async countRealPlayers() {
+        const gameIds = Object.values(this.engines).map(e => e.currentGameId).filter(Boolean);
+        if (gameIds.length === 0) return 0;
+        const owners = await Game.distinct('cards.ownerId', { _id: { $in: gameIds } });
+        return owners.filter(id => !String(id).startsWith('bot_')).length;
     }
 
     // The robot settings for one countdown, read when it starts. Every robot

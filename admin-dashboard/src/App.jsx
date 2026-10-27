@@ -1,6 +1,9 @@
 import React, { useState, useEffect, useRef } from 'react';
 import { io } from 'socket.io-client';
 import './App.css';
+// The mini app's banner, so the Promotions tab previews exactly what players
+// see (vite.config.js lets the dev server read from ../frontend)
+import PromoBanner, { PROMO_STYLES } from '../../frontend/src/components/PromoBanner.jsx';
 
 const API_BASE = import.meta.env.VITE_API_URL || '/api/admin';
 
@@ -356,6 +359,7 @@ export default function App() {
         setPromoDraft({
           enabled: !!p.enabled,
           bannerText: p.bannerText || '',
+          bannerStyle: p.bannerStyle || 'gold',
           depositBonusPercent: p.depositBonusPercent ?? 0,
           maxBonusPerDeposit: p.maxBonusPerDeposit ?? 0,
           startsAt: toLocalInput(p.startsAt),
@@ -1671,6 +1675,39 @@ export default function App() {
                   onChange={(e) => handlePromoChange('bannerText', e.target.value)}
                 />
               </label>
+
+              <div style={{ display: 'flex', flexDirection: 'column', gap: '8px' }}>
+                Banner style
+                <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap' }}>
+                  {PROMO_STYLES.map(s => (
+                    <button
+                      key={s.id}
+                      type="button"
+                      className={promoDraft.bannerStyle === s.id ? 'btn-primary' : 'btn-ghost'}
+                      style={{ padding: '8px 14px' }}
+                      aria-pressed={promoDraft.bannerStyle === s.id}
+                      onClick={() => handlePromoChange('bannerStyle', s.id)}
+                    >
+                      {s.label}
+                    </button>
+                  ))}
+                </div>
+                {/* The mini app's own banner component, at phone width */}
+                <div style={{ maxWidth: '400px', marginTop: '6px' }}>
+                  <div style={{ color: 'var(--text-secondary)', fontSize: '0.85rem', marginBottom: '6px' }}>
+                    Preview — what players see in the mini app:
+                  </div>
+                  <PromoBanner
+                    promotion={{
+                      bannerText: promoDraft.bannerText || 'ዛሬ ብቻ! በሚያስገቡት ገንዘብ ላይ ቦነስ ያግኙ!',
+                      bannerStyle: promoDraft.bannerStyle,
+                      depositBonusPercent: promoDraft.depositBonusPercent,
+                      maxBonusPerDeposit: promoDraft.maxBonusPerDeposit,
+                      endsAt: promoDraft.endsAt ? new Date(promoDraft.endsAt).toISOString() : null
+                    }}
+                  />
+                </div>
+              </div>
 
               <div style={{ display: 'flex', gap: '16px', flexWrap: 'wrap' }}>
                 <label style={{ display: 'flex', flexDirection: 'column', gap: '6px' }}>

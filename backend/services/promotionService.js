@@ -52,6 +52,7 @@ async function getActivePromotion() {
     if (!isActive(cached)) return null;
     return {
         bannerText: cached.bannerText,
+        bannerStyle: cached.bannerStyle || 'gold',
         depositBonusPercent: cached.depositBonusPercent,
         maxBonusPerDeposit: cached.maxBonusPerDeposit,
         endsAt: cached.endsAt

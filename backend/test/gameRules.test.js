@@ -533,6 +533,7 @@ test('robot names rotate after every 2 finished rounds that had robots', async (
     // An empty room ends the rename straight away; the call itself shows it ran
     User.find = () => { rotations++; return query([]); };
     const manager = new BotManager({}, {});
+    manager.countRealPlayers = async () => 5;
 
     await manager.handleRoundCompleted(10, 'g1');
     assert.equal(rotations, 0);
@@ -545,6 +546,42 @@ test('robot names rotate after every 2 finished rounds that had robots', async (
     assert.equal(rounds, 0);
     await manager.handleRoundCompleted(10, 'g4');
     assert.equal(rotations, 1);
+});
+
+test('with fewer than 5 real players in all rooms, robots keep their names until there are 5', async () => {
+    const User = require('../models/User');
+    let rounds = 0;
+    let rotations = 0;
+    Game.exists = async () => true;
+    BotRoomConfig.findOneAndUpdate = async (_f, upd) => { rounds += upd.$inc.roundsSinceNameRotation; return { roundsSinceNameRotation: rounds }; };
+    BotRoomConfig.updateOne = async (_f, upd) => { rounds = upd.$set.roundsSinceNameRotation; };
+    User.find = () => { rotations++; return query([]); };
+    const manager = new BotManager({}, {});
+    let players = 4;
+    manager.countRealPlayers = async () => players;
+
+    await manager.handleRoundCompleted(10, 'g1');
+    await manager.handleRoundCompleted(10, 'g2');   // rotation due, but only 4 real players
+    await manager.handleRoundCompleted(10, 'g3');
+    assert.equal(rotations, 0);
+    players = 5;
+    await manager.handleRoundCompleted(10, 'g4');   // still due — rotates as soon as there are 5
+    assert.equal(rotations, 1);
+    assert.equal(rounds, 0);
+});
+
+test('real players are counted once across all rooms, robots left out', async () => {
+    const engines = { 5: bareEngine(5), 10: bareEngine(10), 30: bareEngine(30) };
+    engines[5].currentGameId = 'g5';
+    engines[10].currentGameId = 'g10';
+    engines[30].currentGameId = null;   // between rounds
+    let asked;
+    // distinct() already returns each owner once, even when they play in two rooms
+    Game.distinct = async (_field, filter) => { asked = filter._id.$in; return ['p1', 'p2', 'bot_a', 'p3', 'bot_b']; };
+    const manager = Object.create(BotManager.prototype);
+    manager.engines = engines;
+    assert.equal(await manager.countRealPlayers(), 3);
+    assert.deepEqual(asked, ['g5', 'g10']);
 });
 
 // ---------- house cut ----------

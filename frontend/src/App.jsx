@@ -5,6 +5,7 @@ import CardSelection from './components/CardSelection';
 import RoomSelection from './components/RoomSelection';
 import HelpChat from './components/HelpChat';
 import WinnerCard from './components/WinnerCard';
+import PromoBanner from './components/PromoBanner';
 import { getAuthHeaders } from './utils/auth';
 import { speakNumber, preloadNumberSounds } from './utils/amharicNumbers';
 import { hasBingo } from './utils/bingoWin';
@@ -589,12 +590,7 @@ function App() {
         </div>
       </div>
 
-      {promotion && (
-        <div className="promo-banner" role="status">
-          <span className="promo-banner-icon" aria-hidden="true">🎁</span>
-          <span className="promo-banner-text">{promotion.bannerText}</span>
-        </div>
-      )}
+      <PromoBanner promotion={promotion} />
 
       {view === 'roomSelection' && (
         <RoomSelection onSelectRoom={handleSelectRoom} roomStatuses={roomStatuses} />
