@@ -83,6 +83,8 @@ bot.hears(/^\/start|Start 🚀/i, async (ctx) => {
     if (ctx.message.text === 'Start 🚀') ctx.message.text = '/start';
     const telegramId = ctx.from.id.toString();
     const username = ctx.from.username || ctx.from.first_name || "Unknown";
+    // Unblocking the bot sends /start — they can receive broadcasts again
+    User.updateOne({ telegramId, botBlocked: true }, { $unset: { botBlocked: 1 } }).catch(() => {});
     let existingUser = await User.findOne({ telegramId });
 
     // Invite link payload = the inviter's telegramId. Only a brand-new user

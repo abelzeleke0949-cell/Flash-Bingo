@@ -38,6 +38,9 @@ const userSchema = new mongoose.Schema({
     isAgent: { type: Boolean, default: false },
     agentBalance: { type: Number, default: 0 },
     rewardsClaimedCount: { type: Number, default: 0 },
+    // Set when a broadcast found the player unreachable (they blocked the bot
+    // or deleted their account), so later broadcasts skip them. Cleared on /start.
+    botBlocked: { type: Boolean },
     registeredAt: { type: Date, default: Date.now },
     // Robot player flag. Bots are ordinary User docs (synthetic telegramId,
     // real balance flowing through the same walletService functions as

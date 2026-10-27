@@ -13,6 +13,7 @@ const { syncBotPool } = require('../services/botManager');
 const bot = require('../bot/index');
 const walletService = require('../services/walletService');
 const promotionService = require('../services/promotionService');
+const broadcastService = require('../services/broadcastService');
 const Promotion = require('../models/Promotion');
 const agentService = require('../services/agentService');
 const { notifyAgent } = require('../bot/agentBot');
@@ -809,7 +810,7 @@ router.get('/profit-report', async (req, res) => {
 });
 
 // ============================================
-// BROADCAST - Async batched processing
+// BROADCAST - sent in the background, see services/broadcastService.js
 // ============================================
 router.post('/broadcast', async (req, res) => {
     try {
@@ -818,12 +819,13 @@ router.post('/broadcast', async (req, res) => {
             return res.status(400).json({ error: 'Message text cannot be empty' });
         }
 
-        const users = await User.find({ telegramId: { $exists: true, $ne: null } }, 'telegramId username phoneNumber');
+        const users = await broadcastService.broadcastRecipients();
+        const minutes = Math.ceil(users.length * broadcastService.SEND_INTERVAL_MS / 60000);
 
         // Respond immediately - process in background
         res.json({
             success: true,
-            message: `Broadcast started for ${users.length} users`,
+            message: `Broadcast started for ${users.length} users — recent players first, about ${minutes} min for everyone`,
             totalTargeted: users.length
         });
 
@@ -835,34 +837,17 @@ router.post('/broadcast', async (req, res) => {
             Markup.button.webApp('🎮 Light Bingo ይጫወቱ', webAppUrl)
         ]);
 
-        // Process in background with rate limiting (25 messages/second)
-        const BATCH_SIZE = 25;
-        const BATCH_DELAY = 1000; // 1 second between batches
+        const startedAt = Date.now();
+        const stats = await broadcastService.sendBroadcast(bot.telegram, users, (user) => {
+            const name = user.username || user.phoneNumber || `Player-${String(user.telegramId).slice(-4)}`;
+            return `👋 ሰላም ${name}፣\n\n${message}`;
+        }, playKeyboard);
 
-        let successCount = 0;
-        let failCount = 0;
-
-        for (let i = 0; i < users.length; i += BATCH_SIZE) {
-            const batch = users.slice(i, i + BATCH_SIZE);
-
-            await Promise.allSettled(batch.map(user => {
-                const name = user.username || user.phoneNumber || `Player-${String(user.telegramId).slice(-4)}`;
-                const personalized = `👋 ሰላም ${name}፣\n\n${message}`;
-                return bot.telegram.sendMessage(user.telegramId, personalized, playKeyboard)
-                    .then(() => { successCount++; })
-                    .catch(() => { failCount++; });
-            }));
-
-            // Wait between batches to respect Telegram rate limits
-            if (i + BATCH_SIZE < users.length) {
-                await new Promise(resolve => setTimeout(resolve, BATCH_DELAY));
-            }
-        }
-
-        console.log(`📢 Broadcast complete: ${successCount} sent, ${failCount} failed`);
-        
+        console.log(`📢 Broadcast complete in ${Math.round((Date.now() - startedAt) / 1000)}s: ${stats.sent} sent, ${stats.blocked} unreachable (bot blocked — skipped from now on), ${stats.failed} failed`);
     } catch (err) {
-        res.status(500).json({ error: err.message });
+        // The response has usually gone out already; only answer if it hasn't
+        console.error('[Broadcast] error:', err.message);
+        if (!res.headersSent) res.status(500).json({ error: err.message });
     }
 });
 
