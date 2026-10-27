@@ -590,7 +590,8 @@ function App() {
         </div>
       </div>
 
-      <PromoBanner promotion={promotion} />
+      {/* Promotion only on the stake selection screen, never over card selection or play */}
+      {view === 'roomSelection' && <PromoBanner promotion={promotion} />}
 
       {view === 'roomSelection' && (
         <RoomSelection onSelectRoom={handleSelectRoom} roomStatuses={roomStatuses} />
