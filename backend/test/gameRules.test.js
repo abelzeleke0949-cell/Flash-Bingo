@@ -279,8 +279,7 @@ test('a robot stops once the round is finished', async () => {
 });
 
 // ---------- robot claimed first ----------
-// A settling game whose first winner is `firstWinner`; the stubbed write
-// applies the "first winner isn't a robot" guard the way MongoDB would.
+// A settling game whose first winner is `firstWinner`
 function claimSetup(firstWinner) {
     const engine = bareEngine();
     engine.state = 'SETTLING';
@@ -294,29 +293,33 @@ function claimSetup(firstWinner) {
                 { cardId: '8', ownerId: 'bot_b', numbers: ['B1'], markedNumbers: ['B1'] }]
     };
     Game.findById = async () => game;
-    Game.findOneAndUpdate = async (filter, update) => {
-        const guard = filter['winners.0.userId'];
-        if (guard && guard.$not.test(game.winners[0]?.userId || '')) return null;
+    Game.findOneAndUpdate = async (_filter, update) => {
         game.winners.push(update.$push.winners);
         return game;
     };
     return { engine, game };
 }
 
-test('a human cannot join a win a robot claimed first', async () => {
+test('a human can share a win a robot claimed first', async () => {
     const { engine, game } = claimSetup('bot_a');
     const result = await engine.claimBingoCorrect('g1', '7', 'human');
-    assert.equal(result.success, false);
-    assert.equal(game.winners.length, 1);
+    assert.equal(result.success, true);
+    assert.equal(game.winners.length, 2);
+    clearTimeout(engine.settleTimer);
 });
 
-test('another robot can still share a win a robot claimed first, and it pays out quickly', async () => {
-    const { ROBOT_WIN_SETTLEMENT_MS } = require('../game/engine');
+test('a robot win stays open the full claim window for a human whose card completed on the same number', () => {
+    const { engine, game } = claimSetup('bot_a');
+    game.cards[0].winWindowStartDrawCount = 1; // the human's card completed on B1
+    engine.lastCallAt = Date.now();
+    assert.ok(engine.settlementDelayMs(game) > 4000);
+});
+
+test('another robot can still share a win a robot claimed first', async () => {
     const { engine, game } = claimSetup('bot_a');
     const result = await engine.claimBingoCorrect('g1', '8', 'bot_b');
     assert.equal(result.success, true);
     assert.equal(game.winners.length, 2);
-    assert.equal(engine.settlementDelayMs(game), ROBOT_WIN_SETTLEMENT_MS);
     clearTimeout(engine.settleTimer);
 });
 
