@@ -288,6 +288,13 @@ class BotManager {
         // Kept per game, not per countdown, so a restart tops the set up instead
         // of drawing a fresh one over quota.
         this.multiCardByStake = new Map();
+        // stake -> Map<cardId, { gameId, timer, buy }>: the robot waiting to
+        // buy each cooldown card this round (see holdLockedCards)
+        this.lockHoldersByStake = new Map();
+        // When a cooldown card's robot buys it — a random moment in the
+        // countdown, like every other robot, so the card doesn't vanish the
+        // instant the round opens
+        this.lockedCardDelayMs = () => randomDelayMs(2000, (FORCE_FILL_AT_SECONDS - 2) * 1000);
         for (const stakeKey of Object.keys(engines)) {
             const stake = Number(stakeKey);
             this.seededByStake.set(stake, new Map());
@@ -307,7 +314,13 @@ class BotManager {
                 console.error(`[BotManager] numberCalled error (stake ${stake}):`, err.message)
             );
         });
+        engine.on('lockedCardWanted', ({ gameId, cardId }) => {
+            this.buyLockedCardNow(stake, gameId, cardId).catch(err =>
+                console.error(`[BotManager] cooldown card ${cardId} buy error (stake ${stake}):`, err.message)
+            );
+        });
         engine.on('gameEnded', ({ gameId }) => {
+            this.clearLockHolders(stake);
             this.seededByStake.get(stake)?.delete(String(gameId));
             this.multiCardByStake.get(stake)?.delete(String(gameId));
             this.handleRoundCompleted(stake, gameId).catch(err =>
@@ -366,12 +379,9 @@ class BotManager {
     async handleCountdownStarted(stake, engine, gameId) {
         const config = await this.countdownConfig(stake);
         if (!config || !config.enabled || config.botCount <= 0) {
-            // No robots this round, so none can hold recent winning cards:
-            // the cooldown doesn't apply and those cards are free to pick.
-            if (engine.lockedCards.size > 0) {
-                engine.lockedCards.clear();
-                engine.io.to(`room-${stake}`).emit('gameState', await engine.getGameState());
-            }
+            // No robots this round, so nobody holds the cooldown cards — they
+            // just stay unavailable. (Freeing them here let a card that had
+            // just won be picked and win again.)
             return;
         }
 
@@ -555,38 +565,68 @@ class BotManager {
     // one of this round's robots buys and plays it — a real purchase with a
     // real stake in the pot, and the robot can win or lose with it like any
     // other card. Each robot used here is taken out of `candidates`, so the
-    // room's robot count doesn't change. If the robot can't buy it, the card
-    // is unlocked for this round instead, so a card never shows as taken
-    // without someone holding it. Returns the candidates left for the
-    // normal staggered buy-in.
+    // room's robot count doesn't change.
+    //
+    // Players must not be able to tell a card is locked, so the robot buys it
+    // at a random moment in the countdown like any other robot — until then
+    // the card looks free. If a player tries it first, the robot buys it on
+    // the spot (buyLockedCardNow) and the player just sees someone beat them
+    // to it. If no robot can hold it, it still never becomes pickable: it
+    // shows as taken only once someone tries it. Returns the candidates left
+    // for the normal staggered buy-in.
     async holdLockedCards(stake, engine, gameId, config, seededSet, candidates) {
         const remaining = [...candidates];
         if (engine.lockedCards.size === 0) return remaining;
 
         const game = await Game.findById(gameId).select('cards.cardId').lean();
         const inGame = new Set((game?.cards || []).map(c => c.cardId));
-        let unlocked = false;
+        if (!this.lockHoldersByStake.has(stake)) this.lockHoldersByStake.set(stake, new Map());
+        const holders = this.lockHoldersByStake.get(stake);
 
         for (const cardId of [...engine.lockedCards]) {
             if (inGame.has(cardId)) continue; // already held (countdown restarted)
-            const bot = remaining[0];
-            const held = bot
-                ? await this.buyCardsForBot(stake, engine, gameId, bot.telegramId, config, seededSet, false, [cardId])
+            const pending = holders.get(cardId);
+            if (pending && pending.gameId === String(gameId)) continue; // robot already waiting for it
+            const bot = remaining.shift();
+            if (!bot) break; // no robot left — the rest stay locked, unheld
+
+            const holder = { gameId: String(gameId), timer: null, done: false };
+            holder.buy = async () => {
+                if (holder.done) return false;
+                holder.done = true;
+                clearTimeout(holder.timer);
+                if (holders.get(cardId) === holder) holders.delete(cardId);
+                const held = await this.buyCardsForBot(stake, engine, gameId, bot.telegramId, config, seededSet, false, [cardId])
                     .catch(err => {
                         console.error(`[BotManager] cooldown card ${cardId} buy failed for ${bot.telegramId}:`, err.message);
                         return false;
-                    })
-                : false;
-            if (held) {
-                remaining.shift();
-            } else {
-                engine.lockedCards.delete(cardId);
-                unlocked = true;
-            }
+                    });
+                // Couldn't buy it: still keep it out of players' hands
+                if (!held) await engine.revealLockedCard(cardId);
+                return held;
+            };
+            holder.timer = setTimeout(() => { holder.buy(); }, this.lockedCardDelayMs());
+            holders.set(cardId, holder);
         }
 
-        if (unlocked) engine.io.to(`room-${stake}`).emit('gameState', await engine.getGameState());
         return remaining;
+    }
+
+    // A player tried a locked card: its robot buys it right now
+    async buyLockedCardNow(stake, gameId, cardId) {
+        const holder = this.lockHoldersByStake.get(stake)?.get(cardId);
+        if (!holder || holder.gameId !== String(gameId)) return false;
+        return holder.buy();
+    }
+
+    clearLockHolders(stake) {
+        const holders = this.lockHoldersByStake.get(stake);
+        if (!holders) return;
+        for (const holder of holders.values()) {
+            holder.done = true;
+            clearTimeout(holder.timer);
+        }
+        holders.clear();
     }
 
     async handleNumberCalled(stake, engine, gameId, number) {
@@ -600,9 +640,11 @@ class BotManager {
         // on the same number — humans can mark and claim then, so robots must too
         if (!game || !PLAYABLE_STATUSES.includes(game.status)) return;
 
-        // Per-room delay config; fall back to the module-level default
-        const markMin  = cfg?.markDelayMin  ?? BOT_MARK_DELAY_MS[0];
-        const markMax  = cfg?.markDelayMax  ?? BOT_MARK_DELAY_MS[1];
+        // Per-room delay config, but never slower than BOT_MARK_DELAY_MS:
+        // robots must mark and claim faster than any human in every room,
+        // whatever was saved from the dashboard
+        const markMax = Math.min(cfg?.markDelayMax ?? BOT_MARK_DELAY_MS[1], BOT_MARK_DELAY_MS[1]);
+        const markMin = Math.min(cfg?.markDelayMin ?? BOT_MARK_DELAY_MS[0], markMax);
 
         // Any robot card with a called number not yet marked — normally just
         // the new number, but this also picks up a mark that failed earlier

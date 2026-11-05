@@ -873,10 +873,10 @@ router.get('/bot-config', async (req, res) => {
                 enabled:      c ? c.enabled      : false,
                 botCount:     c ? c.botCount      : 0,
                 topUpAmount:  c ? c.topUpAmount   : 1000,
-                markDelayMin:  c?.markDelayMin  ?? 20,
-                markDelayMax:  c?.markDelayMax  ?? 100,
-                claimDelayMin: c?.claimDelayMin ?? 10,
-                claimDelayMax: c?.claimDelayMax ?? 40,
+                markDelayMin:  c?.markDelayMin  ?? 0,
+                markDelayMax:  c?.markDelayMax  ?? 20,
+                claimDelayMin: c?.claimDelayMin ?? 0,
+                claimDelayMax: c?.claimDelayMax ?? 10,
             };
         });
         res.json({ configs });

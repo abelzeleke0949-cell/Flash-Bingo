@@ -199,7 +199,9 @@ const TOTAL_CARDS = 500;
 // CARD_COOLDOWN_ROUNDS rounds. Players can't pick it — a robot holds and
 // plays it instead (see BotManager.holdLockedCards), so it looks and pays
 // like any taken card. When the lock ends its win history starts fresh.
-const REPEAT_WINS_TO_LOCK = 2;
+// 1 = a card is locked right after any win, so the same card number can't
+// win back-to-back (with 2, a card could win twice before the lock started).
+const REPEAT_WINS_TO_LOCK = 1;
 const REPEAT_WIN_WINDOW_ROUNDS = 20;
 const CARD_COOLDOWN_ROUNDS = 5;
 
@@ -246,6 +248,10 @@ class GameEngine extends EventEmitter {
         // card numbers still locked for it, loaded at the start of each round
         this.round = 0;
         this.lockedCards = new Set();
+        // Locked cards players are allowed to see as taken. A locked card looks
+        // free (so nobody can tell it's locked) until its robot buys it or a
+        // player tries to take it — see revealLockedCard.
+        this.revealedLocks = new Set();
         this.creditedUsers = new Set(); // winner userIds already credited this game
         // Prize pool from the last getGameState() call, cached so the all-rooms
         // snapshot in index.js can read it synchronously without a DB hit.
@@ -284,6 +290,7 @@ class GameEngine extends EventEmitter {
             const locks = await CardLock.find({ stake: this.stake, unlockRound: { $gt: this.round } })
                 .select('cardId').lean();
             this.lockedCards = new Set(locks.map(l => l.cardId));
+            this.revealedLocks = new Set();
         } catch (err) {
             console.error(`[CardLock] Failed to load locks for room ${this.stake}:`, err.message);
         }
@@ -932,7 +939,11 @@ class GameEngine extends EventEmitter {
     async reserveCard(rawCardId, userId) {
         if (this.state !== 'COUNTDOWN') return false;
         const cardId = normalizeCardId(rawCardId);
-        if (!cardId || this.lockedCards.has(cardId)) return false;
+        if (!cardId) return false;
+        if (this.lockedCards.has(cardId)) {
+            await this.revealLockedCard(cardId);
+            return false;
+        }
         if (this.softLocks.has(cardId)) {
             const existing = this.softLocks.get(cardId);
             if (existing.userId !== userId) return false;
@@ -950,6 +961,17 @@ class GameEngine extends EventEmitter {
         this.softLocks.set(cardId, { userId, timeout: null });
         this.io.to(`room-${this.stake}`).emit('gameState', await this.getGameState());
         return true;
+    }
+
+    // A player tried to take a locked card. To them it must look like someone
+    // else just got it first: its robot (if any) buys it right now
+    // (BotManager listens for 'lockedCardWanted'), and the card shows as
+    // taken from here on, the same as any card another player bought.
+    async revealLockedCard(cardId) {
+        if (!this.lockedCards.has(cardId) || this.revealedLocks.has(cardId)) return;
+        this.revealedLocks.add(cardId);
+        this.emit('lockedCardWanted', { gameId: this.currentGameId, cardId });
+        this.io.to(`room-${this.stake}`).emit('gameState', await this.getGameState());
     }
 
     async releaseCard(rawCardId, userId) {
@@ -985,9 +1007,9 @@ class GameEngine extends EventEmitter {
         const uniquePlayers = game.cards ? new Set(game.cards.map(c => c.ownerId)).size : 0;
         const hardTakenCards = game.cards ? game.cards.map(c => parseInt(c.cardId)) : [];
         const softTakenCards = Array.from(this.softLocks.keys()).map(c => parseInt(c));
-        // Cooldown cards show as taken like any other: a robot buys each one
-        // at the start of the countdown (botManager.holdLockedCards), and any
-        // it can't buy is unlocked again before this is next sent.
+        // Cooldown cards show as taken (red) from the start of the countdown,
+        // like any other taken card, so nobody can pick them. Their robot
+        // buys them at a random moment in the countdown (botManager.holdLockedCards).
         const cooldownCards = Array.from(this.lockedCards).map(c => parseInt(c, 10));
         const takenCards = Array.from(new Set([...hardTakenCards, ...softTakenCards, ...cooldownCards]));
 

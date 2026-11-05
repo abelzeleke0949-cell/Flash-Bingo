@@ -11,7 +11,7 @@ const assert = require('node:assert/strict');
 const Game = require('../models/Game');
 const RoomState = require('../models/RoomState');
 const CardLock = require('../models/CardLock');
-const { GameEngine, normalizeCardId, scatteredCallOrder, CARD_COOLDOWN_ROUNDS, REPEAT_WIN_WINDOW_ROUNDS } = require('../game/engine');
+const { GameEngine, normalizeCardId, scatteredCallOrder, CARD_COOLDOWN_ROUNDS, REPEAT_WINS_TO_LOCK } = require('../game/engine');
 const { BotManager } = require('../services/botManager');
 const BotRoomConfig = require('../models/BotRoomConfig');
 
@@ -29,6 +29,7 @@ function bareEngine(stake = 10) {
         state: 'COUNTDOWN',
         round: 0,
         lockedCards: new Set(),
+        revealedLocks: new Set(),
         softLocks: new Map(),
         currentGameId: 'g1',
         io: { to: () => ({ emit: () => {} }) },
@@ -55,6 +56,7 @@ test('reserving a card rejects bad numbers and locked cards', async () => {
     assert.equal(await engine.reserveCard(42, 'u1'), false);
     assert.equal(await engine.reserveCard(7, 'u1'), true);
     assert.ok(engine.softLocks.has('7'));
+    assert.ok(engine.revealedLocks.has('42')); // the locked card now shows as taken
     // "07" can't be used to grab the same card from someone else either
     assert.equal(await engine.reserveCard('07', 'u2'), false);
 });
@@ -85,19 +87,18 @@ async function winIn(engine, cardId, rounds) {
 }
 const lockOf = (cardId) => locks.find(l => l.cardId === cardId);
 
-test('a single win never locks a card', async () => {
+test('a single win locks the card right away', async () => {
+    assert.equal(REPEAT_WINS_TO_LOCK, 1);
     const engine = bareEngine();
     await winIn(engine, '42', [10]);
-    assert.equal(engine.lockedCards.has('42'), false);
-    assert.deepEqual(lockOf('42').winRounds, [10]);
+    assert.ok(engine.lockedCards.has('42'));
+    assert.equal(lockOf('42').unlockRound, 10 + CARD_COOLDOWN_ROUNDS);
 });
 
-test(`a second win within ${REPEAT_WIN_WINDOW_ROUNDS} rounds locks the card for ${CARD_COOLDOWN_ROUNDS} rounds, then it is free`, async () => {
+test(`a winning card stays locked for ${CARD_COOLDOWN_ROUNDS} rounds, then it is free`, async () => {
     const engine = bareEngine();
-    await winIn(engine, '42', [10, 10 + REPEAT_WIN_WINDOW_ROUNDS]); // the 20th round after counts
-    assert.ok(engine.lockedCards.has('42'));
-    const lockedIn = 10 + REPEAT_WIN_WINDOW_ROUNDS;
-    assert.equal(lockOf('42').unlockRound, lockedIn + CARD_COOLDOWN_ROUNDS);
+    const lockedIn = 10;
+    await winIn(engine, '42', [lockedIn]);
 
     // Countdowns for the next CARD_COOLDOWN_ROUNDS rounds: locked
     for (let counter = lockedIn; counter < lockedIn + CARD_COOLDOWN_ROUNDS; counter++) {
@@ -111,38 +112,28 @@ test(`a second win within ${REPEAT_WIN_WINDOW_ROUNDS} rounds locks the card for 
     assert.equal(engine.lockedCards.has('42'), false);
 });
 
-test(`wins more than ${REPEAT_WIN_WINDOW_ROUNDS} rounds apart don't lock`, async () => {
+test('after a lock ends, the next win locks the card again', async () => {
     const engine = bareEngine();
-    await winIn(engine, '42', [10, 11 + REPEAT_WIN_WINDOW_ROUNDS, 12 + 2 * REPEAT_WIN_WINDOW_ROUNDS]);
-    assert.equal(engine.lockedCards.has('42'), false);
-    assert.equal(lockOf('42').unlockRound, 0);
-});
-
-test('after a lock ends the card starts fresh — one more win does not lock it again', async () => {
-    const engine = bareEngine();
-    await winIn(engine, '42', [10, 12]);               // locked in round 12
-    const free = 12 + CARD_COOLDOWN_ROUNDS + 1;          // first round it's free again
+    await winIn(engine, '42', [10]);
+    const free = 10 + CARD_COOLDOWN_ROUNDS + 1;          // first round it is free again
     engine.lockedCards.clear();
     await winIn(engine, '42', [free]);
-    assert.equal(engine.lockedCards.has('42'), false);
-    await winIn(engine, '42', [free + 3]);              // second win since the fresh start
     assert.ok(engine.lockedCards.has('42'));
+    assert.equal(lockOf('42').unlockRound, free + CARD_COOLDOWN_ROUNDS);
 });
 
-test('wins by the robot holding a locked card do not count', async () => {
+test('wins by the robot holding a locked card do not extend the lock', async () => {
     const engine = bareEngine();
-    await winIn(engine, '42', [10, 12]);               // locked through round 17
+    await winIn(engine, '42', [10]);                   // locked through round 15
     engine.lockedCards.clear();
-    await winIn(engine, '42', [14, 16]);               // robot wins while locked
+    await winIn(engine, '42', [12, 14]);               // robot wins while locked
     assert.deepEqual(lockOf('42').winRounds, []);
-    assert.equal(lockOf('42').unlockRound, 12 + CARD_COOLDOWN_ROUNDS);
+    assert.equal(lockOf('42').unlockRound, 10 + CARD_COOLDOWN_ROUNDS);
 });
 
 test('cards are tracked separately', async () => {
     const engine = bareEngine();
     engine.round = 10;
-    await engine.recordCardWins([{ cardId: '42' }, { cardId: '7' }]);
-    engine.round = 11;
     await engine.recordCardWins([{ cardId: '42' }]);
     assert.ok(engine.lockedCards.has('42'));
     assert.equal(engine.lockedCards.has('7'), false);
@@ -355,33 +346,59 @@ function holdSetup(lockedIds, inGame = []) {
     return { engine, manager, bought, emitted: () => emitted };
 }
 
-test('each cooldown card is bought by one robot, which then skips the normal buy-in', async () => {
+const tick = () => new Promise(r => setTimeout(r, 5));
+
+test('each cooldown card gets one robot, which then skips the normal buy-in', async () => {
     const s = holdSetup(['42', '7']);
+    s.manager.lockedCardDelayMs = () => 0;
     s.manager.buyCardsForBot = async (_stake, _e, _g, botId, _c, _s, _multi, forced) => {
         s.bought.push([botId, forced]);
         return true;
     };
     const left = await s.manager.holdLockedCards(10, s.engine, 'g1', {}, new Set(),
         [{ telegramId: 'bot_a' }, { telegramId: 'bot_b' }, { telegramId: 'bot_c' }]);
-    assert.deepEqual(s.bought, [['bot_a', ['42']], ['bot_b', ['7']]]);
     assert.deepEqual(left.map(b => b.telegramId), ['bot_c']);
+    await tick();
+    assert.deepEqual(s.bought, [['bot_a', ['42']], ['bot_b', ['7']]]);
     assert.ok(s.engine.lockedCards.has('42') && s.engine.lockedCards.has('7'));
 });
 
-test('a cooldown card no robot could buy is unlocked for the round', async () => {
+test('a cooldown card is not bought the instant the round opens', async () => {
     const s = holdSetup(['42']);
-    s.manager.buyCardsForBot = async () => false;
-    const left = await s.manager.holdLockedCards(10, s.engine, 'g1', {}, new Set(), [{ telegramId: 'bot_a' }]);
-    assert.equal(s.engine.lockedCards.has('42'), false);
-    assert.equal(left.length, 1);       // that robot still joins normally
-    assert.ok(s.emitted() > 0);         // players see the card as free again
+    s.manager.lockedCardDelayMs = () => 60_000;
+    s.manager.buyCardsForBot = async (...args) => { s.bought.push(args[7]); return true; };
+    await s.manager.holdLockedCards(10, s.engine, 'g1', {}, new Set(), [{ telegramId: 'bot_a' }]);
+    await tick();
+    assert.deepEqual(s.bought, []);
+    s.manager.clearLockHolders(10);
 });
 
-test('with no robots available a cooldown card is unlocked, not shown as taken', async () => {
+test('a player trying a cooldown card makes its robot buy it right away', async () => {
+    const s = holdSetup(['42']);
+    s.manager.lockedCardDelayMs = () => 60_000;
+    s.manager.buyCardsForBot = async (...args) => { s.bought.push(args[7]); return true; };
+    await s.manager.holdLockedCards(10, s.engine, 'g1', {}, new Set(), [{ telegramId: 'bot_a' }]);
+    await s.manager.buyLockedCardNow(10, 'g1', '42');
+    assert.deepEqual(s.bought, [['42']]);
+    await s.manager.buyLockedCardNow(10, 'g1', '42'); // only once
+    assert.equal(s.bought.length, 1);
+});
+
+test('a cooldown card no robot could buy stays locked and shows as taken', async () => {
+    const s = holdSetup(['42']);
+    s.manager.lockedCardDelayMs = () => 0;
+    s.manager.buyCardsForBot = async () => false;
+    await s.manager.holdLockedCards(10, s.engine, 'g1', {}, new Set(), [{ telegramId: 'bot_a' }]);
+    await tick();
+    assert.ok(s.engine.lockedCards.has('42'));
+    assert.ok(s.engine.revealedLocks.has('42'));
+});
+
+test('with no robots available a cooldown card stays locked', async () => {
     const s = holdSetup(['42']);
     s.manager.buyCardsForBot = async () => { throw new Error('should not be called'); };
     await s.manager.holdLockedCards(10, s.engine, 'g1', {}, new Set(), []);
-    assert.equal(s.engine.lockedCards.has('42'), false);
+    assert.ok(s.engine.lockedCards.has('42'));
 });
 
 test('a cooldown card already held this round is not bought twice', async () => {
@@ -392,15 +409,32 @@ test('a cooldown card already held this round is not bought twice', async () => 
     assert.ok(s.engine.lockedCards.has('42'));
 });
 
-test('cooldown cards are reported as ordinary taken cards', async () => {
+test('a restarted countdown does not give a cooldown card a second robot', async () => {
+    const s = holdSetup(['42']);
+    s.manager.lockedCardDelayMs = () => 60_000;
+    s.manager.buyCardsForBot = async () => true;
+    await s.manager.holdLockedCards(10, s.engine, 'g1', {}, new Set(), [{ telegramId: 'bot_a' }]);
+    const left = await s.manager.holdLockedCards(10, s.engine, 'g1', {}, new Set(), [{ telegramId: 'bot_b' }]);
+    assert.equal(left.length, 1);
+    s.manager.clearLockHolders(10);
+});
+
+async function stateOf(engine) {
+    const origFindById = Game.findById;
+    Game.findById = () => ({ lean: async () => ({ _id: 'g1', status: 'waiting', totalStake: 30, stakePerCard: 10, drawnNumbers: [], cards: [{ cardId: '3', ownerId: 'u2' }] }) });
+    try {
+        return await GameEngine.prototype.getGameState.call(engine);
+    } finally {
+        Game.findById = origFindById;
+    }
+}
+
+test('cooldown cards show as ordinary taken cards from the start', async () => {
     const engine = bareEngine();
     delete engine.getGameState; // use the real one
     engine.lockedCards.add('42');
     engine.softLocks.set('9', { userId: 'u1' });
-    const origFindById = Game.findById;
-    Game.findById = () => ({ lean: async () => ({ _id: 'g1', status: 'waiting', totalStake: 30, stakePerCard: 10, drawnNumbers: [], cards: [{ cardId: '3', ownerId: 'u2' }] }) });
-    const state = await GameEngine.prototype.getGameState.call(engine);
-    Game.findById = origFindById;
+    const state = await stateOf(engine);
     assert.deepEqual(state.takenCards.sort((a, b) => a - b), [3, 9, 42]);
     assert.equal('lockedCards' in state, false);
 });
@@ -453,12 +487,12 @@ test('a queued robot purchase still goes through after the settings change mid-r
     assert.equal(reachedGame, true);   // ...but the purchase was attempted, not dropped
 });
 
-test('a round with robots off frees any cooldown cards instead of holding them', async () => {
+test('a round with robots off keeps cooldown cards locked', async () => {
     BotRoomConfig.findOne = () => query({ stake: 10, enabled: false, botCount: 0 });
     const engine = bareEngine();
     engine.lockedCards.add('42');
     await new BotManager({}, {}).handleCountdownStarted(10, engine, 'g1');
-    assert.equal(engine.lockedCards.size, 0);
+    assert.ok(engine.lockedCards.has('42'));
 });
 
 test('a robot taken out of a round gets its stake back', async () => {
@@ -595,4 +629,25 @@ test('the 5 birr room keeps 40% for the house; every other room keeps 20%', () =
     // 2 cards x 10 birr at the usual 20%
     assert.deepEqual(computeCommission(20, commissionRateFor(10)), { commission: 4, pool: 16 });
     for (const stake of [10, 30, 50, 100]) assert.equal(commissionRateFor(stake), 0.2);
+});
+
+test('robots react within 20ms in every room, even if a slower delay was saved', async () => {
+    BotRoomConfig.findOne = () => query({ stake: 50, markDelayMin: 500, markDelayMax: 1000 });
+    const origFind = Game.findById;
+    Game.findById = async () => ({
+        status: 'active',
+        drawnNumbers: ['B1'],
+        cards: [{ ownerId: 'bot_a', cardId: '5', numbers: ['B1'], markedNumbers: ['FREE'] }]
+    });
+    const delays = [];
+    const realSetTimeout = global.setTimeout;
+    global.setTimeout = (_fn, ms) => { delays.push(ms); return 0; };
+    try {
+        await new BotManager({}, {}).handleNumberCalled(50, bareEngine(50), 'g1', 'B1');
+    } finally {
+        global.setTimeout = realSetTimeout;
+        Game.findById = origFind;
+    }
+    assert.equal(delays.length, 1);
+    assert.ok(delays[0] <= 20, `delay was ${delays[0]}ms`);
 });
