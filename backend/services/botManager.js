@@ -21,11 +21,10 @@ const FORCE_FILL_AT_SECONDS = 40; // countdown is 45s — guarantee the room is 
 const MIN_BOTS_PER_ROUND = 2; // floor so a misconfigured botCount can never strand the countdown
 
 // Bot reaction speed after a number is called. Kept well under any human's
-// (who first has to receive the number, then mark and claim over the network)
+// (who first has to receive the number, then mark over the network)
 // so a robot that completes a line claims first; the small random spread
 // stops several bots from all firing on the exact same millisecond.
 const BOT_MARK_DELAY_MS = [0, 20];
-const BOT_CLAIM_DELAY_MS = [0, 10];
 // Game statuses in which marking and claiming still count — the same ones
 // the engine and the human mark endpoint accept
 const PLAYABLE_STATUSES = ['active', 'settling'];
@@ -601,11 +600,9 @@ class BotManager {
         // on the same number — humans can mark and claim then, so robots must too
         if (!game || !PLAYABLE_STATUSES.includes(game.status)) return;
 
-        // Per-room delay config; fall back to the module-level defaults
+        // Per-room delay config; fall back to the module-level default
         const markMin  = cfg?.markDelayMin  ?? BOT_MARK_DELAY_MS[0];
         const markMax  = cfg?.markDelayMax  ?? BOT_MARK_DELAY_MS[1];
-        const claimMin = cfg?.claimDelayMin ?? BOT_CLAIM_DELAY_MS[0];
-        const claimMax = cfg?.claimDelayMax ?? BOT_CLAIM_DELAY_MS[1];
 
         // Any robot card with a called number not yet marked — normally just
         // the new number, but this also picks up a mark that failed earlier
@@ -624,7 +621,7 @@ class BotManager {
                 withRetry(`mark for ${card.ownerId}`, () => {
                     const g = prefetched;
                     prefetched = null;
-                    return this.markAndMaybeClaim(engine, gameId, card.ownerId, card.cardId, [claimMin, claimMax], g);
+                    return this.markAndMaybeClaim(engine, gameId, card.ownerId, card.cardId, g);
                 }).catch(err =>
                     console.error(`[BotManager] mark error for ${card.ownerId}:`, err.message)
                 );
@@ -636,7 +633,7 @@ class BotManager {
     // same as human auto-play does, so one failed write can't leave a robot
     // card permanently a number short. `prefetched` is a game doc the caller
     // just read, to save a read; the write below re-checks the status anyway.
-    async markAndMaybeClaim(engine, gameId, botId, cardId, claimDelayMs = BOT_CLAIM_DELAY_MS, prefetched = null) {
+    async markAndMaybeClaim(engine, gameId, botId, cardId, prefetched = null) {
         if (String(engine.currentGameId) !== String(gameId)) return;
         const game = prefetched || await Game.findById(gameId);
         if (!game || !PLAYABLE_STATUSES.includes(game.status)) return;
@@ -664,16 +661,16 @@ class BotManager {
         const card = updated.cards.find(c => c.cardId === cardId && c.ownerId === botId);
         if (!card) return;
 
-        // Same fullCheckWin and claim path real players go through (engine.js)
+        // Same fullCheckWin and claim path real players go through (engine.js).
+        // No delay — bots claim immediately after marking so they are never
+        // beaten to the pot by a human reaction-time advantage.
         if (!engine.fullCheckWin(card.numbers, card.markedNumbers)) return;
 
-        setTimeout(() => {
-            withRetry(`claim for ${botId}`, () =>
-                engine.claimBingoCorrect(gameId, cardId, botId)
-            ).catch(err =>
-                console.error(`[BotManager] claim error for ${botId}:`, err.message)
-            );
-        }, randomDelayMs(...claimDelayMs));
+        withRetry(`claim for ${botId}`, () =>
+            engine.claimBingoCorrect(gameId, cardId, botId)
+        ).catch(err =>
+            console.error(`[BotManager] claim error for ${botId}:`, err.message)
+        );
     }
 }
 
