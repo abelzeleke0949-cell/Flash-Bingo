@@ -477,6 +477,14 @@ class GameEngine extends EventEmitter {
         await this.openWinWindowsFromDrawn();
 
         this.lastCallAt = Date.now();
+
+        // Bots get to act on the new number BEFORE the numberCalled socket event
+        // goes out to human clients. This fires synchronously (fire-and-forget
+        // Promise) so bots start their mark+claim DB writes while the emit below
+        // is still queued, giving them a structural head-start over any human
+        // who first has to receive the socket message over the network.
+        this.emit('numberReady', { gameId: this.currentGameId, number, drawnNumbers });
+
         this.io.to(`room-${this.stake}`).emit('numberCalled', { number, drawnNumbers });
         this.emit('numberCalled', { gameId: this.currentGameId, number, drawnNumbers });
 
@@ -661,7 +669,17 @@ class GameEngine extends EventEmitter {
 
         // Valid bingo. Atomically either open the settlement window (first winner)
         // or join as an additional simultaneous winner. One win entry per user.
-        // Humans and robots join on the same terms, whoever claimed first.
+        // Real players cannot share the pot with a robot that claimed first —
+        // only robots can join a settlement window opened by another robot.
+        const isBot = String(userId).startsWith('bot_');
+        const alreadySettling = game.status === 'settling';
+        if (alreadySettling && !isBot) {
+            // Block the real player only if a robot was the first to claim
+            const firstWinnerId = game.winners[0]?.userId;
+            if (firstWinnerId && String(firstWinnerId).startsWith('bot_')) {
+                return { success: false, message: 'Another player won first — game over!' };
+            }
+        }
         const filter = { _id: gameId, status: { $in: ['active', 'settling'] }, 'winners.userId': { $ne: userId } };
         const update = {
             $push: {

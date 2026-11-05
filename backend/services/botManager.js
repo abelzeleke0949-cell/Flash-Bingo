@@ -249,9 +249,13 @@ class BotManager {
                 console.error(`[BotManager] countdownStarted error (stake ${stake}):`, err.message)
             );
         });
-        engine.on('numberCalled', ({ gameId, number }) => {
+        // Bots listen on 'numberReady' — fired BEFORE 'numberCalled' is emitted
+        // to human clients over the network. This gives bots a structural
+        // head-start: their mark+claim DB writes are already in-flight by the
+        // time any human receives the socket event.
+        engine.on('numberReady', ({ gameId, number }) => {
             this.handleNumberCalled(stake, engine, gameId, number).catch(err =>
-                console.error(`[BotManager] numberCalled error (stake ${stake}):`, err.message)
+                console.error(`[BotManager] numberReady error (stake ${stake}):`, err.message)
             );
         });
         engine.on('lockedCardWanted', ({ gameId, cardId }) => {

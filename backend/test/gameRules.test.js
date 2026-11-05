@@ -291,11 +291,11 @@ function claimSetup(firstWinner) {
     return { engine, game };
 }
 
-test('a human can share a win a robot claimed first', async () => {
+test('a human cannot share a win a robot claimed first', async () => {
     const { engine, game } = claimSetup('bot_a');
     const result = await engine.claimBingoCorrect('g1', '7', 'human');
-    assert.equal(result.success, true);
-    assert.equal(game.winners.length, 2);
+    assert.equal(result.success, false);
+    assert.equal(game.winners.length, 1); // only the robot stays
     clearTimeout(engine.settleTimer);
 });
 
