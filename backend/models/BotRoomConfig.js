@@ -14,9 +14,6 @@ const botRoomConfigSchema = new mongoose.Schema({
     markDelayMax:  { type: Number, default: 20 },
     claimDelayMin: { type: Number, default: 0  },
     claimDelayMax: { type: Number, default: 10 },
-    // Rounds with robots finished since this room's robots last changed
-    // names. Stored here so a server restart doesn't reset the count.
-    roundsSinceNameRotation: { type: Number, default: 0 },
 });
 
 module.exports = mongoose.model('BotRoomConfig', botRoomConfigSchema);

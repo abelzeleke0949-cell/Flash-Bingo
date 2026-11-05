@@ -42,13 +42,6 @@ const MAX_BOT_CARDS = 3;
 // When a bot gets multiple cards, minimum number of cards
 const MIN_MULTI_CARDS = 2;
 
-// A room's robots keep their names for this many finished rounds, then take
-// names last used in another room (see rotateBotNames)
-const ROUNDS_PER_NAME_ROTATION = 2;
-// ...but only while at least this many real players hold cards across all
-// rooms' current rounds. With fewer, the robots keep their names in their room.
-const MIN_REAL_PLAYERS_FOR_ROTATION = 5;
-
 // Every room has 500 cards
 function cardRangeForStake() {
     return TOTAL_CARDS;
@@ -225,59 +218,6 @@ function syncBotPool(stake, engine) {
     });
 }
 
-// Gives this room's robots names that were last used in another room,
-// preferring the room just before it in stake order (5 -> 10 -> 30 -> 50 ->
-// 100 -> 5), so names travel around the rooms. A name is only taken while it
-// is free — no robot holds it and it's on no card in any room's current
-// round — so two rooms never show the same name at once. A robot that finds
-// no free name keeps its own until the next rotation. The names given up are
-// freed for the next room in line. Returns how many robots were renamed.
-function rotateBotNames(stake, engines) {
-    return withPoolLock(async () => {
-        const bots = await User.find({ isBot: true, botStake: stake });
-        if (bots.length === 0) return 0;
-
-        const allBots = await User.find({ isBot: true }).select('username');
-        const taken = new Set(allBots.map(b => normName(b.username)));
-        const gameIds = Object.values(engines).map(e => e.currentGameId).filter(Boolean);
-        const games = await Game.find({ _id: { $in: gameIds } }).select('cards.ownerName').lean();
-        for (const g of games) {
-            for (const c of g.cards || []) taken.add(normName(c.ownerName));
-        }
-
-        // Steps forward from a name's last room to this one: 1 = the room just
-        // before. Never-rotated names (or a room that no longer exists) go last.
-        const rooms = Object.keys(engines).map(Number).sort((a, b) => a - b);
-        const distance = (from) => {
-            const i = rooms.indexOf(from);
-            const j = rooms.indexOf(stake);
-            return i < 0 || j < 0 ? rooms.length : (j - i + rooms.length) % rooms.length;
-        };
-        const roster = await BotName.find({ active: true }).lean();
-        // Shuffled first so names at the same distance come out in random order
-        // (sort is stable); this room's own old names are never handed back to it
-        const free = shuffled(roster.filter(n => !taken.has(normName(n.name)) && n.lastStake !== stake))
-            .sort((a, b) => distance(a.lastStake) - distance(b.lastStake));
-
-        // Shuffled so a partial rotation renames different robots each time
-        const given = [];
-        for (const bot of shuffled(bots)) {
-            const next = free.shift();
-            if (!next) break;
-            given.push(bot.username);
-            bot.username = next.name;
-            await bot.save();
-        }
-        if (given.length > 0) {
-            await BotName.updateMany({ name: { $in: given } }, { $set: { lastStake: stake } });
-        }
-        if (given.length < bots.length) {
-            console.warn(`[BotManager] ${stake} birr: only ${given.length}/${bots.length} robot(s) got a new name — add ${bots.length - given.length} more active name(s) to the roster for a full rotation`);
-        }
-        return given.length;
-    });
-}
-
 class BotManager {
     constructor(io, engines) {
         this.io = io;
@@ -323,45 +263,7 @@ class BotManager {
             this.clearLockHolders(stake);
             this.seededByStake.get(stake)?.delete(String(gameId));
             this.multiCardByStake.get(stake)?.delete(String(gameId));
-            this.handleRoundCompleted(stake, gameId).catch(err =>
-                console.error(`[BotManager] name rotation error (stake ${stake}):`, err.message)
-            );
         });
-    }
-
-    // Counts this room's finished rounds that had robots in them, and every
-    // ROUNDS_PER_NAME_ROTATION of them moves the robots on to new names. With
-    // fewer than MIN_REAL_PLAYERS_FOR_ROTATION real players in all rooms the
-    // rotation waits, and is checked again after each following round. Runs
-    // during the pause before the next round's countdown, and the rename holds
-    // the pool lock, so the next round's robots buy in under their new names.
-    async handleRoundCompleted(stake, gameId) {
-        const hadBots = await Game.exists({ _id: gameId, 'cards.ownerId': { $regex: '^bot_' } });
-        if (!hadBots) return;
-
-        const config = await BotRoomConfig.findOneAndUpdate(
-            { stake },
-            { $inc: { roundsSinceNameRotation: 1 } },
-            { returnDocument: 'after' }
-        );
-        if (!config || config.roundsSinceNameRotation < ROUNDS_PER_NAME_ROTATION) return;
-
-        const realPlayers = await this.countRealPlayers();
-        if (realPlayers < MIN_REAL_PLAYERS_FOR_ROTATION) return; // counter stays due
-
-        await BotRoomConfig.updateOne({ stake }, { $set: { roundsSinceNameRotation: 0 } });
-        const renamed = await rotateBotNames(stake, this.engines);
-        if (renamed > 0) console.log(`[BotManager] ${stake} birr: ${renamed} robot(s) rotated to new names`);
-    }
-
-    // Distinct real (non-robot) players holding a card in any room's current
-    // round. A room that just finished still points at its finished round
-    // here, so the players who just played it count too.
-    async countRealPlayers() {
-        const gameIds = Object.values(this.engines).map(e => e.currentGameId).filter(Boolean);
-        if (gameIds.length === 0) return 0;
-        const owners = await Game.distinct('cards.ownerId', { _id: { $in: gameIds } });
-        return owners.filter(id => !String(id).startsWith('bot_')).length;
     }
 
     // The robot settings for one countdown, read when it starts. Every robot
@@ -735,4 +637,4 @@ function initBotManager(io, engines) {
     return manager;
 }
 
-module.exports = { initBotManager, syncBotPool, dedupeBotNames, rotateBotNames, BotManager };
+module.exports = { initBotManager, syncBotPool, dedupeBotNames, BotManager };
