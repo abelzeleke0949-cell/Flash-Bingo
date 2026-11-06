@@ -291,11 +291,11 @@ function claimSetup(firstWinner) {
     return { engine, game };
 }
 
-test('a human cannot share a win a robot claimed first', async () => {
+test('a player whose card completed shares a win a robot claimed first', async () => {
     const { engine, game } = claimSetup('bot_a');
     const result = await engine.claimBingoCorrect('g1', '7', 'human');
-    assert.equal(result.success, false);
-    assert.equal(game.winners.length, 1); // only the robot stays
+    assert.equal(result.success, true);
+    assert.equal(game.winners.length, 2); // robot and player split the pot
     clearTimeout(engine.settleTimer);
 });
 
@@ -518,23 +518,188 @@ test('the 5 birr room keeps 40% for the house; every other room keeps 20%', () =
     for (const stake of [10, 30, 50, 100]) assert.equal(commissionRateFor(stake), 0.2);
 });
 
-test('robots react within 20ms in every room, even if a slower delay was saved', async () => {
-    BotRoomConfig.findOne = () => query({ stake: 50, markDelayMin: 500, markDelayMax: 1000 });
-    const origFind = Game.findById;
-    Game.findById = async () => ({
-        status: 'active',
-        drawnNumbers: ['B1'],
-        cards: [{ ownerId: 'bot_a', cardId: '5', numbers: ['B1'], markedNumbers: ['FREE'] }]
-    });
-    const delays = [];
-    const realSetTimeout = global.setTimeout;
-    global.setTimeout = (_fn, ms) => { delays.push(ms); return 0; };
+// ---------- robots mark and claim in one write per number ----------
+const ROW = ['B1', 'I16', 'N31', 'G46', 'O61'];
+const nextTick = () => new Promise(r => setTimeout(r, 5));
+
+// A playing 10 birr room (1 line wins) whose robot cards are `robotCards`
+function batchSetup(robotCards, { attach = false } = {}) {
+    const engine = bareEngine(10);
+    engine.state = 'PLAYING';
+    const manager = new BotManager({}, attach ? { 10: engine } : {});
+    const s = { engine, manager, reads: 0, writes: [], claims: [], claimResult: () => ({ success: true }), bulkWrite: null };
+    Game.findById = () => {
+        s.reads++;
+        return query({ cards: [...robotCards, { cardId: '99', ownerId: 'human', numbers: ROW_CARD }] });
+    };
+    Game.bulkWrite = async (ops) => {
+        if (s.bulkWrite) return s.bulkWrite(ops);
+        s.writes.push(ops);
+        return {};
+    };
+    engine.claimBingoCorrect = async (_g, cardId, botId) => {
+        s.claims.push([botId, cardId]);
+        return s.claimResult();
+    };
+    return s;
+}
+const fillerCard = (i) => ({ cardId: String(100 + i), ownerId: `bot_f${i}`, numbers: ['B1', ...Array(11).fill(`X${i}`), 'FREE', ...Array(12).fill(`Y${i}`)] });
+
+test('robots mark with one database write per number, however many robot cards there are', async () => {
+    const s = batchSetup(Array.from({ length: 150 }, (_, i) => fillerCard(i)));
+    await s.manager.handleNumberCalled(10, s.engine, 'g1', 'B1', ['B1']);
+    assert.equal(s.writes.length, 1);
+    assert.equal(s.writes[0].length, 1);
+    assert.deepEqual(s.writes[0][0].updateOne.arrayFilters, [{ 'c.ownerId': { $regex: '^bot_' }, 'c.numbers': 'B1' }]);
+    assert.deepEqual(s.claims, []);
+});
+
+test('a robot whose card a number completes claims straight away; robot cards are read only once', async () => {
+    const s = batchSetup([{ cardId: '5', ownerId: 'bot_1', numbers: ROW_CARD }]);
+    for (let i = 1; i <= 4; i++) await s.manager.handleNumberCalled(10, s.engine, 'g1', ROW[i - 1], ROW.slice(0, i));
+    assert.deepEqual(s.claims, []);
+    await s.manager.handleNumberCalled(10, s.engine, 'g1', 'O61', ROW);
+    assert.deepEqual(s.claims, [['bot_1', '5']]);
+    assert.equal(s.reads, 1);
+    // The completing write also catches up every called number on that card
+    const catchUp = s.writes[4][1].updateOne;
+    assert.deepEqual(catchUp.update.$addToSet['cards.$[c].markedNumbers'].$each, ROW);
+    assert.deepEqual(catchUp.arrayFilters, [{ 'c.ownerId': 'bot_1', 'c.cardId': '5' }]);
+});
+
+test('a robot claim that was refused is tried again on the next number; a won robot is not claimed again', async () => {
+    const s = batchSetup([{ cardId: '5', ownerId: 'bot_1', numbers: ROW_CARD }]);
+    let first = true;
+    s.claimResult = () => { const r = first ? { success: false, message: 'busy' } : { success: true }; first = false; return r; };
+    await s.manager.handleNumberCalled(10, s.engine, 'g1', 'O61', ROW);
+    await nextTick();
+    await s.manager.handleNumberCalled(10, s.engine, 'g1', 'B2', [...ROW, 'B2']);
+    await nextTick();
+    assert.equal(s.claims.length, 2);
+    await s.manager.handleNumberCalled(10, s.engine, 'g1', 'B3', [...ROW, 'B2', 'B3']);
+    await nextTick();
+    assert.equal(s.claims.length, 2);
+});
+
+test('a robot with several complete cards claims once', async () => {
+    const s = batchSetup([
+        { cardId: '5', ownerId: 'bot_1', numbers: ROW_CARD },
+        { cardId: '6', ownerId: 'bot_1', numbers: ROW_CARD }
+    ]);
+    await s.manager.handleNumberCalled(10, s.engine, 'g1', 'O61', ROW);
+    assert.equal(s.claims.length, 1);
+});
+
+test('when the mark write fails, nobody claims and it is redone on the next number', async () => {
+    const s = batchSetup([{ cardId: '5', ownerId: 'bot_1', numbers: ROW_CARD }]);
+    s.bulkWrite = async () => { throw new Error('not primary'); };
+    await s.manager.handleNumberCalled(10, s.engine, 'g1', 'O61', ROW);
+    assert.deepEqual(s.claims, []);
+    s.bulkWrite = null;
+    await s.manager.handleNumberCalled(10, s.engine, 'g1', 'B2', [...ROW, 'B2']);
+    assert.deepEqual(s.claims, [['bot_1', '5']]);
+});
+
+test('robots with a complete card join as soon as someone else claims', async () => {
+    const s = batchSetup([{ cardId: '5', ownerId: 'bot_1', numbers: ROW_CARD }], { attach: true });
+    s.engine.emit('claimOpened', { gameId: 'g1', drawnNumbers: ROW });
+    await nextTick();
+    assert.deepEqual(s.claims, [['bot_1', '5']]);
+    assert.equal(s.writes[0].length, 1); // just that card's catch-up marks
+});
+
+test('robots do nothing for a round that is no longer the current one', async () => {
+    const s = batchSetup([{ cardId: '5', ownerId: 'bot_1', numbers: ROW_CARD }]);
+    s.engine.currentGameId = 'g2';
+    await s.manager.handleNumberCalled(10, s.engine, 'g1', 'O61', ROW);
+    assert.deepEqual(s.writes, []);
+    assert.deepEqual(s.claims, []);
+});
+
+test('a claim reads only the claimed card, not the whole round', async () => {
+    const engine = bareEngine();
+    let projection;
+    Game.findById = async (_id, proj) => { projection = proj; return null; };
+    await engine.claimBingoCorrect('g1', '7', 'u1');
+    assert.deepEqual(projection.cards, { $elemMatch: { cardId: '7', ownerId: 'u1' } });
+});
+
+test('the first claim tells the robots a settlement window opened; later claims do not', async () => {
+    const engine = bareEngine();
+    engine.state = 'PLAYING';
+    const game = {
+        status: 'active', drawnNumbers: ROW, winners: [],
+        cards: [{ cardId: '1', ownerId: 'me', numbers: ROW_CARD, markedNumbers: ['FREE', ...ROW] }]
+    };
+    Game.findById = async () => game;
+    let winners = [{ userId: 'me' }];
+    Game.findOneAndUpdate = async () => ({ winners, cards: [] });
+    const opened = [];
+    engine.on('claimOpened', e => opened.push(e));
+    await engine.claimBingoCorrect('g1', '1', 'me');
+    winners = [{ userId: 'other' }, { userId: 'me' }];
+    await engine.claimBingoCorrect('g1', '1', 'me');
+    clearTimeout(engine.settleTimer);
+    assert.equal(opened.length, 1);
+    assert.deepEqual(opened[0].drawnNumbers, ROW);
+});
+
+// ---------- robots get into big rooms ----------
+test('missing robots are bought 10 at a time at the force-fill, not one by one', async () => {
+    const engine = bareEngine(10);
+    const manager = new BotManager({}, {});
+    const pool = Array.from({ length: 30 }, (_, i) => ({ telegramId: `bot_${i}`, username: `Robot ${i}` }));
+    const User = require('../models/User');
+    const realFind = User.find;
+    User.find = () => ({ sort: async () => pool });
+    let inFlight = 0, maxInFlight = 0;
+    manager.buyCardsForBot = async (_s, _e, _g, botId, _c, seededSet) => {
+        inFlight++;
+        maxInFlight = Math.max(maxInFlight, inFlight);
+        await nextTick();
+        inFlight--;
+        seededSet.add(botId);
+        return true;
+    };
+    const seeded = new Set();
     try {
-        await new BotManager({}, {}).handleNumberCalled(50, bareEngine(50), 'g1', 'B1');
+        await manager.forceFill(10, engine, 'g1', 25, {}, seeded, new Set());
     } finally {
-        global.setTimeout = realSetTimeout;
-        Game.findById = origFind;
+        User.find = realFind;
     }
-    assert.equal(delays.length, 1);
-    assert.ok(delays[0] <= 20, `delay was ${delays[0]}ms`);
+    assert.equal(seeded.size, 25);
+    assert.equal(maxInFlight, 10);
+});
+
+test('robot purchases share one room broadcast', async () => {
+    const engine = bareEngine(10);
+    let broadcasts = 0;
+    engine.io = { to: () => ({ emit: () => { broadcasts++; } }) };
+    const manager = new BotManager({}, {});
+    for (let i = 0; i < 20; i++) manager.scheduleStateEmit(10, engine);
+    await new Promise(r => setTimeout(r, 300));
+    assert.equal(broadcasts, 1);
+});
+
+test('a robot that loses the race for its card gets its stake back', async () => {
+    const User = require('../models/User');
+    const walletService = require('../services/walletService');
+    const real = { findOne: User.findOne, deduct: walletService.deductBalance, add: walletService.addBalance };
+    User.findOne = async () => ({ balance: 100, username: 'Robot' });
+    walletService.deductBalance = async () => ({ success: true, user: { username: 'Robot' } });
+    let refunded = 0;
+    walletService.addBalance = async (_id, amount) => { refunded += amount; };
+    Game.updateOne = async () => ({ matchedCount: 0, modifiedCount: 0 });
+    const seeded = new Set();
+    try {
+        const ok = await new BotManager({}, {}).purchaseBotCards(10, bareEngine(10), 'g1', 'bot_a', {}, seeded,
+            { stakePerCard: 10, cardSalt: 0 }, ['7']);
+        assert.equal(ok, false);
+    } finally {
+        User.findOne = real.findOne;
+        walletService.deductBalance = real.deduct;
+        walletService.addBalance = real.add;
+    }
+    assert.equal(refunded, 10);
+    assert.equal(seeded.has('bot_a'), false);
 });

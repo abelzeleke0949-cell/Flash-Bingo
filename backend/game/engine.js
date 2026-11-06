@@ -392,6 +392,13 @@ class GameEngine extends EventEmitter {
 
         await game.save();
 
+        // Who is really in this round — a robot shortfall shows up here
+        const robotCards = game.cards.filter(c => String(c.ownerId).startsWith('bot_'));
+        const playerCards = game.cards.length - robotCards.length;
+        const robots = new Set(robotCards.map(c => c.ownerId)).size;
+        const players = new Set(game.cards.map(c => c.ownerId)).size - robots;
+        console.log(`[Round] ${this.stake} birr: robots in round ${robots} (${robotCards.length} cards), players ${players} (${playerCards} cards)`);
+
         // Count this round for the card cooldown. Only rounds that actually
         // start count — a countdown restarted for lack of players doesn't.
         try {
@@ -648,15 +655,21 @@ class GameEngine extends EventEmitter {
     }
 
     async claimBingoCorrect(gameId, cardId, userId) {
-        // First read for validation (read-only)
-        const game = await Game.findById(gameId);
+        // First read for validation (read-only). Only the claimed card comes
+        // back, not every card in the round — with a full room the whole
+        // document is large, and every claim (robot or player) waits on it.
+        const game = await Game.findById(
+            gameId,
+            { status: 1, drawnNumbers: 1, winners: 1, cards: { $elemMatch: { cardId, ownerId: userId } } },
+            { lean: true }
+        );
         if (!game) return { success: false, message: 'Game not found' };
 
         if (game.status !== 'active' && game.status !== 'settling') {
             return { success: false, message: 'Game not active' };
         }
 
-        const card = game.cards.find(c => c.cardId === cardId && c.ownerId === userId);
+        const card = (game.cards || []).find(c => c.cardId === cardId && c.ownerId === userId);
         if (!card) return { success: false, message: 'Card not found' };
 
         const invalidMark = card.markedNumbers.find(n => n !== 'FREE' && !game.drawnNumbers.includes(n));
@@ -669,17 +682,7 @@ class GameEngine extends EventEmitter {
 
         // Valid bingo. Atomically either open the settlement window (first winner)
         // or join as an additional simultaneous winner. One win entry per user.
-        // Real players cannot share the pot with a robot that claimed first —
-        // only robots can join a settlement window opened by another robot.
-        const isBot = String(userId).startsWith('bot_');
-        const alreadySettling = game.status === 'settling';
-        if (alreadySettling && !isBot) {
-            // Block the real player only if a robot was the first to claim
-            const firstWinnerId = game.winners[0]?.userId;
-            if (firstWinnerId && String(firstWinnerId).startsWith('bot_')) {
-                return { success: false, message: 'Another player won first — game over!' };
-            }
-        }
+        // Humans and robots join on the same terms, whoever claimed first.
         const filter = { _id: gameId, status: { $in: ['active', 'settling'] }, 'winners.userId': { $ne: userId } };
         const update = {
             $push: {
@@ -693,10 +696,15 @@ class GameEngine extends EventEmitter {
         };
         if (game.status === 'active') update.$set = { status: 'settling' };
 
-        const updatedGame = await Game.findOneAndUpdate(filter, update, { returnDocument: 'after' });
+        // Only what settlementDelayMs needs comes back, not the whole round
+        const updatedGame = await Game.findOneAndUpdate(filter, update, {
+            returnDocument: 'after',
+            projection: { winners: 1, 'cards.ownerId': 1, 'cards.winWindowStartDrawCount': 1 },
+            lean: true
+        });
 
         if (!updatedGame) {
-            const current = await Game.findById(gameId);
+            const current = await Game.findById(gameId, { winners: 1 }, { lean: true });
             if (current && current.winners.some(w => w.userId === userId)) {
                 return { success: true, message: 'BINGO!', pendingSettlement: true };
             }
@@ -724,6 +732,13 @@ class GameEngine extends EventEmitter {
             markedNumbers: card.markedNumbers || [],
             winningPattern: this.getWinningPatternIndexes(card.numbers, card.markedNumbers || [])
         });
+
+        // The first claim opens the settlement window: anyone else whose card
+        // is complete can still join it. Robots react to this the way players
+        // react to the 'bingoClaimed' broadcast (BotManager listens).
+        if ((updatedGame.winners || []).length === 1) {
+            this.emit('claimOpened', { gameId, drawnNumbers: game.drawnNumbers });
+        }
 
         return { success: true, message: 'BINGO!', pendingSettlement: true };
     }

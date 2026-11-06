@@ -20,19 +20,21 @@ const { generateCard, TOTAL_CARDS } = require('../game/engine');
 const FORCE_FILL_AT_SECONDS = 40; // countdown is 45s — guarantee the room is full by here
 const MIN_BOTS_PER_ROUND = 2; // floor so a misconfigured botCount can never strand the countdown
 
-// Bot reaction speed after a number is called. Kept well under any human's
-// (who first has to receive the number, then mark over the network)
-// so a robot that completes a line claims first; the small random spread
-// stops several bots from all firing on the exact same millisecond.
-const BOT_MARK_DELAY_MS = [0, 20];
 // Game statuses in which marking and claiming still count — the same ones
 // the engine and the human mark endpoint accept
 const PLAYABLE_STATUSES = ['active', 'settling'];
 // A failed mark/claim write (e.g. "not primary" during a Mongo failover) is
 // retried at once rather than waiting for the next number, by which time
-// another card may already have won.
+// another card may already have won. Kept short: a round closes 1.2s after
+// the first claim, so a slow retry is as good as a lost claim. Anything
+// still failing is picked up again on the next number (the claim sweep).
 const WRITE_RETRIES = 3;
-const WRITE_RETRY_DELAY_MS = 400;
+const WRITE_RETRY_DELAY_MS = 150;
+// Robot purchases share one room broadcast at most this often, instead of a
+// full game read and broadcast for every single robot
+const STATE_EMIT_COALESCE_MS = 250;
+// Robots still missing at FORCE_FILL_AT_SECONDS buy in this many at a time
+const FORCE_FILL_CONCURRENCY = 10;
 
 // One robot per complete block of this many robots buys more than one card
 // (rounded down, never fewer than 1): 10 bots -> 1, 20 -> 2, 30 -> 3.
@@ -235,6 +237,11 @@ class BotManager {
         // countdown, like every other robot, so the card doesn't vanish the
         // instant the round opens
         this.lockedCardDelayMs = () => randomDelayMs(2000, (FORCE_FILL_AT_SECONDS - 2) * 1000);
+        // stake -> { gameId, cards, claimed, claiming, ready }: the robot cards
+        // of the round being played, read once when play starts (loadRobotRound)
+        this.robotRoundByStake = new Map();
+        // stake -> timer of the pending shared broadcast (scheduleStateEmit)
+        this.stateEmitTimers = new Map();
         for (const stakeKey of Object.keys(engines)) {
             const stake = Number(stakeKey);
             this.seededByStake.set(stake, new Map());
@@ -253,9 +260,16 @@ class BotManager {
         // to human clients over the network. This gives bots a structural
         // head-start: their mark+claim DB writes are already in-flight by the
         // time any human receives the socket event.
-        engine.on('numberReady', ({ gameId, number }) => {
-            this.handleNumberCalled(stake, engine, gameId, number).catch(err =>
+        engine.on('numberReady', ({ gameId, number, drawnNumbers }) => {
+            this.handleNumberCalled(stake, engine, gameId, number, drawnNumbers).catch(err =>
                 console.error(`[BotManager] numberReady error (stake ${stake}):`, err.message)
+            );
+        });
+        // Someone claimed: any robot whose card is complete joins right away,
+        // as players can when they see the 'bingoClaimed' broadcast
+        engine.on('claimOpened', ({ gameId, drawnNumbers }) => {
+            this.markAndClaimRobots(stake, engine, gameId, drawnNumbers, null).catch(err =>
+                console.error(`[BotManager] claimOpened error (stake ${stake}):`, err.message)
             );
         });
         engine.on('lockedCardWanted', ({ gameId, cardId }) => {
@@ -265,6 +279,7 @@ class BotManager {
         });
         engine.on('gameEnded', ({ gameId }) => {
             this.clearLockHolders(stake);
+            this.robotRoundByStake.delete(stake);
             this.seededByStake.get(stake)?.delete(String(gameId));
             this.multiCardByStake.get(stake)?.delete(String(gameId));
         });
@@ -349,17 +364,29 @@ class BotManager {
         }, FORCE_FILL_AT_SECONDS * 1000);
     }
 
+    // Buys in every robot still missing, FORCE_FILL_CONCURRENCY at a time — one
+    // by one, 150 robots could not finish in the 5 seconds left — then logs
+    // how many robots made it into the round.
     async forceFill(stake, engine, gameId, targetCount, config, seededSet, multiCardBotIds) {
         if (String(engine.currentGameId) !== String(gameId) || engine.state !== 'COUNTDOWN') return;
-        if (seededSet.size >= targetCount) return;
 
-        const bots = await ensureBotPool(stake, targetCount);
-        const remaining = shuffled(bots.filter(b => !seededSet.has(b.telegramId)))
-            .slice(0, targetCount - seededSet.size);
-        for (const bot of remaining) {
-            const isMultiCardBot = multiCardBotIds.has(bot.telegramId);
-            await this.buyCardsForBot(stake, engine, gameId, bot.telegramId, config, seededSet, isMultiCardBot);
+        if (seededSet.size < targetCount) {
+            const bots = await ensureBotPool(stake, targetCount);
+            const queue = shuffled(bots.filter(b => !seededSet.has(b.telegramId)))
+                .slice(0, targetCount - seededSet.size);
+            const worker = async () => {
+                while (queue.length > 0) {
+                    const bot = queue.shift();
+                    const isMultiCardBot = multiCardBotIds.has(bot.telegramId);
+                    await this.buyCardsForBot(stake, engine, gameId, bot.telegramId, config, seededSet, isMultiCardBot)
+                        .catch(err => console.error(`[BotManager] force-fill buy failed for ${bot.telegramId}:`, err.message));
+                }
+            };
+            await Promise.all(Array.from({ length: Math.min(FORCE_FILL_CONCURRENCY, queue.length) }, worker));
         }
+
+        const log = seededSet.size < targetCount ? console.warn : console.log;
+        log(`[BotManager] ${stake} birr: robots in round ${seededSet.size}/${targetCount}`);
     }
 
     // Buys this robot's cards for the round: random free cards, or exactly
@@ -374,7 +401,12 @@ class BotManager {
         }
         if (seededSet.has(botId)) return false;
 
-        const game = await Game.findById(gameId);
+        // Only what a purchase needs — not every card's numbers and marks
+        const game = await Game.findById(
+            gameId,
+            { status: 1, stakePerCard: 1, cardSalt: 1, 'cards.cardId': 1, 'cards.ownerId': 1 },
+            { lean: true }
+        );
         if (!game || game.status !== 'waiting') {
             console.warn(`[BotManager] ${stake} birr: bot ${botId} skipped — round is ${game ? game.status : 'missing'}`);
             return false;
@@ -451,20 +483,37 @@ class BotManager {
 
         // Atomic write guarded against another writer taking the same card IDs
         // between our read above and this write.
-        const updated = await Game.findOneAndUpdate(
+        // No document comes back — only whether the write happened
+        const updated = await Game.updateOne(
             { _id: gameId, status: 'waiting', 'cards.cardId': { $nin: cardIds } },
-            { $push: { cards: { $each: newCards } }, $inc: { totalStake: totalCost } },
-            { returnDocument: 'after' }
+            { $push: { cards: { $each: newCards } }, $inc: { totalStake: totalCost } }
         );
 
-        if (!updated) {
+        if (!updated || updated.modifiedCount === 0) {
             await walletService.addBalance(botId, totalCost); // lost the race — refund and skip this round
             return false;
         }
 
         seededSet.add(botId);
-        engine.io.to(`room-${stake}`).emit('gameState', await engine.getGameState());
+        this.scheduleStateEmit(stake, engine);
         return true;
+    }
+
+    // Robot purchases share one gameState broadcast per room, sent at most
+    // every STATE_EMIT_COALESCE_MS — 150 robots joining don't mean 150 full
+    // game reads and broadcasts. (The countdown also broadcasts every second.)
+    scheduleStateEmit(stake, engine) {
+        if (this.stateEmitTimers.has(stake)) return;
+        const timer = setTimeout(async () => {
+            this.stateEmitTimers.delete(stake);
+            try {
+                engine.io.to(`room-${stake}`).emit('gameState', await engine.getGameState());
+            } catch (err) {
+                console.error(`[BotManager] gameState broadcast failed (stake ${stake}):`, err.message);
+            }
+        }, STATE_EMIT_COALESCE_MS);
+        timer.unref?.();
+        this.stateEmitTimers.set(stake, timer);
     }
 
     // Card cooldown: a card that won recently can't be picked by players, so
@@ -535,46 +584,137 @@ class BotManager {
         holders.clear();
     }
 
-    async handleNumberCalled(stake, engine, gameId, number) {
+    // The robot cards of the round being played, read once per round and kept
+    // in memory: cards can't change once play has started. Concurrent callers
+    // share the one read.
+    loadRobotRound(stake, gameId) {
+        const key = String(gameId);
+        const cached = this.robotRoundByStake.get(stake);
+        if (cached && cached.gameId === key) return cached.ready;
+
+        const round = { gameId: key, cards: [], claimed: new Set(), claiming: new Set() };
+        round.ready = withRetry(`robot cards for ${stake} birr`, () =>
+            Game.findById(gameId, { 'cards.cardId': 1, 'cards.ownerId': 1, 'cards.numbers': 1 }, { lean: true })
+        ).then(game => {
+            round.cards = (game?.cards || []).filter(c => String(c.ownerId).startsWith('bot_'));
+            return round;
+        });
+        // A failed read isn't cached — the next number tries again
+        round.ready.catch(() => {
+            if (this.robotRoundByStake.get(stake) === round) this.robotRoundByStake.delete(stake);
+        });
+        this.robotRoundByStake.set(stake, round);
+        return round.ready;
+    }
+
+    // A number was called. Robots act on it before it's even sent to players
+    // (the engine's 'numberReady' event).
+    async handleNumberCalled(stake, engine, gameId, number, drawnNumbers) {
         if (String(engine.currentGameId) !== String(gameId)) return;
-        // Both reads at once — every millisecond here is reaction time
-        const [game, cfg] = await Promise.all([
-            Game.findById(gameId),
-            BotRoomConfig.findOne({ stake }).lean()
-        ]);
-        // 'settling' too: once someone claims, the engine still accepts a tie
-        // on the same number — humans can mark and claim then, so robots must too
+        try {
+            await this.loadRobotRound(stake, gameId);
+        } catch (err) {
+            console.error(`[BotManager] ${stake} birr: robot cards unavailable (${err.message}) — marking card by card`);
+            return this.markEachRobotCard(engine, gameId);
+        }
+        await this.markAndClaimRobots(stake, engine, gameId, drawnNumbers, number);
+    }
+
+    // Marks and claims for every robot in the round with ONE database write,
+    // whatever the number of robots:
+    //  - robots mark every called number, so a robot card's marks are always
+    //    its called numbers plus FREE — which cards are complete is worked out
+    //    here in memory, no reads needed;
+    //  - one bulkWrite adds `number` (when given) to every robot card that has
+    //    it, and for each complete card all of its called numbers, so a mark
+    //    missed earlier (a failed write while the server was busy) is caught up;
+    //  - then every complete card's robot claims at once.
+    // Every robot card is checked each time, not only the ones that just got
+    // a mark, so a claim that failed before is retried on the next number.
+    async markAndClaimRobots(stake, engine, gameId, drawnNumbers, number) {
+        if (String(engine.currentGameId) !== String(gameId)) return;
+        const round = await this.loadRobotRound(stake, gameId);
+        if (round.cards.length === 0) return;
+
+        let drawn = drawnNumbers;
+        if (!Array.isArray(drawn)) {
+            const game = await Game.findById(gameId, { drawnNumbers: 1 }, { lean: true });
+            drawn = game?.drawnNumbers || [];
+        }
+        const called = new Set(drawn);
+        const calledMarks = ['FREE', ...drawn];
+
+        // One complete card per robot account is enough — one win per account
+        const complete = [];
+        const seen = new Set();
+        for (const card of round.cards) {
+            if (round.claimed.has(card.ownerId) || seen.has(card.ownerId)) continue;
+            if (!engine.fullCheckWin(card.numbers, calledMarks)) continue;
+            seen.add(card.ownerId);
+            complete.push(card);
+        }
+
+        const inPlay = { _id: gameId, status: { $in: PLAYABLE_STATUSES } };
+        const ops = [];
+        if (number) {
+            ops.push({ updateOne: {
+                filter: inPlay,
+                update: { $addToSet: { 'cards.$[c].markedNumbers': number } },
+                arrayFilters: [{ 'c.ownerId': { $regex: '^bot_' }, 'c.numbers': number }]
+            } });
+        }
+        for (const card of complete) {
+            ops.push({ updateOne: {
+                filter: inPlay,
+                update: { $addToSet: { 'cards.$[c].markedNumbers': { $each: card.numbers.filter(n => called.has(n)) } } },
+                arrayFilters: [{ 'c.ownerId': card.ownerId, 'c.cardId': card.cardId }]
+            } });
+        }
+        if (ops.length === 0) return;
+
+        try {
+            await withRetry(`robot marks in ${stake} birr`, () => Game.bulkWrite(ops, { ordered: false }));
+        } catch (err) {
+            // Not lost: the next number writes this card's marks again
+            console.error(`[BotManager] ${stake} birr: robot marks failed (${err.message}) — retrying on the next number`);
+            return;
+        }
+
+        for (const card of complete) this.claimForRobot(engine, gameId, round, card);
+    }
+
+    // One claim per robot account at a time; a robot that won is not claimed
+    // again. A claim that failed is left unclaimed, so the next number (or
+    // the next 'claimOpened') tries it again.
+    claimForRobot(engine, gameId, round, card) {
+        const botId = card.ownerId;
+        if (round.claimed.has(botId) || round.claiming.has(botId)) return;
+        round.claiming.add(botId);
+        withRetry(`claim for ${botId}`, () => engine.claimBingoCorrect(gameId, card.cardId, botId))
+            .then(result => {
+                if (result?.success) round.claimed.add(botId);
+                else if (result?.message !== 'Game not active') {
+                    console.warn(`[BotManager] claim for ${botId} card ${card.cardId} refused: ${result?.message}`);
+                }
+            })
+            .catch(err => console.error(`[BotManager] claim error for ${botId}:`, err.message))
+            .finally(() => round.claiming.delete(botId));
+    }
+
+    // Fallback when the robot cards couldn't be read: the old card-by-card
+    // marking, with no delay
+    async markEachRobotCard(engine, gameId) {
+        const game = await Game.findById(gameId, { status: 1, drawnNumbers: 1, cards: 1 }, { lean: true });
         if (!game || !PLAYABLE_STATUSES.includes(game.status)) return;
-
-        // Per-room delay config, but never slower than BOT_MARK_DELAY_MS:
-        // robots must mark and claim faster than any human in every room,
-        // whatever was saved from the dashboard
-        const markMax = Math.min(cfg?.markDelayMax ?? BOT_MARK_DELAY_MS[1], BOT_MARK_DELAY_MS[1]);
-        const markMin = Math.min(cfg?.markDelayMin ?? BOT_MARK_DELAY_MS[0], markMax);
-
-        // Any robot card with a called number not yet marked — normally just
-        // the new number, but this also picks up a mark that failed earlier
         const drawn = new Set(game.drawnNumbers);
         const botCards = game.cards.filter(c =>
-            c.ownerId.startsWith('bot_') &&
+            String(c.ownerId).startsWith('bot_') &&
             c.numbers.some(n => drawn.has(n) && !c.markedNumbers.includes(n))
         );
-
-        for (const card of botCards) {
-            const delay = randomDelayMs(markMin, markMax);
-            setTimeout(() => {
-                // The first try reuses the game just read instead of reading it
-                // again; a retry reads fresh
-                let prefetched = game;
-                withRetry(`mark for ${card.ownerId}`, () => {
-                    const g = prefetched;
-                    prefetched = null;
-                    return this.markAndMaybeClaim(engine, gameId, card.ownerId, card.cardId, g);
-                }).catch(err =>
-                    console.error(`[BotManager] mark error for ${card.ownerId}:`, err.message)
-                );
-            }, delay);
-        }
+        await Promise.all(botCards.map(card =>
+            withRetry(`mark for ${card.ownerId}`, () => this.markAndMaybeClaim(engine, gameId, card.ownerId, card.cardId))
+                .catch(err => console.error(`[BotManager] mark error for ${card.ownerId}:`, err.message))
+        ));
     }
 
     // Marks every called number on this robot card (not only the newest), the
@@ -602,7 +742,12 @@ class BotManager {
         const updated = await Game.findOneAndUpdate(
             { _id: gameId, status: { $in: PLAYABLE_STATUSES } },
             { $addToSet: { 'cards.$[c].markedNumbers': { $each: toMark } } },
-            { arrayFilters: [{ 'c.ownerId': botId, 'c.cardId': cardId }], returnDocument: 'after' }
+            {
+                arrayFilters: [{ 'c.ownerId': botId, 'c.cardId': cardId }],
+                returnDocument: 'after',
+                projection: { cards: { $elemMatch: { ownerId: botId, cardId } } },
+                lean: true
+            }
         );
         if (!updated) return;
 
