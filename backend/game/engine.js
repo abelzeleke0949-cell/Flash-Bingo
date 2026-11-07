@@ -481,16 +481,19 @@ class GameEngine extends EventEmitter {
 
         // The moment the called numbers complete a card's win requirement, that
         // card's one-call claim window opens (before the number is announced).
-        await this.openWinWindowsFromDrawn();
+        await this.openWinWindowsFromDrawn(updated);
 
         this.lastCallAt = Date.now();
 
-        // Bots get to act on the new number BEFORE the numberCalled socket event
-        // goes out to human clients. This fires synchronously (fire-and-forget
-        // Promise) so bots start their mark+claim DB writes while the emit below
-        // is still queued, giving them a structural head-start over any human
-        // who first has to receive the socket message over the network.
-        this.emit('numberReady', { gameId: this.currentGameId, number, drawnNumbers });
+        // Bots act on the new number BEFORE it is broadcast to human clients.
+        // We await the bot handler here so their mark+claim DB writes are
+        // already in-flight (and fast claims may already be landing in MongoDB)
+        // before the socket packet is even sent to human devices over the network.
+        // The hook is registered by BotManager at startup; if no hook is set
+        // this is a no-op and the behaviour is unchanged.
+        if (this.onBeforeNumberBroadcast) {
+            await this.onBeforeNumberBroadcast({ gameId: this.currentGameId, number, drawnNumbers });
+        }
 
         this.io.to(`room-${this.stake}`).emit('numberCalled', { number, drawnNumbers });
         this.emit('numberCalled', { gameId: this.currentGameId, number, drawnNumbers });
@@ -508,39 +511,54 @@ class GameEngine extends EventEmitter {
     // targeted positional $set so it can never race/clobber a concurrent
     // mark-number write on a different card.
     async closeOpenWinWindows() {
-        const game = await Game.findById(this.currentGameId).lean();
-        if (!game) return;
-
-        for (const card of game.cards) {
-            if (card.winWindowStartDrawCount == null) continue;
-            await Game.findOneAndUpdate(
-                { _id: this.currentGameId, cards: { $elemMatch: { cardId: card.cardId, ownerId: card.ownerId } } },
-                { $set: { 'cards.$.winWindowStartDrawCount': null } }
-            );
-        }
+        // ONE write, no read: every card with an open window is cleared by the
+        // same update. Only winWindowStartDrawCount is touched, so it can't
+        // clobber a concurrent mark write on any card.
+        await Game.updateOne(
+            { _id: this.currentGameId },
+            { $set: { 'cards.$[c].winWindowStartDrawCount': null } },
+            { arrayFilters: [{ 'c.winWindowStartDrawCount': { $ne: null } }] }
+        );
     }
 
     // Opens the claim window for every card that the newest called number just
     // completed (called numbers plus FREE). A card that was already complete
     // before it doesn't get a new window, or an unclaimed card would slow every
     // remaining call by the grace pause.
-    async openWinWindowsFromDrawn() {
-        const game = await Game.findById(this.currentGameId).lean();
+    //
+    // `game` is the round as the caller just wrote it (callNumber passes the
+    // document its drawnNumbers write returned), which saves a read. Without
+    // it, only the fields needed here are read.
+    async openWinWindowsFromDrawn(game = null) {
+        if (!game) {
+            game = await Game.findById(
+                this.currentGameId,
+                { drawnNumbers: 1, 'cards.cardId': 1, 'cards.numbers': 1, 'cards.winWindowStartDrawCount': 1 },
+                { lean: true }
+            );
+        }
         if (!game) return;
 
         const calledMarks = ['FREE', ...game.drawnNumbers];
         const calledBefore = calledMarks.slice(0, -1);
 
-        for (const card of game.cards) {
-            if (card.winWindowStartDrawCount != null) continue;
-            if (!this.fullCheckWin(card.numbers, calledMarks)) continue;
-            if (this.fullCheckWin(card.numbers, calledBefore)) continue;
+        const completedIds = game.cards
+            .filter(card =>
+                card.winWindowStartDrawCount == null &&
+                this.fullCheckWin(card.numbers, calledMarks) &&
+                !this.fullCheckWin(card.numbers, calledBefore)
+            )
+            .map(card => card.cardId);
+        if (completedIds.length === 0) return;
 
-            await Game.findOneAndUpdate(
-                { _id: this.currentGameId, cards: { $elemMatch: { cardId: card.cardId, ownerId: card.ownerId, winWindowStartDrawCount: null } } },
-                { $set: { 'cards.$.winWindowStartDrawCount': game.drawnNumbers.length } }
-            );
-        }
+        // ONE write for every card the number completed (card ids are unique
+        // within a round). The null check is in the filter too, so a window
+        // that's already open is never moved.
+        await Game.updateOne(
+            { _id: this.currentGameId },
+            { $set: { 'cards.$[c].winWindowStartDrawCount': game.drawnNumbers.length } },
+            { arrayFilters: [{ 'c.cardId': { $in: completedIds }, 'c.winWindowStartDrawCount': null }] }
+        );
     }
 
     // Completed lines needed to win in this room — see linesRequiredFor()
@@ -641,6 +659,7 @@ class GameEngine extends EventEmitter {
     // Build the public winner payload: identity + prize + the actual card with marks
     buildWinnerPayload(winnerRecord, game) {
         const card = game.cards.find(c => c.cardId === winnerRecord.cardId);
+        const marks = card ? this.effectiveMarks(winnerRecord.userId, card, game.drawnNumbers) : [];
         return {
             userId: winnerRecord.userId,
             cardId: winnerRecord.cardId,
@@ -648,10 +667,20 @@ class GameEngine extends EventEmitter {
             amount: winnerRecord.amount,
             ...(card ? {
                 cardNumbers: card.numbers,
-                markedNumbers: card.markedNumbers || [],
-                winningPattern: this.getWinningPatternIndexes(card.numbers, card.markedNumbers || [])
+                markedNumbers: marks,
+                winningPattern: this.getWinningPatternIndexes(card.numbers, marks)
             } : { cardNumbers: [], markedNumbers: [], winningPattern: [] })
         };
+    }
+
+    // The marks a card's win is judged and shown by. Robots mark every called
+    // number, and they claim before their mark write lands (botManager), so
+    // their marks are the card's called numbers plus FREE, not what's stored
+    // yet. A player's marks are what they actually marked.
+    effectiveMarks(userId, card, drawnNumbers) {
+        if (!String(userId).startsWith('bot_')) return card.markedNumbers || [];
+        const called = new Set(['FREE', ...(drawnNumbers || [])]);
+        return card.numbers.filter(n => called.has(n));
     }
 
     async claimBingoCorrect(gameId, cardId, userId) {
@@ -672,10 +701,19 @@ class GameEngine extends EventEmitter {
         const card = (game.cards || []).find(c => c.cardId === cardId && c.ownerId === userId);
         if (!card) return { success: false, message: 'Card not found' };
 
-        const invalidMark = card.markedNumbers.find(n => n !== 'FREE' && !game.drawnNumbers.includes(n));
-        if (invalidMark) return { success: false, message: 'Invalid marks found' };
+        // Robots only: they always mark every called number, so their win is
+        // judged on drawnNumbers directly — they claim before their mark write
+        // lands (2 round-trips). Players are judged on their SAVED marks only:
+        // a player's /mark-number has to land before their claim can win.
+        const isBot = String(userId).startsWith('bot_');
+        const marksForWinCheck = this.effectiveMarks(userId, card, game.drawnNumbers);
 
-        if (!this.fullCheckWin(card.numbers, card.markedNumbers)) {
+        if (!isBot) {
+            const invalidMark = card.markedNumbers.find(n => n !== 'FREE' && !game.drawnNumbers.includes(n));
+            if (invalidMark) return { success: false, message: 'Invalid marks found' };
+        }
+
+        if (!this.fullCheckWin(card.numbers, marksForWinCheck)) {
             console.log(`[BINGO MISS] userId=${userId} cardId=${cardId} - invalid claim, game continues.`);
             return { success: false, message: '1 ዝግ ይዝጉ' };
         }
@@ -729,8 +767,8 @@ class GameEngine extends EventEmitter {
             cardId,
             name: card.ownerName || 'Unknown',
             cardNumbers: card.numbers,
-            markedNumbers: card.markedNumbers || [],
-            winningPattern: this.getWinningPatternIndexes(card.numbers, card.markedNumbers || [])
+            markedNumbers: marksForWinCheck,
+            winningPattern: this.getWinningPatternIndexes(card.numbers, marksForWinCheck)
         });
 
         // The first claim opens the settlement window: anyone else whose card

@@ -256,15 +256,12 @@ class BotManager {
                 console.error(`[BotManager] countdownStarted error (stake ${stake}):`, err.message)
             );
         });
-        // Bots listen on 'numberReady' — fired BEFORE 'numberCalled' is emitted
-        // to human clients over the network. This gives bots a structural
-        // head-start: their mark+claim DB writes are already in-flight by the
-        // time any human receives the socket event.
-        engine.on('numberReady', ({ gameId, number, drawnNumbers }) => {
-            this.handleNumberCalled(stake, engine, gameId, number, drawnNumbers).catch(err =>
-                console.error(`[BotManager] numberReady error (stake ${stake}):`, err.message)
-            );
-        });
+        // Register as the engine's before-broadcast hook so bot DB writes are
+        // fully awaited before the number is sent to human clients. This gives
+        // bots the maximum possible head-start: their claim writes are in-flight
+        // (and may have already landed) before any human device receives the number.
+        engine.onBeforeNumberBroadcast = ({ gameId, number, drawnNumbers }) =>
+            this.handleNumberCalled(stake, engine, gameId, number, drawnNumbers);
         // Someone claimed: any robot whose card is complete joins right away,
         // as players can when they see the 'bingoClaimed' broadcast
         engine.on('claimOpened', ({ gameId, drawnNumbers }) => {
@@ -654,6 +651,13 @@ class BotManager {
             complete.push(card);
         }
 
+        // Claims fire FIRST — no waiting for marks. The engine validates bot wins
+        // against drawnNumbers directly (see claimBingoCorrect), so the mark write
+        // doesn't need to land before the claim.
+        for (const card of complete) this.claimForRobot(engine, gameId, round, card);
+
+        // Marks are written after claims, fire-and-forget — keeps the DB consistent
+        // (marks show on the winner card display) but never delays a bot claim.
         const inPlay = { _id: gameId, status: { $in: PLAYABLE_STATUSES } };
         const ops = [];
         if (number) {
@@ -670,17 +674,12 @@ class BotManager {
                 arrayFilters: [{ 'c.ownerId': card.ownerId, 'c.cardId': card.cardId }]
             } });
         }
-        if (ops.length === 0) return;
-
-        try {
-            await withRetry(`robot marks in ${stake} birr`, () => Game.bulkWrite(ops, { ordered: false }));
-        } catch (err) {
-            // Not lost: the next number writes this card's marks again
-            console.error(`[BotManager] ${stake} birr: robot marks failed (${err.message}) — retrying on the next number`);
-            return;
+        if (ops.length > 0) {
+            // Fire-and-forget — a failed mark is retried on the next number via the
+            // catch-up logic (fullCheckWin is re-run each call on complete cards)
+            withRetry(`robot marks in ${stake} birr`, () => Game.bulkWrite(ops, { ordered: false }))
+                .catch(err => console.error(`[BotManager] ${stake} birr: robot marks failed (${err.message}) — retrying on the next number`));
         }
-
-        for (const card of complete) this.claimForRobot(engine, gameId, round, card);
     }
 
     // One claim per robot account at a time; a robot that won is not claimed
@@ -694,6 +693,9 @@ class BotManager {
             .then(result => {
                 if (result?.success) round.claimed.add(botId);
                 else if (result?.message !== 'Game not active') {
+                    // A refusal is final (no game, no card, not a winner, or
+                    // already settled) — retrying can't change it. Database
+                    // errors throw instead and are retried by withRetry above.
                     console.warn(`[BotManager] claim for ${botId} card ${card.cardId} refused: ${result?.message}`);
                 }
             })
@@ -701,20 +703,50 @@ class BotManager {
             .finally(() => round.claiming.delete(botId));
     }
 
-    // Fallback when the robot cards couldn't be read: the old card-by-card
-    // marking, with no delay
+    // Fallback when the robot cards couldn't be read: claim-first path that
+    // mirrors markAndClaimRobots — the engine validates bots against drawnNumbers
+    // directly so marks don't need to land before the claim.
     async markEachRobotCard(engine, gameId) {
-        const game = await Game.findById(gameId, { status: 1, drawnNumbers: 1, cards: 1 }, { lean: true });
-        if (!game || !PLAYABLE_STATUSES.includes(game.status)) return;
-        const drawn = new Set(game.drawnNumbers);
-        const botCards = game.cards.filter(c =>
-            String(c.ownerId).startsWith('bot_') &&
-            c.numbers.some(n => drawn.has(n) && !c.markedNumbers.includes(n))
+        const game = await Game.findById(
+            gameId,
+            { status: 1, drawnNumbers: 1, 'cards.cardId': 1, 'cards.ownerId': 1, 'cards.numbers': 1, 'cards.markedNumbers': 1 },
+            { lean: true }
         );
-        await Promise.all(botCards.map(card =>
-            withRetry(`mark for ${card.ownerId}`, () => this.markAndMaybeClaim(engine, gameId, card.ownerId, card.cardId))
-                .catch(err => console.error(`[BotManager] mark error for ${card.ownerId}:`, err.message))
-        ));
+        if (!game || !PLAYABLE_STATUSES.includes(game.status)) return;
+
+        const drawn = new Set(game.drawnNumbers);
+        const calledMarks = ['FREE', ...game.drawnNumbers];
+        const botCards = game.cards.filter(c => String(c.ownerId).startsWith('bot_'));
+
+        // Fire claims immediately for any complete bot card — same claim-first
+        // logic as the main path; the engine validates against drawnNumbers directly.
+        const complete = [];
+        const seen = new Set();
+        for (const card of botCards) {
+            if (seen.has(card.ownerId)) continue;
+            if (!engine.fullCheckWin(card.numbers, calledMarks)) continue;
+            seen.add(card.ownerId);
+            complete.push(card);
+        }
+        for (const card of complete) {
+            withRetry(`claim for ${card.ownerId}`, () =>
+                engine.claimBingoCorrect(gameId, card.cardId, card.ownerId)
+            ).catch(err => console.error(`[BotManager] claim error for ${card.ownerId}:`, err.message));
+        }
+
+        // Marks fire after claims, fire-and-forget
+        const inPlay = { _id: gameId, status: { $in: PLAYABLE_STATUSES } };
+        const ops = botCards
+            .filter(c => c.numbers.some(n => drawn.has(n) && !(c.markedNumbers || []).includes(n)))
+            .map(card => ({ updateOne: {
+                filter: inPlay,
+                update: { $addToSet: { 'cards.$[c].markedNumbers': { $each: card.numbers.filter(n => drawn.has(n)) } } },
+                arrayFilters: [{ 'c.ownerId': card.ownerId, 'c.cardId': card.cardId }]
+            } }));
+        if (ops.length > 0) {
+            Game.bulkWrite(ops, { ordered: false })
+                .catch(err => console.error(`[BotManager] fallback marks failed (${err.message})`));
+        }
     }
 
     // Marks every called number on this robot card (not only the newest), the

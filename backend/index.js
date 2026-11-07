@@ -894,12 +894,13 @@ app.post('/api/mark-number', requireTelegramAuth, gameLimiter, async (req, res) 
 app.post('/api/claim-bingo', requireTelegramAuth, gameLimiter, async (req, res) => {
     const telegramId = req.user.telegramId;
     const { cardId, stake } = req.body;
-    
+
     const engine = engines[stake];
     if (!engine) {
         return res.status(400).json({ error: 'Invalid room stake' });
     }
 
+    // Players are judged on their saved marks only (see claimBingoCorrect)
     const result = await engine.claimBingoCorrect(engine.currentGameId, cardId, telegramId);
     
     if (result.success) {

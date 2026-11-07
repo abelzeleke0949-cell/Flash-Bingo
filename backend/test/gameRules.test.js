@@ -187,31 +187,51 @@ test('cancel-refund does nothing once the round has started', async () => {
 // Top row B1 I16 N31 G46 O61 — one line, enough in the 10 birr room
 const ROW_CARD = ['B1', 'I16', 'N31', 'G46', 'O61', ...Array(7).fill('X'), 'FREE', ...Array(12).fill('Y')];
 
-test('closing a missed claim window adds no extra line to the card', async () => {
+test('closing claim windows is one write that only clears the window, with no read', async () => {
     const engine = bareEngine();
-    Game.findById = () => query({ drawnNumbers: ['B1'], cards: [{ cardId: '1', ownerId: 'me', winWindowStartDrawCount: 5 }] });
-    let update;
-    Game.findOneAndUpdate = async (_f, upd) => { update = upd; };
+    let reads = 0;
+    const writes = [];
+    Game.findById = () => { reads++; return query(null); };
+    Game.updateOne = async (_f, update, options) => { writes.push({ update, options }); };
     await engine.closeOpenWinWindows();
-    assert.deepEqual(update, { $set: { 'cards.$.winWindowStartDrawCount': null } });
+    assert.equal(reads, 0);
+    assert.deepEqual(writes, [{
+        update: { $set: { 'cards.$[c].winWindowStartDrawCount': null } },
+        options: { arrayFilters: [{ 'c.winWindowStartDrawCount': { $ne: null } }] }
+    }]);
 });
 
-test('a claim window opens only on the number that completes the card', async () => {
+test('a claim window opens only on the number that completes the card, in one write', async () => {
     const engine = bareEngine();
-    const opened = [];
-    Game.findOneAndUpdate = async (f) => { opened.push(f.cards.$elemMatch.cardId); };
+    const writes = [];
+    Game.updateOne = async (_f, update, options) => { writes.push({ update, options }); };
 
     // Newest number B2: card 1 was already complete before it (its window
-    // was missed), card 2's top row is completed by it
-    Game.findById = () => query({
+    // was missed), cards 2 and 3 are both completed by it
+    const game = {
         drawnNumbers: ['B1', 'I16', 'N31', 'G46', 'O61', 'B2'],
         cards: [
             { cardId: '1', ownerId: 'a', numbers: ROW_CARD, winWindowStartDrawCount: null },
-            { cardId: '2', ownerId: 'b', numbers: ['B2', ...ROW_CARD.slice(1)], winWindowStartDrawCount: null }
+            { cardId: '2', ownerId: 'b', numbers: ['B2', ...ROW_CARD.slice(1)], winWindowStartDrawCount: null },
+            { cardId: '3', ownerId: 'c', numbers: ['B2', ...ROW_CARD.slice(1)], winWindowStartDrawCount: null }
         ]
+    };
+    await engine.openWinWindowsFromDrawn(game);
+    assert.equal(writes.length, 1);
+    assert.deepEqual(writes[0].update, { $set: { 'cards.$[c].winWindowStartDrawCount': 6 } });
+    assert.deepEqual(writes[0].options.arrayFilters, [{ 'c.cardId': { $in: ['2', '3'] }, 'c.winWindowStartDrawCount': null }]);
+});
+
+test('no claim window write when the number completes no card', async () => {
+    const engine = bareEngine();
+    let writes = 0;
+    Game.updateOne = async () => { writes++; };
+    Game.findById = () => query({
+        drawnNumbers: ['B1', 'I16'],
+        cards: [{ cardId: '1', ownerId: 'a', numbers: ROW_CARD, winWindowStartDrawCount: null }]
     });
     await engine.openWinWindowsFromDrawn();
-    assert.deepEqual(opened, ['2']);
+    assert.equal(writes, 0);
 });
 
 test('a card claimed after its window closed still wins with the normal line count', async () => {
@@ -228,6 +248,41 @@ test('a card claimed after its window closed still wins with the normal line cou
     const result = await engine.claimBingoCorrect('g1', '1', 'me');
     clearTimeout(engine.settleTimer);
     assert.equal(result.success, true);
+});
+
+// ---------- only robots claim before their marks are saved ----------
+// The whole top row is called, but the last mark (O61) hasn't been saved yet
+function pendingMarkSetup(ownerId) {
+    const engine = bareEngine();
+    engine.state = 'PLAYING';
+    const game = {
+        status: 'active',
+        drawnNumbers: ['B1', 'I16', 'N31', 'G46', 'O61'],
+        winners: [],
+        cards: [{ cardId: '1', ownerId, numbers: ROW_CARD, markedNumbers: ['FREE', 'B1', 'I16', 'N31', 'G46'] }]
+    };
+    const s = { engine, claimed: false };
+    Game.findById = async () => game;
+    Game.findOneAndUpdate = async () => {
+        s.claimed = true;
+        return { ...game, winners: [{ userId: ownerId }] };
+    };
+    return s;
+}
+
+test('a player must have the mark saved before the claim wins', async () => {
+    const s = pendingMarkSetup('me');
+    const result = await s.engine.claimBingoCorrect('g1', '1', 'me');
+    assert.equal(result.success, false);
+    assert.equal(s.claimed, false);
+});
+
+test('a robot wins on the called numbers before its mark is saved', async () => {
+    const s = pendingMarkSetup('bot_1');
+    const result = await s.engine.claimBingoCorrect('g1', '1', 'bot_1');
+    clearTimeout(s.engine.settleTimer);
+    assert.equal(result.success, true);
+    assert.equal(s.claimed, true);
 });
 
 // ---------- robots ----------
@@ -590,13 +645,11 @@ test('a robot with several complete cards claims once', async () => {
     assert.equal(s.claims.length, 1);
 });
 
-test('when the mark write fails, nobody claims and it is redone on the next number', async () => {
+test('claims fire even when the mark write fails (fire-and-forget marks)', async () => {
     const s = batchSetup([{ cardId: '5', ownerId: 'bot_1', numbers: ROW_CARD }]);
     s.bulkWrite = async () => { throw new Error('not primary'); };
     await s.manager.handleNumberCalled(10, s.engine, 'g1', 'O61', ROW);
-    assert.deepEqual(s.claims, []);
-    s.bulkWrite = null;
-    await s.manager.handleNumberCalled(10, s.engine, 'g1', 'B2', [...ROW, 'B2']);
+    // Claims are decoupled from marks: the claim fires before the (failing) bulkWrite
     assert.deepEqual(s.claims, [['bot_1', '5']]);
 });
 

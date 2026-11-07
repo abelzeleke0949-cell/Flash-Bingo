@@ -442,7 +442,7 @@ function App() {
 
   const claimBingo = useCallback((cardId) => {
     if (!user) return Promise.resolve({ success: false });
-    
+
     return fetch('/api/claim-bingo', {
       method: 'POST',
       headers: getAuthHeaders(),
