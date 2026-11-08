@@ -40,5 +40,7 @@ gameSchema.index({ status: 1, stakePerCard: 1 });
 
 // Index for finished games history
 gameSchema.index({ status: 1, startTime: -1 });
+// Recent finished rounds of one room (robot card selection reads the last N)
+gameSchema.index({ stakePerCard: 1, status: 1, startTime: -1 });
 
 module.exports = mongoose.model('Game', gameSchema);

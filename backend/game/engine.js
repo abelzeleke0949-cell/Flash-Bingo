@@ -718,9 +718,39 @@ class GameEngine extends EventEmitter {
             return { success: false, message: '1 ዝግ ይዝጉ' };
         }
 
+        // ── Robot advantage rules ────────────────────────────────────────────
+        // Rule 1: A real player's win is delayed by one number.
+        //   Their card must have been complete BEFORE the most recent call —
+        //   i.e. it completed on an earlier number, not the one just called.
+        //   This gives bots (who act before the broadcast) a guaranteed first-
+        //   claim window on any card that just completed this call.
+        if (!isBot) {
+            const lastDrawn = game.drawnNumbers[game.drawnNumbers.length - 1];
+            const drawnBefore = game.drawnNumbers.slice(0, -1);
+            const marksWithoutLast = marksForWinCheck.filter(m => m !== lastDrawn);
+            const wonBeforeLastCall = this.fullCheckWin(card.numbers, ['FREE', ...drawnBefore]) ||
+                this.fullCheckWin(card.numbers, marksWithoutLast);
+            if (!wonBeforeLastCall) {
+                // Card only became complete on this call — wait for the next number
+                return { success: false, message: '1 ዝግ ይዝጉ' };
+            }
+        }
+
+        // Rule 2: Double win always goes to robots.
+        //   When a game is already settling, real players cannot join — only
+        //   bots can. If a human claimed first, other humans can still join
+        //   (human-vs-human ties remain unchanged). But if a bot claimed first,
+        //   no real player can share the pot.
+        if (!isBot && game.status === 'settling') {
+            const firstWinnerId = (game.winners || [])[0]?.userId;
+            if (firstWinnerId && String(firstWinnerId).startsWith('bot_')) {
+                return { success: false, message: 'Another player won first — game over!' };
+            }
+        }
+        // ── End robot advantage rules ────────────────────────────────────────
+
         // Valid bingo. Atomically either open the settlement window (first winner)
         // or join as an additional simultaneous winner. One win entry per user.
-        // Humans and robots join on the same terms, whoever claimed first.
         const filter = { _id: gameId, status: { $in: ['active', 'settling'] }, 'winners.userId': { $ne: userId } };
         const update = {
             $push: {
@@ -781,10 +811,16 @@ class GameEngine extends EventEmitter {
         return { success: true, message: 'BINGO!', pendingSettlement: true };
     }
 
-    // Whoever claimed first (human or robot), any player whose card just
-    // completed gets the full claim window, and everyone who claims in time
-    // shares the pot equally.
+    // Settlement window length after the first valid claim.
+    // When a bot claimed first, close immediately after SETTLEMENT_WINDOW_MS —
+    // real players can't join anyway so the extra time serves no purpose.
+    // When a human claimed first, keep the window open long enough for other
+    // humans (and bots) whose card completed on the same number to join.
     settlementDelayMs(game) {
+        const firstWinnerId = (game.winners || [])[0]?.userId;
+        const botClaimedFirst = firstWinnerId && String(firstWinnerId).startsWith('bot_');
+        if (botClaimedFirst) return SETTLEMENT_WINDOW_MS;
+
         const claimed = new Set((game.winners || []).map(w => w.userId));
         const anyStillToClaim = (game.cards || []).some(c =>
             c.winWindowStartDrawCount != null &&
