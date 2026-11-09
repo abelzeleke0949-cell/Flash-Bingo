@@ -15,7 +15,7 @@ const User = require('../models/User');
 const BotRoomConfig = require('../models/BotRoomConfig');
 const BotName = require('../models/BotName');
 const walletService = require('../services/walletService');
-const { generateCard, TOTAL_CARDS } = require('../game/engine');
+const { generateCard, TOTAL_CARDS, linesRequiredFor } = require('../game/engine');
 
 const FORCE_FILL_AT_SECONDS = 40; // countdown is 45s — guarantee the room is full by here
 const MIN_BOTS_PER_ROUND = 2; // floor so a misconfigured botCount can never strand the countdown
@@ -44,15 +44,44 @@ const MAX_BOT_CARDS = 3;
 // When a bot gets multiple cards, minimum number of cards
 const MIN_MULTI_CARDS = 2;
 
-// Card selection. Robots study the numbers this room has been calling lately
-// and favour cards that carry them, the same memory sharp human players use.
-// The most recent finished round counts most; each older round decays a little.
+// Card selection. Robots pick cards the way a sharp regular does, from this
+// room's own history (see buildCardSelectionProfile / cardBaseScores):
+//  1. Hot numbers — numbers the room has been calling lately. Newer rounds
+//     count more, and a number called early in a round counts more than one
+//     called just before the bingo.
+//  2. Winning numbers — numbers that sat on the cards that actually won.
+//  3. Hot lines — a card wins by completing lines, so hot numbers packed into
+//     one row / column / diagonal beat the same numbers scattered around.
+//  4. Winner cards — card numbers that keep winning in this room. Only wins
+//     on the same deck shuffle count: after a shuffle a number is a new grid.
+// Rounds studied for hot numbers; the newest counts 1, each older x DECAY
 const RECENT_DRAW_ROUNDS = 20;
 const RECENT_DRAW_DECAY = 0.85;
-// How much a robot trusts its own hot-number ranking: 0 = always the single
+// The first call of a round weighs (1 + EARLY_CALL_BONUS)x, the last call 1x
+const EARLY_CALL_BONUS = 0.5;
+// A called number that was on a winning card weighs (1 + this)x
+const WINNING_NUMBER_BONUS = 0.5;
+// Rounds studied for winner cards (a longer memory than hot numbers)
+const WINNER_CARD_ROUNDS = 200;
+const WINNER_CARD_DECAY = 0.98;
+// Mix of the signals in a card's score (each signal is 0..1; these sum to 1)
+const SCORE_WEIGHT_NUMBERS = 0.35;
+const SCORE_WEIGHT_LINES = 0.35;
+const SCORE_WEIGHT_WINNER_CARD = 0.30;
+// How much a robot trusts its own ranking: 0 = always the single
 // best-scoring card (every robot would pick the same one), 1 = fully random.
 // A little noise keeps robot choices varied the way human choices are.
 const HUMAN_CARD_CHOICE_JITTER = 0.15;
+
+// The 12 lines of a 5x5 card (flat row-major indexes): 5 rows, 5 columns,
+// 2 diagonals
+const CARD_LINES = (() => {
+    const lines = [];
+    for (let r = 0; r < 5; r++) lines.push([0, 1, 2, 3, 4].map(c => r * 5 + c));
+    for (let c = 0; c < 5; c++) lines.push([0, 1, 2, 3, 4].map(r => r * 5 + c));
+    lines.push([0, 6, 12, 18, 24], [4, 8, 12, 16, 20]);
+    return lines;
+})();
 
 // Every room has 500 cards
 function cardRangeForStake() {
@@ -100,53 +129,135 @@ function cardNumbersFor(cardId, salt) {
     return numbers;
 }
 
-// number -> how strongly the room has been calling it lately. `games` is the
-// most recent finished rounds, newest first: the newest round has weight 1 and
-// every older one is multiplied by RECENT_DRAW_DECAY.
-function buildRecentNumberWeights(games) {
-    const weights = new Map();
-    let weight = 1;
+const isPlainCardId = (id) => typeof id === 'string' && /^[1-9]\d*$/.test(id);
+
+// What a robot "remembers" about a room, built from its finished rounds
+// (newest first: { drawnNumbers, cardSalt, winners: [{ cardId }] }):
+//   heat:           number -> how strongly the room has been calling it
+//                   (recency x early-call x winning-number bonuses)
+//   cardWinsBySalt: salt -> (cardId -> decayed win count)
+//   rounds:         rounds that fed `heat`
+// Hot numbers come from the newest RECENT_DRAW_ROUNDS rounds; winner cards
+// from all of them (up to WINNER_CARD_ROUNDS).
+function buildCardSelectionProfile(games) {
+    const heat = new Map();
+    const cardWinsBySalt = new Map();
+    let roundWeight = 1;
+    let cardWeight = 1;
+    let rounds = 0;
     for (const game of games || []) {
-        const drawn = game && game.drawnNumbers;
-        if (!Array.isArray(drawn) || drawn.length === 0) continue;
-        for (const number of drawn) {
-            weights.set(number, (weights.get(number) || 0) + weight);
+        if (!game) continue;
+        const salt = game.cardSalt || 0;
+        const winnerIds = [...new Set((game.winners || []).map(w => w && String(w.cardId)).filter(isPlainCardId))];
+
+        const drawn = game.drawnNumbers;
+        if (rounds < RECENT_DRAW_ROUNDS && Array.isArray(drawn) && drawn.length > 0) {
+            // Numbers on this round's winning cards
+            const winningNumbers = new Set();
+            for (const cardId of winnerIds) {
+                for (const n of cardNumbersFor(cardId, salt)) winningNumbers.add(n);
+            }
+            const last = Math.max(1, drawn.length - 1);
+            drawn.forEach((number, pos) => {
+                const early = 1 + EARLY_CALL_BONUS * (1 - pos / last);
+                const won = winningNumbers.has(number) ? 1 + WINNING_NUMBER_BONUS : 1;
+                heat.set(number, (heat.get(number) || 0) + roundWeight * early * won);
+            });
+            roundWeight *= RECENT_DRAW_DECAY;
+            rounds++;
         }
-        weight *= RECENT_DRAW_DECAY;
+
+        if (winnerIds.length > 0) {
+            let wins = cardWinsBySalt.get(salt);
+            if (!wins) cardWinsBySalt.set(salt, (wins = new Map()));
+            for (const cardId of winnerIds) wins.set(cardId, (wins.get(cardId) || 0) + cardWeight);
+        }
+        cardWeight *= WINNER_CARD_DECAY;
     }
-    return weights;
+    return { heat, cardWinsBySalt, rounds, scoreCache: new Map() };
 }
 
-// How many of a card's 24 real numbers are recent hot numbers, weighted by how
-// often and how recently each one was called.
-function scoreCardNumbers(numbers, weights) {
-    if (!weights || weights.size === 0) return 0;
-    let score = 0;
-    for (const number of numbers) {
-        if (number !== 'FREE') score += weights.get(number) || 0;
-    }
-    return score;
+// Old name kept for callers that only want the hot numbers
+function buildRecentNumberWeights(games) {
+    return buildCardSelectionProfile(games).heat;
 }
 
-// Pick free card ids the way a sharp human does: rank every free card by the
-// hot numbers it carries, then take the best — with a little human-sized noise
-// so robot choices don't look machine-identical. With no draw history it falls
-// back to exactly the old uniform random pick.
-function pickHumanLikeCardIds(total, count, takenIds, salt, weights, rng = Math.random) {
+// A card's history-based strength (0..1), from its 25 cells:
+//   numbers: average heat of its 24 real numbers
+//   lines:   average heat of its `linesNeeded` hottest lines (FREE counts as
+//            fully hot — it's always marked)
+// `heat` values are normalised by `maxHeat`.
+function scoreCardNumbers(numbers, heat, maxHeat = null, linesNeeded = 1) {
+    if (!heat || heat.size === 0) return { numbers: 0, lines: 0 };
+    const max = maxHeat || Math.max(...heat.values());
+    if (!(max > 0)) return { numbers: 0, lines: 0 };
+    const cell = numbers.map(n => (n === 'FREE' ? 1 : (heat.get(n) || 0) / max));
+
+    let sum = 0;
+    let real = 0;
+    numbers.forEach((n, i) => {
+        if (n !== 'FREE') { sum += cell[i]; real++; }
+    });
+
+    const lineHeat = CARD_LINES
+        .map(line => line.reduce((s, i) => s + (cell[i] || 0), 0) / line.length)
+        .sort((a, b) => b - a);
+    const k = Math.max(1, Math.min(linesNeeded, lineHeat.length));
+    const lines = lineHeat.slice(0, k).reduce((s, v) => s + v, 0) / k;
+
+    return { numbers: real ? sum / real : 0, lines };
+}
+
+// cardId -> base score for every card 1..total on one deck shuffle, worked
+// out once per (salt, lines) and shared by every robot in the round. Empty
+// when the room has no history yet.
+function cardBaseScores(profile, salt, total, linesNeeded = 1) {
+    const key = `${salt}:${linesNeeded}:${total}`;
+    const cached = profile.scoreCache?.get(key);
+    if (cached) return cached;
+
+    const scores = new Map();
+    const heat = profile.heat || new Map();
+    const wins = profile.cardWinsBySalt?.get(salt) || new Map();
+    const maxHeat = heat.size ? Math.max(...heat.values()) : 0;
+    const maxWins = wins.size ? Math.max(...wins.values()) : 0;
+    if (maxHeat > 0 || maxWins > 0) {
+        for (let n = 1; n <= total; n++) {
+            const cardId = String(n);
+            const s = maxHeat > 0
+                ? scoreCardNumbers(cardNumbersFor(cardId, salt), heat, maxHeat, linesNeeded)
+                : { numbers: 0, lines: 0 };
+            const winner = maxWins > 0 ? (wins.get(cardId) || 0) / maxWins : 0;
+            scores.set(cardId,
+                SCORE_WEIGHT_NUMBERS * s.numbers +
+                SCORE_WEIGHT_LINES * s.lines +
+                SCORE_WEIGHT_WINNER_CARD * winner);
+        }
+    }
+    profile.scoreCache?.set(key, scores);
+    return scores;
+}
+
+// Pick free card ids the way a sharp human does: rank every free card by its
+// history score (hot numbers, hot lines, past wins), then take the best —
+// with a little human-sized noise so robot choices don't look
+// machine-identical. With no history it falls back to a uniform random pick.
+// `profile` is a buildCardSelectionProfile result (a bare heat Map also works).
+function pickHumanLikeCardIds(total, count, takenIds, salt, profile, rng = Math.random, linesNeeded = 1) {
+    if (profile instanceof Map) profile = { heat: profile, cardWinsBySalt: new Map(), scoreCache: new Map() };
+    const scores = profile ? cardBaseScores(profile, salt, total, linesNeeded) : new Map();
+
     const taken = new Set((takenIds || []).map(String));
     const candidates = [];
-    let anySignal = false;
     for (let n = 1; n <= total; n++) {
         const cardId = String(n);
         if (taken.has(cardId)) continue;
-        const score = scoreCardNumbers(cardNumbersFor(cardId, salt), weights);
-        if (score > 0) anySignal = true;
-        candidates.push({ cardId, score });
+        candidates.push({ cardId, score: scores.get(cardId) || 0 });
     }
     if (candidates.length === 0) return [];
     const limit = Math.min(count, candidates.length);
 
-    if (!anySignal) {
+    if (!candidates.some(c => c.score > 0)) {
         for (let i = 0; i < limit; i++) {
             const j = i + Math.floor(rng() * (candidates.length - i));
             [candidates[i], candidates[j]] = [candidates[j], candidates[i]];
@@ -157,7 +268,7 @@ function pickHumanLikeCardIds(total, count, takenIds, salt, weights, rng = Math.
     for (const c of candidates) {
         c.score *= 1 - HUMAN_CARD_CHOICE_JITTER + rng() * 2 * HUMAN_CARD_CHOICE_JITTER;
     }
-    candidates.sort((a, b) => b.score - a.score || a.cardId.localeCompare(b.cardId));
+    candidates.sort((a, b) => b.score - a.score || Number(a.cardId) - Number(b.cardId));
     return candidates.slice(0, limit).map(c => c.cardId);
 }
 
@@ -337,9 +448,10 @@ class BotManager {
         this.robotRoundByStake = new Map();
         // stake -> timer of the pending shared broadcast (scheduleStateEmit)
         this.stateEmitTimers = new Map();
-        // stake -> { gameId, ready }: recent-round hot-number weights, read
-        // once per round and shared by every robot buying in that round
-        this.recentWeightsByStake = new Map();
+        // stake -> { gameId, ready }: the room's card-selection profile (hot
+        // numbers + winner cards), read once per round and shared by every
+        // robot buying in that round
+        this.selectionProfileByStake = new Map();
         for (const stakeKey of Object.keys(engines)) {
             const stake = Number(stakeKey);
             this.seededByStake.set(stake, new Map());
@@ -375,7 +487,7 @@ class BotManager {
         engine.on('gameEnded', ({ gameId }) => {
             this.clearLockHolders(stake);
             this.robotRoundByStake.delete(stake);
-            this.recentWeightsByStake.delete(stake);
+            this.selectionProfileByStake.delete(String(stake));
             this.seededByStake.get(stake)?.delete(String(gameId));
             this.multiCardByStake.get(stake)?.delete(String(gameId));
         });
@@ -393,34 +505,42 @@ class BotManager {
         return BotRoomConfig.findOne({ stake }).lean();
     }
 
-    // The room's recent-round hot-number weights, read once per round and
-    // shared by every robot purchase in it. A failed read isn't cached, so the
-    // next robot retries instead of the whole round falling back to random.
-    recentNumberWeights(stake, gameId) {
+    // The room's card-selection profile (hot numbers, winning numbers, winner
+    // cards — see buildCardSelectionProfile), read once per round and shared
+    // by every robot purchase in it. A failed read isn't cached, so the next
+    // robot retries instead of the whole round falling back to random.
+    cardSelectionProfile(stake, gameId) {
         const key = String(stake);
         const roundKey = String(gameId);
-        const cached = this.recentWeightsByStake.get(key);
+        const cached = this.selectionProfileByStake.get(key);
         if (cached && cached.gameId === roundKey) return cached.ready;
 
         const entry = { gameId: roundKey, ready: null };
-        entry.ready = withRetry(`recent draws for ${stake} birr`, () =>
+        entry.ready = withRetry(`round history for ${stake} birr`, () =>
             Game.find({ stakePerCard: stake, status: 'finished', 'drawnNumbers.0': { $exists: true } })
                 .sort({ startTime: -1, _id: -1 })
-                .limit(RECENT_DRAW_ROUNDS)
-                .select('drawnNumbers')
+                .limit(WINNER_CARD_ROUNDS)
+                .select('drawnNumbers cardSalt winners.cardId')
                 .lean()
         ).then(games => {
-            const weights = buildRecentNumberWeights(games);
-            if (weights.size > 0) {
-                console.log(`[BotManager] ${stake} birr: robots studying ${(games || []).length} recent round(s) — ${weights.size} hot numbers for card selection`);
+            const profile = buildCardSelectionProfile(games);
+            let winnerCards = 0;
+            for (const wins of profile.cardWinsBySalt.values()) winnerCards += wins.size;
+            if (profile.heat.size > 0 || winnerCards > 0) {
+                console.log(`[BotManager] ${stake} birr: robots studied ${(games || []).length} round(s) — ${profile.heat.size} hot numbers over the last ${profile.rounds}, ${winnerCards} winner card(s)`);
             }
-            return weights;
+            return profile;
         });
         entry.ready.catch(() => {
-            if (this.recentWeightsByStake.get(key) === entry) this.recentWeightsByStake.delete(key);
+            if (this.selectionProfileByStake.get(key) === entry) this.selectionProfileByStake.delete(key);
         });
-        this.recentWeightsByStake.set(key, entry);
+        this.selectionProfileByStake.set(key, entry);
         return entry.ready;
+    }
+
+    // Old name kept: just the hot numbers of the room's profile
+    async recentNumberWeights(stake, gameId) {
+        return (await this.cardSelectionProfile(stake, gameId)).heat;
     }
 
     async handleCountdownStarted(stake, engine, gameId) {
@@ -441,9 +561,9 @@ class BotManager {
         }
 
         const bots = await ensureBotPool(stake, targetCount);
-        // Warm the recent-draw cache while robots are still being picked, so
+        // Warm the round-history cache while robots are still being picked, so
         // card selection never waits on the query.
-        this.recentNumberWeights(stake, gameId).catch(() => {});
+        this.cardSelectionProfile(stake, gameId).catch(() => {});
         const picked = shuffled(bots.filter(b => !seededSet.has(b.telegramId)))
             .slice(0, targetCount - seededSet.size);
 
@@ -551,24 +671,27 @@ class BotManager {
             ? MIN_MULTI_CARDS + Math.floor(Math.random() * (MAX_BOT_CARDS - MIN_MULTI_CARDS + 1))
             : 1;
         
-        // Skip cards already bought, cards a player has selected but not yet
-        // paid for (those only live in the engine's softLocks, not the game
-        // doc), and cooldown cards (holdLockedCards gives those to a robot first).
-        const takenIds = [...game.cards.map(c => c.cardId), ...engine.softLocks.keys(), ...engine.lockedCards];
         let cardIds;
         if (forcedCardIds) {
             cardIds = forcedCardIds.filter(id => !game.cards.some(c => c.cardId === id) && !engine.softLocks.has(id));
         } else {
-            // Choose like a sharp human: study the room's recent calls and take
-            // the cards carrying the numbers everyone remembers.
-            let weights = null;
+            // Choose like a sharp human: study the room's history and take the
+            // cards carrying its hot numbers / hot lines, or its winner cards.
+            let profile = null;
             try {
-                weights = await this.recentNumberWeights(stake, gameId);
+                profile = await this.cardSelectionProfile(stake, gameId);
             } catch (err) {
-                console.warn(`[BotManager] ${stake} birr: recent draw history unavailable (${err.message}) — picking a random card`);
+                console.warn(`[BotManager] ${stake} birr: round history unavailable (${err.message}) — picking a random card`);
             }
-            cardIds = weights
-                ? pickHumanLikeCardIds(cardRangeForStake(stake), cardCount, takenIds, game.cardSalt || 0, weights)
+            // Skip cards already bought, cards a player has selected but not
+            // yet paid for (those only live in the engine's softLocks, not the
+            // game doc), and cooldown cards (holdLockedCards gives those to a
+            // robot first). Read after the await above: robots all rank cards
+            // the same way, so a softLock another robot set meanwhile must
+            // count, or two robots chase one top card and the loser sits out.
+            const takenIds = [...game.cards.map(c => c.cardId), ...engine.softLocks.keys(), ...engine.lockedCards];
+            cardIds = profile
+                ? pickHumanLikeCardIds(cardRangeForStake(stake), cardCount, takenIds, game.cardSalt || 0, profile, Math.random, linesRequiredFor(stake))
                 : pickFreeCardIds(cardRangeForStake(stake), cardCount, takenIds);
         }
         if (cardIds.length === 0) {
@@ -964,4 +1087,4 @@ function initBotManager(io, engines) {
     return manager;
 }
 
-module.exports = { initBotManager, syncBotPool, dedupeBotNames, BotManager, buildRecentNumberWeights, scoreCardNumbers, pickHumanLikeCardIds };
+module.exports = { initBotManager, syncBotPool, dedupeBotNames, BotManager, buildCardSelectionProfile, buildRecentNumberWeights, scoreCardNumbers, cardBaseScores, pickHumanLikeCardIds };
