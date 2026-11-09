@@ -11,7 +11,7 @@ const assert = require('node:assert/strict');
 const Game = require('../models/Game');
 const RoomState = require('../models/RoomState');
 const CardLock = require('../models/CardLock');
-const { GameEngine, normalizeCardId, scatteredCallOrder, CARD_COOLDOWN_ROUNDS, REPEAT_WINS_TO_LOCK } = require('../game/engine');
+const { GameEngine, normalizeCardId, scatteredCallOrder, CARD_COOLDOWN_ROUNDS, REPEAT_WINS_TO_LOCK, SETTLEMENT_WINDOW_MS } = require('../game/engine');
 const { BotManager } = require('../services/botManager');
 const BotRoomConfig = require('../models/BotRoomConfig');
 
@@ -354,11 +354,10 @@ test('a player whose card completed shares a win a robot claimed first', async (
     clearTimeout(engine.settleTimer);
 });
 
-test('a robot win stays open the full claim window for a human whose card completed on the same number', () => {
-    const { engine, game } = claimSetup('bot_a');
-    game.cards[0].winWindowStartDrawCount = 1; // the human's card completed on B1
-    engine.lastCallAt = Date.now();
-    assert.ok(engine.settlementDelayMs(game) > 4000);
+test('a real player win is settled immediately, without waiting for the next number', () => {
+    const { engine, game } = claimSetup('human2');
+    game.cards[0].winWindowStartDrawCount = 1; // another card completed on B1
+    assert.equal(engine.settlementDelayMs(game), SETTLEMENT_WINDOW_MS);
 });
 
 test('another robot can still share a win a robot claimed first', async () => {

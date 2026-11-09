@@ -16,11 +16,7 @@ const SETTLEMENT_WINDOW_MS = 1200;
 // Gap between called numbers (was 4000, and 3000 before that). Each voice is
 // about 1.3s of speech (2.5s at most), so it always finishes before the next.
 const NUMBER_CALL_INTERVAL_MS = 3500;
-const WIN_CLAIM_GRACE_MS = 1000; // extra time (3.5s call gap + 1s = 4.5s total) to press BINGO before the next number when a claim window is open
-// Full time a human gets to claim after a number is called — also how long a
-// tie stays open for anyone whose card completed on that number, whoever
-// (human or robot) claimed first
-const HUMAN_CLAIM_WINDOW_MS = NUMBER_CALL_INTERVAL_MS + WIN_CLAIM_GRACE_MS;
+const WIN_CLAIM_GRACE_MS = 1000; // extra time to press BINGO before the next number when a claim window is open
 
 const round2 = (n) => Math.round(n * 100) / 100;
 
@@ -459,7 +455,7 @@ class GameEngine extends EventEmitter {
         if (!game || game.status !== 'active') return;
 
         // Claim windows opened by the previous call end here. A late BINGO
-        // still wins; the window only sets the pause and the human tie hold.
+        // still wins; the window only sets the pause before the next call.
         await this.closeOpenWinWindows();
 
         // A claim can land while the windows above were being lapsed. Only
@@ -483,8 +479,6 @@ class GameEngine extends EventEmitter {
         // card's one-call claim window opens (before the number is announced).
         await this.openWinWindowsFromDrawn(updated);
 
-        this.lastCallAt = Date.now();
-
         // Bots act on the new number BEFORE it is broadcast to human clients.
         // We await the bot handler here so their mark+claim DB writes are
         // already in-flight (and fast claims may already be landing in MongoDB)
@@ -504,8 +498,7 @@ class GameEngine extends EventEmitter {
 
     // The number that completes a card's win requirement opens a claim window
     // lasting until the NEXT number is called; while one is open the next call
-    // waits WIN_CLAIM_GRACE_MS longer, and a human's tie with a robot is held
-    // open (settlementDelayMs). Called at the start of every call, this closes
+    // waits WIN_CLAIM_GRACE_MS longer. Called at the start of every call, this closes
     // every open window. Missing it costs nothing: the card can still claim
     // later with the room's normal line count. Each card is updated with a
     // targeted positional $set so it can never race/clobber a concurrent
@@ -719,24 +712,7 @@ class GameEngine extends EventEmitter {
         }
 
         // ── Robot advantage rules ────────────────────────────────────────────
-        // Rule 1: A real player's win is delayed by one number.
-        //   Their card must have been complete BEFORE the most recent call —
-        //   i.e. it completed on an earlier number, not the one just called.
-        //   This gives bots (who act before the broadcast) a guaranteed first-
-        //   claim window on any card that just completed this call.
-        if (!isBot) {
-            const lastDrawn = game.drawnNumbers[game.drawnNumbers.length - 1];
-            const drawnBefore = game.drawnNumbers.slice(0, -1);
-            const marksWithoutLast = marksForWinCheck.filter(m => m !== lastDrawn);
-            const wonBeforeLastCall = this.fullCheckWin(card.numbers, ['FREE', ...drawnBefore]) ||
-                this.fullCheckWin(card.numbers, marksWithoutLast);
-            if (!wonBeforeLastCall) {
-                // Card only became complete on this call — wait for the next number
-                return { success: false, message: '1 ዝግ ይዝጉ' };
-            }
-        }
-
-        // Rule 2: Double win always goes to robots.
+        // Rule: Double win always goes to robots.
         //   When a game is already settling, real players cannot join — only
         //   bots can. If a human claimed first, other humans can still join
         //   (human-vs-human ties remain unchanged). But if a bot claimed first,
@@ -764,7 +740,7 @@ class GameEngine extends EventEmitter {
         };
         if (game.status === 'active') update.$set = { status: 'settling' };
 
-        // Only what settlementDelayMs needs comes back, not the whole round
+        // Only what the settlement window needs comes back, not the whole round
         const updatedGame = await Game.findOneAndUpdate(filter, update, {
             returnDocument: 'after',
             projection: { winners: 1, 'cards.ownerId': 1, 'cards.winWindowStartDrawCount': 1 },
@@ -788,7 +764,7 @@ class GameEngine extends EventEmitter {
 
         // (Re)start the settlement window so near-simultaneous claims can join
         clearTimeout(this.settleTimer);
-        this.settleTimer = setTimeout(() => this.finalizeSettlement(), this.settlementDelayMs(updatedGame));
+        this.settleTimer = setTimeout(() => this.finalizeSettlement(), this.settlementDelayMs());
 
         // Instantly broadcast the winner's card to the whole room so every
         // player can see exactly how the bingo was made (marks + winning line)
@@ -811,24 +787,13 @@ class GameEngine extends EventEmitter {
         return { success: true, message: 'BINGO!', pendingSettlement: true };
     }
 
-    // Settlement window length after the first valid claim.
-    // When a bot claimed first, close immediately after SETTLEMENT_WINDOW_MS —
-    // real players can't join anyway so the extra time serves no purpose.
-    // When a human claimed first, keep the window open long enough for other
-    // humans (and bots) whose card completed on the same number to join.
-    settlementDelayMs(game) {
-        const firstWinnerId = (game.winners || [])[0]?.userId;
-        const botClaimedFirst = firstWinnerId && String(firstWinnerId).startsWith('bot_');
-        if (botClaimedFirst) return SETTLEMENT_WINDOW_MS;
-
-        const claimed = new Set((game.winners || []).map(w => w.userId));
-        const anyStillToClaim = (game.cards || []).some(c =>
-            c.winWindowStartDrawCount != null &&
-            !claimed.has(c.ownerId)
-        );
-        if (!anyStillToClaim || !this.lastCallAt) return SETTLEMENT_WINDOW_MS;
-        const untilDeadline = this.lastCallAt + HUMAN_CLAIM_WINDOW_MS - Date.now();
-        return Math.max(SETTLEMENT_WINDOW_MS, untilDeadline);
+    // Settlement window length after the first valid claim. It is the same
+    // short window for everyone: a real player's win is paid out right away
+    // instead of waiting out the rest of the number-call interval. The window
+    // only exists so claims that land at almost the same moment can join and
+    // split the pot.
+    settlementDelayMs() {
+        return SETTLEMENT_WINDOW_MS;
     }
 
     // Build and broadcast the final results (all winners + their cards)
@@ -1146,4 +1111,4 @@ class GameEngine extends EventEmitter {
     }
 }
 
-module.exports = { GameEngine, generateCard, ensureWaitingGame, normalizeCardId, computeCommission, commissionRateFor, linesRequiredFor, maxCardsPerPlayer, scatteredCallOrder, TOTAL_CARDS, CARD_COOLDOWN_ROUNDS, REPEAT_WINS_TO_LOCK, REPEAT_WIN_WINDOW_ROUNDS };
+module.exports = { GameEngine, generateCard, ensureWaitingGame, normalizeCardId, computeCommission, commissionRateFor, linesRequiredFor, maxCardsPerPlayer, scatteredCallOrder, TOTAL_CARDS, CARD_COOLDOWN_ROUNDS, REPEAT_WINS_TO_LOCK, REPEAT_WIN_WINDOW_ROUNDS, SETTLEMENT_WINDOW_MS };

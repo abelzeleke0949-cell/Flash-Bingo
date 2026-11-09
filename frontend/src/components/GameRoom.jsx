@@ -80,7 +80,7 @@ export default function GameRoom({ gameState, isPlay, myCards, onMarkNumber, onC
       setCancelMsg(`❌ ${res.message || 'ትክክለኛ BINGO አይደለም!'}`);
       setTimeout(() => setCancelMsg(''), 4000);
     } else if (res && res.success) {
-      // Short settlement window — final results + instant payout arrive via 'gameEnded' in ~3s
+      // Short settlement window — final results + instant payout arrive via 'gameEnded' in ~1s
       setCancelMsg('✅ BINGO! ውጤቱ በመወሰን ላይ...');
       setTimeout(() => setCancelMsg(''), 4000);
     }
