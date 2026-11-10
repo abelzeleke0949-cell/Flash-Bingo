@@ -711,19 +711,8 @@ class GameEngine extends EventEmitter {
             return { success: false, message: '1 ዝግ ይዝጉ' };
         }
 
-        // ── Robot advantage rules ────────────────────────────────────────────
-        // Rule: Double win always goes to robots.
-        //   When a game is already settling, real players cannot join — only
-        //   bots can. If a human claimed first, other humans can still join
-        //   (human-vs-human ties remain unchanged). But if a bot claimed first,
-        //   no real player can share the pot.
-        if (!isBot && game.status === 'settling') {
-            const firstWinnerId = (game.winners || [])[0]?.userId;
-            if (firstWinnerId && String(firstWinnerId).startsWith('bot_')) {
-                return { success: false, message: 'Another player won first — game over!' };
-            }
-        }
-        // ── End robot advantage rules ────────────────────────────────────────
+        // All valid winners — human or robot — can join the settlement window equally.
+        // A human with a complete card can share the pot even if a robot claimed first.
 
         // Valid bingo. Atomically either open the settlement window (first winner)
         // or join as an additional simultaneous winner. One win entry per user.

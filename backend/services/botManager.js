@@ -441,8 +441,12 @@ class BotManager {
         this.lockHoldersByStake = new Map();
         // When a cooldown card's robot buys it — a random moment in the
         // countdown, like every other robot, so the card doesn't vanish the
-        // instant the round opens
-        this.lockedCardDelayMs = () => randomDelayMs(2000, (FORCE_FILL_AT_SECONDS - 2) * 1000);
+        // instant the round opens. 30-birr and 50-birr rooms use a 4 s minimum
+        // so the purchase doesn't look instantaneous after the previous round.
+        this.lockedCardDelayMs = (stakeForRoom) => {
+            const minMs = (stakeForRoom === 30 || stakeForRoom === 50) ? 4000 : 2000;
+            return randomDelayMs(minMs, (FORCE_FILL_AT_SECONDS - 2) * 1000);
+        };
         // stake -> { gameId, cards, claimed, claiming, ready }: the robot cards
         // of the round being played, read once when play starts (loadRobotRound)
         this.robotRoundByStake = new Map();
@@ -593,11 +597,15 @@ class BotManager {
             multiCardBotIds.add(bot.telegramId);
         }
 
-        // Staggered, human-like buy-in timing across the countdown window
+        // Staggered, human-like buy-in timing across the countdown window.
+        // In 30-birr and 50-birr rooms an extra 2-second minimum delay is added
+        // so robots don't appear to snap up cards the instant the round opens —
+        // it looks more like a real player browsing before committing.
+        const buyInMinMs = (stake === 30 || stake === 50) ? 4000 : 2000;
         for (let i = 0; i < candidates.length; i++) {
             const bot = candidates[i];
             const isMultiCardBot = multiCardBotIds.has(bot.telegramId);
-            const delay = randomDelayMs(2000, (FORCE_FILL_AT_SECONDS - 2) * 1000);
+            const delay = randomDelayMs(buyInMinMs, (FORCE_FILL_AT_SECONDS - 2) * 1000);
             setTimeout(() => {
                 this.buyCardsForBot(stake, engine, gameId, bot.telegramId, config, seededSet, isMultiCardBot).catch(err =>
                     console.error(`[BotManager] buy-in error for ${bot.telegramId}:`, err.message)
@@ -826,7 +834,7 @@ class BotManager {
                 if (!held) await engine.revealLockedCard(cardId);
                 return held;
             };
-            holder.timer = setTimeout(() => { holder.buy(); }, this.lockedCardDelayMs());
+            holder.timer = setTimeout(() => { holder.buy(); }, this.lockedCardDelayMs(stake));
             holders.set(cardId, holder);
         }
 
