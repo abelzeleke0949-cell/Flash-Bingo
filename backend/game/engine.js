@@ -279,10 +279,18 @@ class GameEngine extends EventEmitter {
     // round R stays locked for rounds R+1..R+CARD_COOLDOWN_ROUNDS
     // (unlockRound = R + CARD_COOLDOWN_ROUNDS; the upcoming round is
     // this.round + 1). A failure here only means no locks this round.
+    // In 30-birr and 50-birr rooms card locks are not enforced — previously
+    // winning cards are free for anyone (human or robot) to pick first.
     async loadCardLocks() {
         try {
             const state = await RoomState.findOne({ stake: this.stake }).lean();
             this.round = state ? state.round : 0;
+            if (this.stake === 30 || this.stake === 50) {
+                // No locks in these rooms — all cards are freely selectable
+                this.lockedCards = new Set();
+                this.revealedLocks = new Set();
+                return;
+            }
             const locks = await CardLock.find({ stake: this.stake, unlockRound: { $gt: this.round } })
                 .select('cardId').lean();
             this.lockedCards = new Set(locks.map(l => l.cardId));
