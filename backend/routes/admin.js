@@ -613,19 +613,46 @@ router.get('/games', async (req, res) => {
             drawnCount: (drawnNumbers || []).length
         }));
 
-        // Only what the winners table shows — not every card of every game.
-        // ?winners=real / robot keeps only rounds with a real / robot winner.
+        // Paginated winners history.
+        // ?winners=real / robot filters by winner type.
+        // ?page=1 &limit=10 control the page (max 50 per page).
         const winnerQuery = { status: 'finished', winners: { $exists: true, $ne: [] } };
         if (req.query.winners === 'real') winnerQuery.winners = { $elemMatch: { userId: { $not: ROBOT_ID } } };
         if (req.query.winners === 'robot') winnerQuery['winners.userId'] = ROBOT_ID;
-        const recentFinished = (await Game.find(winnerQuery)
-            .sort({ startTime: -1 })
-            .limit(20)
-            .select('stakePerCard startTime winners')
-            .lean())
-            .map(g => ({ ...g, winners: (g.winners || []).map(w => ({ ...w, isRobot: ROBOT_ID.test(w.userId || '') })) }));
+        const histPage  = Math.max(1, parseInt(req.query.page)  || 1);
+        const histLimit = Math.min(50, Math.max(1, parseInt(req.query.limit) || 10));
+        const histSkip  = (histPage - 1) * histLimit;
+        const [rawGames, histTotal] = await Promise.all([
+            Game.find(winnerQuery)
+                .sort({ startTime: -1 })
+                .skip(histSkip)
+                .limit(histLimit)
+                .select('stakePerCard startTime winners cards')
+                .lean(),
+            Game.countDocuments(winnerQuery),
+        ]);
+        const recentFinished = rawGames.map(g => ({
+            ...g,
+            winners: (g.winners || []).map(w => {
+                const card = (g.cards || []).find(c => c.cardId === w.cardId);
+                return {
+                    ...w,
+                    isRobot: ROBOT_ID.test(w.userId || ''),
+                    cardNumbers:   card?.numbers        || [],
+                    markedNumbers: card?.markedNumbers  || [],
+                };
+            }),
+            cards: undefined, // strip the full cards array — winners carry what's needed
+        }));
         const shuffle = await CardShuffle.findOne({ key: 'current' }).lean();
-        res.json({ activeRooms, recentFinished, cardsShuffledAt: shuffle?.shuffledAt || null });
+        res.json({
+            activeRooms,
+            recentFinished,
+            histTotal,
+            histPage,
+            histPages: Math.ceil(histTotal / histLimit),
+            cardsShuffledAt: shuffle?.shuffledAt || null,
+        });
     } catch (err) {
         res.status(500).json({ error: err.message });
     }

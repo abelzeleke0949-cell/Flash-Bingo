@@ -45,8 +45,7 @@ export default function App() {
   const [withdrawals, setWithdrawals] = useState([]);
   const [transactions, setTransactions] = useState([]);
   const [gamesData, setGamesData] = useState({ activeRooms: [], recentFinished: [] });
-  const [profitData, setProfitData] = useState(null);
-  const [botConfigs, setBotConfigs] = useState([]);
+  const [profitData, setProfitData] = useState(null);  const [botConfigs, setBotConfigs] = useState([]);
   const [botConfigDrafts, setBotConfigDrafts] = useState({});
   const [botNames, setBotNames] = useState([]);
   const [newBotName, setNewBotName] = useState('');
@@ -89,6 +88,11 @@ export default function App() {
   const [roomPlayers, setRoomPlayers] = useState({});
   // Winners table filter: 'all' | 'real' | 'robot'
   const [winnerFilter, setWinnerFilter] = useState('all');
+  // Winners history pagination
+  const [histPage, setHistPage] = useState(1);
+  const HIST_LIMIT = 10;
+  // Which game row is expanded to show card numbers (gameId string or null)
+  const [expandedGame, setExpandedGame] = useState(null);
 
   // Helper for API calls
   const apiFetch = async (endpoint, options = {}) => {
@@ -274,10 +278,22 @@ export default function App() {
     return () => clearInterval(t);
   }, [isAuth, activeTab]);
 
-  // Reload the winners list as soon as its real/robot filter changes
+  // Reload the winners list as soon as its real/robot filter changes (and reset to page 1)
   useEffect(() => {
-    if (isAuth && activeTab === 'rooms') loadTabData('rooms');
+    if (isAuth && activeTab === 'rooms') {
+      setHistPage(1);
+      setExpandedGame(null);
+      loadTabData('rooms');
+    }
   }, [winnerFilter]);
+
+  // Reload when page changes
+  useEffect(() => {
+    if (isAuth && activeTab === 'rooms') {
+      setExpandedGame(null);
+      loadTabData('rooms');
+    }
+  }, [histPage]);
 
   // Reload the player list as soon as the deposit filter changes
   useEffect(() => {
@@ -323,7 +339,7 @@ export default function App() {
         setTransactions(data.txns || data.transactions || (Array.isArray(data) ? data : []));
       } else if (tab === 'rooms') {
         const [data, players] = await Promise.all([
-          apiFetch(`/games?winners=${winnerFilter}`),
+          apiFetch(`/games?winners=${winnerFilter}&page=${histPage}&limit=${HIST_LIMIT}`),
           apiFetch('/room-players')
         ]);
         setGamesData(data);
@@ -1136,7 +1152,7 @@ export default function App() {
             </div>
 
             <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '12px', flexWrap: 'wrap', marginBottom: '16px' }}>
-              <h2 style={{ margin: 0 }}>🏆 Recent Jackpot Winners</h2>
+              <h2 style={{ margin: 0 }}>🏆 Winner History</h2>
               <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap' }}>
                 {[['all', 'All'], ['real', '👤 Real players'], ['robot', '🤖 Robots']].map(([value, label]) => (
                   <button
@@ -1154,19 +1170,20 @@ export default function App() {
                 <thead>
                   <tr>
                     <th>Game ID</th>
-                    <th>Room Stake</th>
-                    <th>Winner(s)</th>
-                    <th>Prize Payout</th>
+                    <th>Room</th>
+                    <th>Winner(s) & Card</th>
+                    <th>Payout</th>
                     <th>Date / Time</th>
                   </tr>
                 </thead>
                 <tbody>
                   {gamesData.recentFinished && gamesData.recentFinished.map((g) => {
                     const winners = g.winners || [];
+                    const isOpen = expandedGame === String(g._id);
                     if (winners.length === 0) {
                       return (
                         <tr key={g._id}>
-                          <td><code style={{ fontSize: '0.85rem' }}>{g._id.slice(-8)}</code></td>
+                          <td><code style={{ fontSize: '0.85rem' }}>{String(g._id).slice(-8)}</code></td>
                           <td><strong>{g.stakePerCard} Birr</strong></td>
                           <td style={{ color: 'var(--text-muted)', fontStyle: 'italic' }}>No winner</td>
                           <td>—</td>
@@ -1174,29 +1191,98 @@ export default function App() {
                         </tr>
                       );
                     }
-                    
-                    // For games with multiple winners, show them all
-                    return winners.map((winner, idx) => (
-                      <tr key={`${g._id}-${idx}`}>
-                        {idx === 0 && (
-                          <>
-                            <td rowSpan={winners.length}><code style={{ fontSize: '0.85rem' }}>{g._id.slice(-8)}</code></td>
-                            <td rowSpan={winners.length}><strong>{g.stakePerCard} Birr</strong></td>
-                          </>
-                        )}
-                        <td style={{ color: winner.isRobot ? 'var(--text-secondary)' : 'var(--accent-secondary)', fontWeight: 700 }}>
-                          {winner.isRobot
-                            ? <span className="badge" style={{ background: 'rgba(255,255,255,0.1)', marginRight: '8px' }}>🤖 Robot</span>
-                            : <span className="badge badge-success" style={{ marginRight: '8px' }}>👤 Real</span>}
-                          {winner.name || 'Unknown'}
-                          {winners.length > 1 && <span style={{ color: 'var(--text-muted)', fontSize: '0.85rem', marginLeft: '8px' }}>({idx + 1}/{winners.length})</span>}
-                        </td>
-                        <td><span className="badge badge-success">+{winner.amount || 0} ETB</span></td>
-                        {idx === 0 && (
-                          <td rowSpan={winners.length} style={{ fontSize: '0.85rem', color: 'var(--text-secondary)' }}>{new Date(g.startTime).toLocaleString()}</td>
-                        )}
-                      </tr>
-                    ));
+                    return (
+                      <React.Fragment key={g._id}>
+                        <tr
+                          style={{ cursor: 'pointer' }}
+                          onClick={() => setExpandedGame(isOpen ? null : String(g._id))}
+                          title="Click to show / hide winner card numbers"
+                        >
+                          <td><code style={{ fontSize: '0.85rem' }}>{String(g._id).slice(-8)}</code></td>
+                          <td><strong>{g.stakePerCard} Birr</strong></td>
+                          <td>
+                            <div style={{ display: 'flex', flexDirection: 'column', gap: '4px' }}>
+                              {winners.map((w, idx) => (
+                                <div key={idx} style={{ display: 'flex', alignItems: 'center', gap: '6px', flexWrap: 'wrap' }}>
+                                  {w.isRobot
+                                    ? <span className="badge" style={{ background: 'rgba(255,255,255,0.1)' }}>🤖 Robot</span>
+                                    : <span className="badge badge-success">👤 Real</span>}
+                                  <span style={{ fontWeight: 700 }}>{w.name || 'Unknown'}</span>
+                                  <span style={{ color: 'var(--text-muted)', fontSize: '0.8rem' }}>Card #{w.cardId}</span>
+                                  {winners.length > 1 && <span style={{ color: 'var(--text-muted)', fontSize: '0.8rem' }}>({idx + 1}/{winners.length})</span>}
+                                </div>
+                              ))}
+                            </div>
+                            <div style={{ marginTop: '4px', fontSize: '0.75rem', color: 'var(--text-muted)' }}>
+                              {isOpen ? '▲ Hide cards' : '▼ Show cards'}
+                            </div>
+                          </td>
+                          <td>
+                            {winners.map((w, idx) => (
+                              <div key={idx}><span className="badge badge-success">+{w.amount || 0} ETB</span></div>
+                            ))}
+                          </td>
+                          <td style={{ fontSize: '0.85rem', color: 'var(--text-secondary)' }}>{new Date(g.startTime).toLocaleString()}</td>
+                        </tr>
+
+                        {/* Expanded card grid rows */}
+                        {isOpen && winners.map((w, idx) => {
+                          const nums = w.cardNumbers || [];
+                          const marked = new Set(w.markedNumbers || []);
+                          const COLS = ['B','I','N','G','O'];
+                          return (
+                            <tr key={`card-${idx}`} style={{ background: 'rgba(0,0,0,0.25)' }}>
+                              <td colSpan="5" style={{ padding: '12px 16px' }}>
+                                <div style={{ marginBottom: '8px', fontWeight: 700, fontSize: '0.9rem' }}>
+                                  {w.isRobot ? '🤖' : '👤'} {w.name} — Card #{w.cardId}
+                                </div>
+                                {nums.length > 0 ? (
+                                  <div style={{ display: 'inline-block' }}>
+                                    {/* Header row */}
+                                    <div style={{ display: 'grid', gridTemplateColumns: 'repeat(5, 44px)', gap: '3px', marginBottom: '3px' }}>
+                                      {COLS.map(l => (
+                                        <div key={l} style={{ width: 44, textAlign: 'center', fontWeight: 900, fontSize: '1rem', color: '#00c8ff' }}>{l}</div>
+                                      ))}
+                                    </div>
+                                    {/* Grid cells */}
+                                    <div style={{ display: 'grid', gridTemplateColumns: 'repeat(5, 44px)', gap: '3px' }}>
+                                      {nums.map((num, i) => {
+                                        const isMarked = num === 'FREE' || marked.has(num);
+                                        const numPart = num === 'FREE' ? 'FREE' : num.replace(/^[BINGO]/, '');
+                                        return (
+                                          <div key={i} style={{
+                                            width: 44, height: 44,
+                                            display: 'flex', alignItems: 'center', justifyContent: 'center',
+                                            borderRadius: '8px',
+                                            fontSize: num === 'FREE' ? '0.6rem' : '0.9rem',
+                                            fontWeight: 800,
+                                            background: isMarked
+                                              ? 'linear-gradient(135deg, #00c8ff, #0057ff)'
+                                              : 'rgba(255,255,255,0.07)',
+                                            border: isMarked
+                                              ? '1px solid transparent'
+                                              : '1px solid rgba(255,255,255,0.12)',
+                                            color: '#fff',
+                                            boxShadow: isMarked ? '0 0 8px rgba(0,200,255,0.5)' : 'none',
+                                          }}>
+                                            {numPart}
+                                          </div>
+                                        );
+                                      })}
+                                    </div>
+                                    <div style={{ marginTop: '6px', fontSize: '0.75rem', color: 'var(--text-muted)' }}>
+                                      🔵 = marked &nbsp;⬛ = unmarked
+                                    </div>
+                                  </div>
+                                ) : (
+                                  <span style={{ color: 'var(--text-muted)', fontStyle: 'italic', fontSize: '0.85rem' }}>Card numbers not stored for this round</span>
+                                )}
+                              </td>
+                            </tr>
+                          );
+                        })}
+                      </React.Fragment>
+                    );
                   })}
                   {(!gamesData.recentFinished || gamesData.recentFinished.length === 0) && (
                     <tr><td colSpan="5" style={{ textAlign: 'center', padding: '32px', color: 'var(--text-muted)' }}>
@@ -1206,6 +1292,32 @@ export default function App() {
                 </tbody>
               </table>
             </div>
+
+            {/* Pagination */}
+            {gamesData.histPages > 1 && (
+              <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', gap: '16px', marginTop: '20px' }}>
+                <button
+                  className="btn-ghost"
+                  disabled={histPage <= 1 || loading}
+                  onClick={() => setHistPage(p => p - 1)}
+                >
+                  ← Previous
+                </button>
+                <span style={{ color: 'var(--text-secondary)', fontWeight: 700 }}>
+                  Page {histPage} of {gamesData.histPages}
+                  <span style={{ color: 'var(--text-muted)', fontWeight: 400, marginLeft: '8px', fontSize: '0.85rem' }}>
+                    ({gamesData.histTotal} total rounds)
+                  </span>
+                </span>
+                <button
+                  className="btn-ghost"
+                  disabled={histPage >= gamesData.histPages || loading}
+                  onClick={() => setHistPage(p => p + 1)}
+                >
+                  Next →
+                </button>
+              </div>
+            )}
           </div>
         )}
 
