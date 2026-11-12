@@ -5,6 +5,7 @@ import CardSelection from './components/CardSelection';
 import RoomSelection from './components/RoomSelection';
 import HelpChat from './components/HelpChat';
 import WinnerCard from './components/WinnerCard';
+import WinnerHistory from './components/WinnerHistory';
 import PromoBanner from './components/PromoBanner';
 import { getAuthHeaders } from './utils/auth';
 import { speakNumber, preloadNumberSounds } from './utils/amharicNumbers';
@@ -596,6 +597,8 @@ function App() {
       {view === 'roomSelection' && (
         <RoomSelection onSelectRoom={handleSelectRoom} roomStatuses={roomStatuses} />
       )}
+
+      {view === 'roomSelection' && <WinnerHistory />}
 
       {/* Help chat only on the room list, where it can't cover cards in play */}
       {view === 'roomSelection' && <HelpChat />}

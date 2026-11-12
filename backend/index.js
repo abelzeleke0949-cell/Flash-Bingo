@@ -929,6 +929,59 @@ app.post('/api/cancel-refund', requireTelegramAuth, async (req, res) => {
 });
 
 // ============================================
+// PUBLIC GAME HISTORY (paginated, player-facing)
+// ============================================
+// Returns finished games with winner names, card numbers, and amounts so the
+// player-facing mini-app can show a scrollable history with the winner's card.
+// ?page=1  ?limit=10  ?stake=30  — all optional.
+app.get('/api/game-history', async (req, res) => {
+    try {
+        const page  = Math.max(1, parseInt(req.query.page)  || 1);
+        const limit = Math.min(20, Math.max(1, parseInt(req.query.limit) || 10));
+        const skip  = (page - 1) * limit;
+
+        const query = { status: 'finished', winners: { $exists: true, $ne: [] } };
+        if (req.query.stake) {
+            const s = parseInt(req.query.stake);
+            if (!isNaN(s)) query.stakePerCard = s;
+        }
+
+        const [games, total] = await Promise.all([
+            Game.find(query)
+                .sort({ startTime: -1 })
+                .skip(skip)
+                .limit(limit)
+                .select('stakePerCard startTime winners cards drawnNumbers')
+                .lean(),
+            Game.countDocuments(query),
+        ]);
+
+        const ROBOT_ID = /^bot_/;
+        const formatted = games.map(g => ({
+            _id:        g._id,
+            stake:      g.stakePerCard,
+            startTime:  g.startTime,
+            winners: (g.winners || []).map(w => {
+                // Find the full card record to attach grid numbers & marks
+                const card = (g.cards || []).find(c => c.cardId === w.cardId);
+                return {
+                    name:           w.name || 'Unknown',
+                    cardId:         w.cardId,
+                    amount:         w.amount,
+                    isRobot:        ROBOT_ID.test(w.userId || ''),
+                    cardNumbers:    card?.numbers    || [],
+                    markedNumbers:  card?.markedNumbers || [],
+                };
+            }),
+        }));
+
+        res.json({ games: formatted, total, page, limit, pages: Math.ceil(total / limit) });
+    } catch (err) {
+        res.status(500).json({ error: err.message });
+    }
+});
+
+// ============================================
 // ADMIN API ROUTES
 // ============================================
 const adminRouter = require('./routes/admin');
