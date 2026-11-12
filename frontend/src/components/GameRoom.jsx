@@ -60,7 +60,7 @@ export default function GameRoom({ gameState, isPlay, myCards, onMarkNumber, onC
       const data = await res.json();
       if (data.success) {
         if (onRefund) onRefund(data.newBalance);
-        setCancelMsg(`✅ ተሰርዟል! ${data.refundAmount} ብር ወደ ሂሳብዎ ተመልሷል። አዲሱ ሂሳብ: ${data.newBalance} ብር`);
+        setCancelMsg(`✅ ተሰርዟል! ${parseFloat((data.refundAmount || 0).toFixed(2))} ብር ወደ ሂሳብዎ ተመልሷል። አዲሱ ሂሳብ: ${parseFloat((data.newBalance || 0).toFixed(2))} ብር`);
         setTimeout(() => onClose(), 2500);
       } else {
         setCancelMsg(`❌ ${data.error || data.message || 'መሰረዝ አልተቻለም'}`);
@@ -134,7 +134,7 @@ export default function GameRoom({ gameState, isPlay, myCards, onMarkNumber, onC
           </button>
         )}
         <span>ተጫዋቾች: {gameState.playersCount}</span>
-        <span>ደራሽ: {gameState.totalStake} ብር</span>
+        <span>ደራሽ: {parseFloat((gameState.totalStake || 0).toFixed(2))} ብር</span>
         {isPlay && hasCards && onToggleAutoPlay && (
           <button
             type="button"

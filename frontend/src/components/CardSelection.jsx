@@ -167,7 +167,7 @@ export default function CardSelection({ gameState, user, roomStake, socket, onBu
           textAlign: 'center',
           fontSize: '0.9rem'
         }}>
-          ⚠️ በቂ ሂሳብ የለዎትም! ({user.balance} ብር አሎት)
+          ⚠️ በቂ ሂሳብ የለዎትም! ({parseFloat((user.balance || 0).toFixed(2))} ብር አሎት)
         </div>
       )}
       

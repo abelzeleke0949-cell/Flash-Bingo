@@ -7,6 +7,13 @@ import HelpChat from './components/HelpChat';
 import WinnerCard from './components/WinnerCard';
 import PromoBanner from './components/PromoBanner';
 import { getAuthHeaders } from './utils/auth';
+
+// Format a birr amount to at most 2 decimal places, trimming trailing zeros.
+// 33.333... → "33.33"   100 → "100"   49.5 → "49.5"
+function fmt(amount) {
+  if (typeof amount !== 'number' || !Number.isFinite(amount)) return String(amount ?? '');
+  return parseFloat(amount.toFixed(2)).toString();
+}
 import { speakNumber, preloadNumberSounds } from './utils/amharicNumbers';
 import { hasBingo } from './utils/bingoWin';
 import { playGameStart, playGameEnd } from './utils/gameSounds';
@@ -581,7 +588,7 @@ function App() {
           </button>
           <div className="balance-box">
             <span className="balance-amount">
-              {hideBalance ? '***' : `${user.balance} ብር`}
+              {hideBalance ? '***' : `${fmt(user.balance)} ብር`}
             </span>
             <span className="eye-toggle" onClick={() => setHideBalance(!hideBalance)}>
               {hideBalance ? '👁️' : '🙈'}
@@ -683,7 +690,7 @@ function App() {
                     borderBottom: '1px solid rgba(255,255,255,0.15)'
                   } : undefined}>
                     <div style={{ fontSize: '1.2rem', marginBottom: 8 }}><strong style={{ color: 'var(--primary-color)' }}>አሸናፊ:</strong> 🏆 {w.name}</div>
-                    <div style={{ fontSize: '1.2rem', marginBottom: 8 }}><strong style={{ color: 'var(--primary-color)' }}>{winnerInfo.winners.length > 1 ? 'የተካፈለው መጠን:' : 'ያሸነፉት መጠን:'}</strong> {w.amount} ብር</div>
+                    <div style={{ fontSize: '1.2rem', marginBottom: 8 }}><strong style={{ color: 'var(--primary-color)' }}>{winnerInfo.winners.length > 1 ? 'የተካፈለው መጠን:' : 'ያሸነፉት መጠን:'}</strong> {fmt(w.amount)} ብር</div>
                     <WinnerCard winner={w} />
                   </div>
                 ))}
