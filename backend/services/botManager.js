@@ -711,11 +711,22 @@ class BotManager {
 
         // Hold the picked cards (same tick as the pick, so nothing can slip in
         // between) while the robot pays, so a player can't select one mid-purchase.
-        for (const cardId of cardIds) engine.softLocks.set(cardId, { userId: botId, timeout: null });
+        // Re-filter here: a human may have soft-locked one of the picked cards in
+        // the gap between pickHumanLikeCardIds and this line. A bot must never
+        // displace a human's reservation — drop any card already held by a real player.
+        const availableCardIds = cardIds.filter(cardId => {
+            const existing = engine.softLocks.get(cardId);
+            return !existing || String(existing.userId).startsWith('bot_');
+        });
+        if (availableCardIds.length === 0) {
+            console.log(`[BotManager] ${stake} birr: bot ${botId} skipped — all picked cards now held by real players`);
+            return false;
+        }
+        for (const cardId of availableCardIds) engine.softLocks.set(cardId, { userId: botId, timeout: null });
         try {
-            return await this.purchaseBotCards(stake, engine, gameId, botId, config, seededSet, game, cardIds);
+            return await this.purchaseBotCards(stake, engine, gameId, botId, config, seededSet, game, availableCardIds);
         } finally {
-            for (const cardId of cardIds) {
+            for (const cardId of availableCardIds) {
                 if (engine.softLocks.get(cardId)?.userId === botId) engine.softLocks.delete(cardId);
             }
         }
