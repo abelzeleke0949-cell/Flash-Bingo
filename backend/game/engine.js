@@ -13,9 +13,9 @@ const { recordBonusPlay } = require('../services/promotionService');
 // claims can still join; afterwards the pot is split equally among them
 // and every winner is paid out immediately.
 const SETTLEMENT_WINDOW_MS = 1200;
-// Gap between called numbers (was 4000, and 3000 before that). Each voice is
-// about 1.3s of speech (2.5s at most), so it always finishes before the next.
-const NUMBER_CALL_INTERVAL_MS = 3500;
+// Gap between called numbers. Each voice is about 1.3s of speech (2.5s at
+// most), so 2.7 seconds gives it enough time to finish before the next call.
+const NUMBER_CALL_INTERVAL_MS = 2700;
 const WIN_CLAIM_GRACE_MS = 1000; // extra time to press BINGO before the next number when a claim window is open
 
 const round2 = (n) => Math.round(n * 100) / 100;
