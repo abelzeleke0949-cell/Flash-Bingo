@@ -279,18 +279,10 @@ class GameEngine extends EventEmitter {
     // round R stays locked for rounds R+1..R+CARD_COOLDOWN_ROUNDS
     // (unlockRound = R + CARD_COOLDOWN_ROUNDS; the upcoming round is
     // this.round + 1). A failure here only means no locks this round.
-    // In 30-birr and 50-birr rooms card locks are not enforced — previously
-    // winning cards are free for anyone (human or robot) to pick first.
     async loadCardLocks() {
         try {
             const state = await RoomState.findOne({ stake: this.stake }).lean();
             this.round = state ? state.round : 0;
-            if (this.stake === 30 || this.stake === 50) {
-                // No locks in these rooms — all cards are freely selectable
-                this.lockedCards = new Set();
-                this.revealedLocks = new Set();
-                return;
-            }
             const locks = await CardLock.find({ stake: this.stake, unlockRound: { $gt: this.round } })
                 .select('cardId').lean();
             this.lockedCards = new Set(locks.map(l => l.cardId));
@@ -721,6 +713,20 @@ class GameEngine extends EventEmitter {
 
         // All valid winners — human or robot — can join the settlement window equally.
         // A human with a complete card can share the pot even if a robot claimed first.
+
+        // ── Robot advantage rules ────────────────────────────────────────────
+        // Rule: Double win always goes to robots.
+        //   When a game is already settling, real players cannot join — only
+        //   bots can. If a human claimed first, other humans can still join
+        //   (human-vs-human ties remain unchanged). But if a bot claimed first,
+        //   no real player can share the pot.
+        if (!isBot && game.status === 'settling') {
+            const firstWinnerId = (game.winners || [])[0]?.userId;
+            if (firstWinnerId && String(firstWinnerId).startsWith('bot_')) {
+                return { success: false, message: 'Another player won first — game over!' };
+            }
+        }
+        // ── End robot advantage rules ────────────────────────────────────────
 
         // Valid bingo. Atomically either open the settlement window (first winner)
         // or join as an additional simultaneous winner. One win entry per user.
