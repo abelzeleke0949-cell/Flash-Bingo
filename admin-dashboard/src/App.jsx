@@ -338,7 +338,7 @@ export default function App() {
         setTransactions(data.txns || data.transactions || (Array.isArray(data) ? data : []));
       } else if (tab === 'rooms') {
         const [data, players] = await Promise.all([
-          apiFetch(`/games?winners=${winnerFilter}&page=${histPage}&limit=${HIST_LIMIT}`),
+          apiFetch(`/games?winners=${winnerFilter}&page=${histPage}`),
           apiFetch('/room-players')
         ]);
         setGamesData(data);
