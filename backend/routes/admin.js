@@ -613,14 +613,14 @@ router.get('/games', async (req, res) => {
             drawnCount: (drawnNumbers || []).length
         }));
 
-        // Paginated winners history.
+        // Paginated winners history — 10 rounds per page.
         // ?winners=real / robot filters by winner type.
-        // ?page=1 &limit=10 control the page (max 50 per page).
+        // ?page=1 controls the page.
         const winnerQuery = { status: 'finished', winners: { $exists: true, $ne: [] } };
         if (req.query.winners === 'real') winnerQuery.winners = { $elemMatch: { userId: { $not: ROBOT_ID } } };
         if (req.query.winners === 'robot') winnerQuery['winners.userId'] = ROBOT_ID;
-        const histPage  = Math.max(1, parseInt(req.query.page)  || 1);
-        const histLimit = Math.min(50, Math.max(1, parseInt(req.query.limit) || 10));
+        const histPage  = Math.max(1, parseInt(req.query.page) || 1);
+        const histLimit = 10;
         const histSkip  = (histPage - 1) * histLimit;
         const [rawGames, histTotal] = await Promise.all([
             Game.find(winnerQuery)
@@ -642,7 +642,7 @@ router.get('/games', async (req, res) => {
                     markedNumbers: card?.markedNumbers  || [],
                 };
             }),
-            cards: undefined, // strip the full cards array — winners carry what's needed
+            cards: undefined,
         }));
         const shuffle = await CardShuffle.findOne({ key: 'current' }).lean();
         res.json({

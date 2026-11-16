@@ -90,7 +90,6 @@ export default function App() {
   const [winnerFilter, setWinnerFilter] = useState('all');
   // Winners history pagination
   const [histPage, setHistPage] = useState(1);
-  const HIST_LIMIT = 10;
   // Which game row is expanded to show card numbers (gameId string or null)
   const [expandedGame, setExpandedGame] = useState(null);
 
@@ -1293,31 +1292,35 @@ export default function App() {
               </table>
             </div>
 
-            {/* Pagination */}
-            {gamesData.histPages > 1 && (
-              <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', gap: '16px', marginTop: '20px' }}>
-                <button
-                  className="btn-ghost"
-                  disabled={histPage <= 1 || loading}
-                  onClick={() => setHistPage(p => p - 1)}
-                >
-                  ← Previous
-                </button>
-                <span style={{ color: 'var(--text-secondary)', fontWeight: 700 }}>
-                  Page {histPage} of {gamesData.histPages}
-                  <span style={{ color: 'var(--text-muted)', fontWeight: 400, marginLeft: '8px', fontSize: '0.85rem' }}>
-                    ({gamesData.histTotal} total rounds)
-                  </span>
-                </span>
-                <button
-                  className="btn-ghost"
-                  disabled={histPage >= gamesData.histPages || loading}
-                  onClick={() => setHistPage(p => p + 1)}
-                >
-                  Next →
-                </button>
-              </div>
-            )}
+            {/* Pagination — show up to 10 page number buttons */}
+            {gamesData.histPages > 1 && (() => {
+              const totalPages = gamesData.histPages;
+              const maxButtons = 10;
+              const half = Math.floor(maxButtons / 2);
+              let start = Math.max(1, histPage - half);
+              let end = Math.min(totalPages, start + maxButtons - 1);
+              if (end - start + 1 < maxButtons) start = Math.max(1, end - maxButtons + 1);
+              const pages = Array.from({ length: end - start + 1 }, (_, i) => start + i);
+              return (
+                <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', gap: '6px', marginTop: '20px', flexWrap: 'wrap' }}>
+                  <button className="btn-ghost" disabled={histPage <= 1 || loading} onClick={() => setHistPage(p => p - 1)}>←</button>
+                  {start > 1 && <span style={{ color: 'var(--text-muted)', padding: '0 4px' }}>…</span>}
+                  {pages.map(p => (
+                    <button
+                      key={p}
+                      className={p === histPage ? 'btn-primary' : 'btn-ghost'}
+                      style={{ minWidth: '36px', padding: '6px 10px' }}
+                      disabled={loading}
+                      onClick={() => setHistPage(p)}
+                    >
+                      {p}
+                    </button>
+                  ))}
+                  {end < totalPages && <span style={{ color: 'var(--text-muted)', padding: '0 4px' }}>…</span>}
+                  <button className="btn-ghost" disabled={histPage >= totalPages || loading} onClick={() => setHistPage(p => p + 1)}>→</button>
+                </div>
+              );
+            })()}
           </div>
         )}
 
