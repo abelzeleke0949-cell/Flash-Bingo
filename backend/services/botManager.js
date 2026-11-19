@@ -440,12 +440,9 @@ class BotManager {
         // buy each cooldown card this round (see holdLockedCards)
         this.lockHoldersByStake = new Map();
         // When a cooldown card's robot buys it — a random moment in the
-        // countdown for all rooms except 30 and 50 birr, where the robot
-        // grabs the winner card immediately (0ms delay).
-        this.lockedCardDelayMs = (stakeForRoom) => {
-            if (stakeForRoom === 30 || stakeForRoom === 50) return 0;
-            return randomDelayMs(2000, (FORCE_FILL_AT_SECONDS - 2) * 1000);
-        };
+        // countdown, like every other robot, so the card doesn't vanish the
+        // instant the round opens.
+        this.lockedCardDelayMs = (stakeForRoom) => randomDelayMs(2000, (FORCE_FILL_AT_SECONDS - 2) * 1000);
         // stake -> { gameId, cards, claimed, claiming, ready }: the robot cards
         // of the round being played, read once when play starts (loadRobotRound)
         this.robotRoundByStake = new Map();
