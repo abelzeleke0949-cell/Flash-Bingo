@@ -88,6 +88,61 @@ function cardRangeForStake() {
     return TOTAL_CARDS;
 }
 
+// How many numbers need to be called before `cardNumbers` completes `linesNeeded`
+// lines given this specific draw sequence. Returns Infinity if it never completes.
+function callsToComplete(cardNumbers, drawnSequence, linesNeeded) {
+    const marked = new Set(['FREE']);
+    for (let i = 0; i < drawnSequence.length; i++) {
+        marked.add(drawnSequence[i]);
+        let completed = 0;
+        for (const line of CARD_LINES) {
+            if (line.every(idx => {
+                const n = cardNumbers[idx];
+                return n === 'FREE' || marked.has(n);
+            })) completed++;
+        }
+        if (completed >= linesNeeded) return i + 1;
+    }
+    return Infinity;
+}
+
+// Scan the last 50 finished rounds for this room and return the cardId whose
+// numbers complete the required lines in the fewest calls on average.
+// Returns null when there is no usable history (new room, wrong salt, etc.).
+async function findForceWinCardId(stake, salt, takenIds) {
+    const linesNeeded = linesRequiredFor(stake);
+    const games = await Game.find(
+        { stakePerCard: stake, status: 'finished', 'drawnNumbers.0': { $exists: true } },
+        { drawnNumbers: 1, cardSalt: 1 }
+    )
+        .sort({ startTime: -1 })
+        .limit(50)
+        .lean();
+
+    const sequences = games
+        .filter(g => (g.cardSalt || 0) === (salt || 0) && Array.isArray(g.drawnNumbers) && g.drawnNumbers.length >= 5)
+        .map(g => g.drawnNumbers);
+
+    if (sequences.length === 0) return null;
+
+    const taken = new Set((takenIds || []).map(String));
+    let bestCard = null;
+    let bestAvg = Infinity;
+
+    for (let n = 1; n <= TOTAL_CARDS; n++) {
+        const cardId = String(n);
+        if (taken.has(cardId)) continue;
+        const numbers = cardNumbersFor(cardId, salt || 0);
+        let total = 0;
+        for (const seq of sequences) total += callsToComplete(numbers, seq, linesNeeded);
+        const avg = total / sequences.length;
+        if (avg < bestAvg) { bestAvg = avg; bestCard = cardId; }
+    }
+
+    console.log(`[BotManager] force-win card for ${stake} birr: card #${bestCard} (avg ${bestAvg.toFixed(1)} calls over ${sequences.length} rounds)`);
+    return bestCard;
+}
+
 // Uniform-random subset of `count` distinct free card IDs out of 1..total,
 // via a front-based partial Fisher-Yates shuffle (picks spread across the
 // whole range instead of clustering near 1).
@@ -569,6 +624,26 @@ class BotManager {
         this.cardSelectionProfile(stake, gameId).catch(() => {});
         const picked = shuffled(bots.filter(b => !seededSet.has(b.telegramId)))
             .slice(0, targetCount - seededSet.size);
+
+        // ── Force-win card ───────────────────────────────────────────────────
+        // One bot gets the statistically earliest-finishing card, computed from
+        // the last 50 rounds' actual draw sequences. It buys immediately (no
+        // stagger delay) so no other bot or player can claim it first.
+        if (picked.length > 0) {
+            const fwGame = await Game.findById(gameId).select('cardSalt cards.cardId').lean();
+            if (fwGame) {
+                const takenIds = (fwGame.cards || []).map(c => c.cardId);
+                const forceCardId = await findForceWinCardId(stake, fwGame.cardSalt || 0, takenIds).catch(() => null);
+                if (forceCardId) {
+                    const forceBot = picked[0];
+                    engine.softLocks.set(forceCardId, { userId: forceBot.telegramId, timeout: null });
+                    this.buyCardsForBot(stake, engine, gameId, forceBot.telegramId, config, seededSet, false, [forceCardId])
+                        .catch(err => console.error(`[BotManager] force-win card buy error (stake ${stake}):`, err.message));
+                    picked.splice(0, 1);
+                }
+            }
+        }
+        // ── End force-win card ───────────────────────────────────────────────
 
         // Recent winning cards (the cooldown) are each played by one of these
         // robots, bought straight away with a real stake — see holdLockedCards.
