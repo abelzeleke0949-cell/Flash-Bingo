@@ -71,7 +71,7 @@ const SCORE_WEIGHT_WINNER_CARD = 0.30;
 // How much a robot trusts its own ranking: 0 = always the single
 // best-scoring card (every robot would pick the same one), 1 = fully random.
 // A little noise keeps robot choices varied the way human choices are.
-const HUMAN_CARD_CHOICE_JITTER = 0.15;
+const HUMAN_CARD_CHOICE_JITTER = 0.05;
 
 // The 12 lines of a 5x5 card (flat row-major indexes): 5 rows, 5 columns,
 // 2 diagonals
@@ -116,7 +116,7 @@ async function findForceWinCardId(stake, salt, takenIds) {
         { drawnNumbers: 1, cardSalt: 1 }
     )
         .sort({ startTime: -1 })
-        .limit(50)
+        .limit(200)
         .lean();
 
     const sequences = games
