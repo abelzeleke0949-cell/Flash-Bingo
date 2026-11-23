@@ -344,14 +344,16 @@ io.on('connection', (socket) => {
         }
     });
 
-    socket.on('reserve-card', async ({ cardNum, stake }) => {
+    // Answers { success } so the app can un-select a card someone else (a
+    // player or a robot) already holds, instead of showing it as the player's
+    socket.on('reserve-card', async ({ cardNum, stake } = {}, ack) => {
+        const reply = typeof ack === 'function' ? ack : () => {};
         const userId = socket.user?.telegramId;
-        if (!userId) return;
+        if (!userId || !engines[stake]) return reply({ success: false });
         console.log(`[Socket] reserve-card request: cardNum=${cardNum}, stake=${stake}, userId=${userId}`);
-        if (engines[stake]) {
-            const success = await engines[stake].reserveCard(cardNum, userId); // engine validates the card number
-            console.log(`[Socket] reserve-card result: ${success}`);
-        }
+        const success = await engines[stake].reserveCard(cardNum, userId); // engine validates the card number
+        console.log(`[Socket] reserve-card result: ${success}`);
+        reply({ success });
     });
 
     socket.on('release-card', async ({ cardNum, stake }) => {
@@ -374,18 +376,20 @@ io.on('connection', (socket) => {
         console.log('🔌 User disconnected:', socket.id);
         if (socket.user && socket.user.telegramId) {
             const userId = socket.user.telegramId;
-            
-            // Release soft locks immediately
-            for (const stake of STAKES) {
-                if (engines[stake]) {
-                    await engines[stake].releaseAllCards(userId);
-                }
-            }
 
-            // Schedule auto-refund for hard locks (purchased cards) after 10 seconds
-            // This only succeeds if the game hasn't started and no other players have joined.
+            // After 10 seconds without reconnecting: release the cards the player
+            // selected but hadn't paid for yet, and auto-refund purchased cards.
+            // Phones in Telegram drop the connection for a moment all the time
+            // (app switch, screen off), so a reconnect within the grace period
+            // (see 'connection' above) keeps the player's selection.
+            // The refund only succeeds if the game hasn't started and no other players have joined.
             const timeout = setTimeout(async () => {
                 disconnectTimeouts.delete(userId);
+                for (const stake of STAKES) {
+                    if (engines[stake]) {
+                        await engines[stake].releaseAllCards(userId);
+                    }
+                }
                 console.log(`[Socket] Auto-refunding disconnected user ${userId}`);
                 for (const stake of STAKES) {
                     if (engines[stake] && engines[stake].currentGameId) {
@@ -672,6 +676,13 @@ app.post('/api/buy-cards', requireTelegramAuth, financialLimiter, async (req, re
     const lockedWanted = cardIds.filter(id => engine.lockedCards.has(id));
     if (lockedWanted.length > 0) {
         for (const id of lockedWanted) await engine.revealLockedCard(id);
+        return res.status(400).json({ error: 'Some cards are already taken by another player' });
+    }
+
+    // A card another player (or a robot mid-purchase) has selected is theirs
+    // until they buy or release it — the first to select it, not the first
+    // to press buy, gets it
+    if (engine.cardsHeldByOthers(cardIds, telegramId).length > 0) {
         return res.status(400).json({ error: 'Some cards are already taken by another player' });
     }
 

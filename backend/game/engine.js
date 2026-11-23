@@ -1078,6 +1078,15 @@ class GameEngine extends EventEmitter {
         this.io.to(`room-${this.stake}`).emit('gameState', await this.getGameState());
     }
 
+    // Card numbers in `cardIds` that someone other than `userId` has selected
+    // (soft-locked) this countdown
+    cardsHeldByOthers(cardIds, userId) {
+        return cardIds.filter(cardId => {
+            const lock = this.softLocks.get(String(cardId));
+            return lock && lock.userId !== userId;
+        });
+    }
+
     async releaseCard(rawCardId, userId) {
         const cardId = normalizeCardId(rawCardId);
         const existing = this.softLocks.get(cardId);

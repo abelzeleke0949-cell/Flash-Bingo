@@ -810,3 +810,53 @@ test('a robot that loses the race for its card gets its stake back', async () =>
     assert.equal(refunded, 10);
     assert.equal(seeded.has('bot_a'), false);
 });
+
+// ---------- nobody takes a card someone else has selected ----------
+test('cards selected by someone else are reported as held, your own are not', () => {
+    const engine = bareEngine(10);
+    engine.softLocks.set('7', { userId: 'me', timeout: null });
+    engine.softLocks.set('8', { userId: 'other', timeout: null });
+    engine.softLocks.set('9', { userId: 'bot_x', timeout: null });
+    assert.deepEqual(engine.cardsHeldByOthers(['7', '8', '9', '10'], 'me'), ['8', '9']);
+    assert.deepEqual(engine.cardsHeldByOthers(['7'], 'me'), []);
+});
+
+// A waiting 10 birr round with no cards bought yet; the robot picks at random
+function robotBuySetup() {
+    const engine = bareEngine(10);
+    engine.state = 'COUNTDOWN';
+    const manager = new BotManager({}, {});
+    manager.cardSelectionProfile = async () => null;
+    const s = { engine, manager, purchased: null, broadcasts: 0 };
+    manager.purchaseBotCards = async (_stake, _engine, _g, botId, _c, _seeded, _game, cardIds) => {
+        s.purchased = { botId, cardIds, heldDuringPurchase: cardIds.every(id => engine.softLocks.get(id)?.userId === botId) };
+        return true;
+    };
+    engine.io = { to: () => ({ emit: () => { s.broadcasts++; } }) };
+    Game.findById = async () => ({ status: 'waiting', stakePerCard: 10, cardSalt: 0, cards: [] });
+    return s;
+}
+
+test("a robot never takes over a card another robot (or player) is holding", async () => {
+    const s = robotBuySetup();
+    // Every card is held by someone else, and the holds only become visible
+    // after the robot's pick — the last check before buying must catch them
+    class LateMap extends Map { keys() { return [][Symbol.iterator](); } }
+    s.engine.softLocks = new LateMap();
+    for (let n = 1; n <= 500; n++) s.engine.softLocks.set(String(n), { userId: n % 2 ? 'bot_other' : 'player', timeout: null });
+    const ok = await s.manager.buyCardsForBot(10, s.engine, 'g1', 'bot_a', {}, new Set());
+    assert.equal(ok, false);
+    assert.equal(s.purchased, null);
+    for (const [, lock] of s.engine.softLocks) assert.notEqual(lock.userId, 'bot_a');
+});
+
+test("a robot holds its card while paying, and players see the hold right away", async () => {
+    const s = robotBuySetup();
+    const ok = await s.manager.buyCardsForBot(10, s.engine, 'g1', 'bot_a', {}, new Set());
+    assert.equal(ok, true);
+    assert.equal(s.purchased.botId, 'bot_a');
+    assert.equal(s.purchased.heldDuringPurchase, true);
+    assert.equal(s.engine.softLocks.size, 0); // released once bought
+    await new Promise(r => setTimeout(r, 300));
+    assert.equal(s.broadcasts, 1);
+});

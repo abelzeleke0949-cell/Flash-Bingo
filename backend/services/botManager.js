@@ -711,18 +711,22 @@ class BotManager {
 
         // Hold the picked cards (same tick as the pick, so nothing can slip in
         // between) while the robot pays, so a player can't select one mid-purchase.
-        // Re-filter here: a human may have soft-locked one of the picked cards in
-        // the gap between pickHumanLikeCardIds and this line. A bot must never
-        // displace a human's reservation — drop any card already held by a real player.
+        // Re-filter here: someone may have soft-locked one of the picked cards in
+        // the gap between pickHumanLikeCardIds and this line. A robot never
+        // displaces anyone's hold — a player's or another robot's.
         const availableCardIds = cardIds.filter(cardId => {
             const existing = engine.softLocks.get(cardId);
-            return !existing || String(existing.userId).startsWith('bot_');
+            return !existing || existing.userId === botId;
         });
         if (availableCardIds.length === 0) {
-            console.log(`[BotManager] ${stake} birr: bot ${botId} skipped — all picked cards now held by real players`);
+            console.log(`[BotManager] ${stake} birr: bot ${botId} skipped — all picked cards are now held by someone else`);
             return false;
         }
         for (const cardId of availableCardIds) engine.softLocks.set(cardId, { userId: botId, timeout: null });
+        // Show the hold to players right away (shared, at most every 250ms)
+        // rather than at the next countdown tick, so they don't tap a card
+        // that's already being bought
+        this.scheduleStateEmit(stake, engine);
         try {
             return await this.purchaseBotCards(stake, engine, gameId, botId, config, seededSet, game, availableCardIds);
         } finally {

@@ -1,4 +1,4 @@
-import { useState, useEffect } from 'react';
+import { useState, useEffect, useRef, useCallback } from 'react';
 import { getAuthHeaders } from '../utils/auth';
 import { parseNumber } from '../utils/bingoFormat';
 import { generateCardNumbers } from '../utils/cardGenerator';
@@ -46,6 +46,24 @@ export default function CardSelection({ gameState, user, roomStake, socket, onBu
   const [error, setError] = useState(null);
 
   const takenCards = gameState?.takenCards || [];
+  // Latest selection, for socket callbacks that outlive a render
+  const selectedRef = useRef(selectedCards);
+  selectedRef.current = selectedCards;
+
+  // Ask the server to hold `num` for this player. If someone else (a player or
+  // a robot) already holds it, the server says no: the card is un-selected and
+  // the player is told, instead of it looking like theirs until they press buy.
+  // No answer within 5s (bad connection) leaves the selection as it is — the
+  // reconnect handler below asks again.
+  const reserveCard = useCallback((num) => {
+    if (!socket) return;
+    socket.timeout(5000).emit('reserve-card', { cardNum: num, stake: roomStake }, (err, res) => {
+      if (err || !res || res.success) return;
+      if (!selectedRef.current.includes(num)) return; // already un-selected by the player
+      setSelectedCards(cards => cards.filter(c => c !== num));
+      setError(`ካርድ #${num} አሁን በሌላ ተጫዋች ተይዟል — እባክዎ ሌላ ካርድ ይምረጡ`);
+    });
+  }, [socket, roomStake]);
 
   const toggleCard = (num) => {
     setError(null);
@@ -62,14 +80,24 @@ export default function CardSelection({ gameState, user, roomStake, socket, onBu
       const limit = maxCardsPerPlayer(roomStake);
       if (selectedCards.length < limit) {
         setSelectedCards([...selectedCards, num]);
-        if (socket) {
-          socket.emit('reserve-card', { cardNum: num, stake: roomStake, userId: user.telegramId });
-        }
+        reserveCard(num);
       } else {
         setError(`ቢበዛ እስከ ${limit} ካርዶችን ብቻ መምረጥ ይችላሉ!`);
       }
     }
   };
+
+  // After a dropped connection, hold the selected cards again. The server keeps
+  // them for 10 seconds after a disconnect; if it was longer and someone else
+  // took one meanwhile, reserveCard un-selects it and tells the player.
+  useEffect(() => {
+    if (!socket) return;
+    const handleReconnect = () => {
+      for (const num of selectedRef.current) reserveCard(num);
+    };
+    socket.on('connect', handleReconnect);
+    return () => socket.off('connect', handleReconnect);
+  }, [socket, reserveCard]);
 
 
   useEffect(() => {
