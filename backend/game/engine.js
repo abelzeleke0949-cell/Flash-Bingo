@@ -100,14 +100,22 @@ function getRandom(arr, n) {
 // Random call order for all 75 numbers in which the same letter is never
 // called twice in a row (players read runs like O74, O69, O63 as broken).
 // Which number comes out of each letter is still fully random.
-function scatteredCallOrder() {
+// `numbers` defaults to all 75; pass the numbers not yet called to reshuffle
+// the rest of a round, with `lastLetter` (the letter called last) so the first
+// new number doesn't repeat it.
+function scatteredCallOrder(numbers = null, lastLetter = null) {
     const groups = {};
-    for (const letter in BINGO_NUMBERS) {
-        groups[letter] = getRandom(BINGO_NUMBERS[letter], BINGO_NUMBERS[letter].length).map(n => `${letter}${n}`);
+    if (numbers) {
+        for (const n of numbers) (groups[n[0]] = groups[n[0]] || []).push(n);
+        for (const letter in groups) groups[letter] = getRandom(groups[letter], groups[letter].length);
+    } else {
+        for (const letter in BINGO_NUMBERS) {
+            groups[letter] = getRandom(BINGO_NUMBERS[letter], BINGO_NUMBERS[letter].length).map(n => `${letter}${n}`);
+        }
     }
 
     const order = [];
-    let last = null;
+    let last = lastLetter;
     for (;;) {
         const letters = Object.keys(groups).filter(l => groups[l].length > 0);
         if (letters.length === 0) break;
@@ -239,6 +247,7 @@ class GameEngine extends EventEmitter {
         this.countdown = 0;
         this.state = 'IDLE'; // IDLE, COUNTDOWN, PLAYING
         this.availableNumbers = [];
+        this.lastCalledNumber = null; // letter rule for an admin reshuffle
         this.softLocks = new Map();
         // Card cooldown: this room's round counter (RoomState.round) and the
         // card numbers still locked for it, loaded at the start of each round
@@ -385,6 +394,7 @@ class GameEngine extends EventEmitter {
         // Populate available numbers. Reversed because callNextNumber() pops
         // from the end, so the first number in the order is called first.
         this.availableNumbers = scatteredCallOrder().reverse();
+        this.lastCalledNumber = null;
 
         await game.save();
 
@@ -470,7 +480,12 @@ class GameEngine extends EventEmitter {
             { returnDocument: 'after' }
         );
         if (!updated) return;
-        this.availableNumbers.pop();
+        // Removed by value, not pop(): an admin reshuffle can replace the
+        // order while the write above is in flight, and pop() would then drop
+        // a number that was never called.
+        const calledAt = this.availableNumbers.lastIndexOf(number);
+        if (calledAt !== -1) this.availableNumbers.splice(calledAt, 1);
+        this.lastCalledNumber = number;
         const drawnNumbers = updated.drawnNumbers;
 
         console.log(`Called number: ${number} in room ${this.stake}`);
@@ -494,6 +509,20 @@ class GameEngine extends EventEmitter {
 
         // We do NOT check for auto-win because user must mark numbers and then claim bingo.
         // We will expose an endpoint to claim bingo.
+    }
+
+    // Admin button: re-shuffle the numbers not yet called in the round being
+    // played, from the next call on. Same random rules as the start of a
+    // round. Only counts are returned — the order is never shown to anyone.
+    reshuffleRemainingNumbers() {
+        const remaining = this.availableNumbers.length;
+        if (this.state !== 'PLAYING' || remaining === 0) {
+            return { stake: this.stake, reshuffled: false, remaining };
+        }
+        const lastLetter = this.lastCalledNumber ? this.lastCalledNumber[0] : null;
+        this.availableNumbers = scatteredCallOrder(this.availableNumbers, lastLetter).reverse();
+        console.log(`[Reshuffle] room ${this.stake}: ${remaining} remaining numbers reshuffled by admin`);
+        return { stake: this.stake, reshuffled: true, remaining };
     }
 
     // The number that completes a card's win requirement opens a claim window

@@ -388,6 +388,61 @@ test('every round calls all 75 numbers once, never the same letter twice in a ro
     }
 });
 
+// ---------- admin reshuffle of the numbers not yet called ----------
+const REMAINING = ['B1', 'B2', 'B3', 'I16', 'I17', 'I18', 'N31', 'N32', 'G46', 'G47', 'G48', 'O61', 'O62'];
+
+test('reshuffling the rest of a round keeps the same numbers and never repeats a letter', () => {
+    for (let round = 0; round < 500; round++) {
+        const order = scatteredCallOrder(REMAINING, 'B');
+        assert.deepEqual([...order].sort(), [...REMAINING].sort());
+        assert.notEqual(order[0][0], 'B'); // B was called last
+        for (let i = 1; i < order.length; i++) {
+            assert.notEqual(order[i][0], order[i - 1][0]);
+        }
+    }
+});
+
+test('the admin reshuffle only changes a round being played, and keeps its numbers', () => {
+    const engine = bareEngine();
+    engine.availableNumbers = [...REMAINING];
+    for (const state of ['COUNTDOWN', 'SETTLING', 'IDLE']) {
+        engine.state = state;
+        assert.equal(engine.reshuffleRemainingNumbers().reshuffled, false);
+        assert.deepEqual(engine.availableNumbers, REMAINING);
+    }
+    engine.state = 'PLAYING';
+    engine.lastCalledNumber = 'O70';
+    const result = engine.reshuffleRemainingNumbers();
+    assert.deepEqual(result, { stake: 10, reshuffled: true, remaining: REMAINING.length });
+    assert.deepEqual([...engine.availableNumbers].sort(), [...REMAINING].sort());
+    // availableNumbers is called from the end: the next call isn't another O
+    assert.notEqual(engine.availableNumbers[engine.availableNumbers.length - 1][0], 'O');
+});
+
+test('a reshuffle during a call removes the number that was called, not another one', async () => {
+    const saved = { exists: Game.exists, findById: Game.findById, updateOne: Game.updateOne, findOneAndUpdate: Game.findOneAndUpdate };
+    try {
+        const engine = bareEngine();
+        engine.state = 'PLAYING';
+        engine.availableNumbers = [...REMAINING];
+        const next = REMAINING[REMAINING.length - 1];
+        Game.exists = async () => null;
+        Game.findById = async () => ({ status: 'active' });
+        Game.updateOne = async () => ({});
+        Game.findOneAndUpdate = async (_f, update) => {
+            engine.state = 'PLAYING';
+            engine.reshuffleRemainingNumbers(); // lands while the call's write is in flight
+            return { drawnNumbers: [update.$push.drawnNumbers], cards: [] };
+        };
+        await engine.callNextNumber();
+        assert.equal(engine.availableNumbers.length, REMAINING.length - 1);
+        assert.ok(!engine.availableNumbers.includes(next));
+        assert.equal(engine.lastCalledNumber, next);
+    } finally {
+        Object.assign(Game, saved);
+    }
+});
+
 // ---------- cooldown cards are held by robots ----------
 function holdSetup(lockedIds, inGame = []) {
     const engine = bareEngine();

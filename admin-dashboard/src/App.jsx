@@ -486,6 +486,19 @@ export default function App() {
     }
   };
 
+  const handleReshuffleNumbers = async () => {
+    if (!window.confirm('Reshuffle the numbers not yet called in every room playing now? The new order applies from the next call.')) return;
+    try {
+      const data = await apiFetch('/numbers/reshuffle', { method: 'POST' });
+      const lines = (data.rooms || []).map(r => r.reshuffled
+        ? `${r.stake} birr: ${r.remaining} numbers reshuffled`
+        : `${r.stake} birr: not playing`);
+      alert(`✅ Call order reshuffled.\n\n${lines.join('\n')}`);
+    } catch (err) {
+      alert(`❌ Error: ${err.message}`);
+    }
+  };
+
   const handleAgentRevoke = async (agent) => {
     if (!window.confirm(`Revoke agent status for ${agent.username || agent.telegramId}? They stop earning new commission. Their ${agent.agentBalance} ETB agent balance is kept.`)) return;
     try {
@@ -1077,6 +1090,16 @@ export default function App() {
                 </div>
               </div>
               <button className="btn-primary" onClick={handleShuffleCards}>🔀 Shuffle Cards Now</button>
+            </div>
+
+            <div className="glass-card" style={{ padding: '20px', marginBottom: '24px', display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '16px', flexWrap: 'wrap' }}>
+              <div>
+                <div style={{ fontWeight: 700, marginBottom: '4px' }}>🎲 Call Order</div>
+                <div style={{ color: 'var(--text-secondary)', fontSize: '0.85rem' }}>
+                  Re-shuffles the numbers not yet called in every room playing now. Takes effect from the next call.
+                </div>
+              </div>
+              <button className="btn-primary" onClick={handleReshuffleNumbers}>🎲 Reshuffle Numbers Now</button>
             </div>
 
             <h2 style={{ marginBottom: '16px' }}>🟢 Live Rooms Status</h2>

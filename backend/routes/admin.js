@@ -729,6 +729,21 @@ router.post('/cards/shuffle', async (req, res) => {
 });
 
 // ============================================
+// CALL ORDER RESHUFFLE — re-shuffles the numbers not yet called in every room
+// playing right now, from the next call on. Takes no input and returns only
+// counts: nobody (admin included) chooses or sees the order.
+// ============================================
+router.post('/numbers/reshuffle', (req, res) => {
+    try {
+        const engines = req.app.locals.engines || {};
+        const rooms = STAKES.filter(s => engines[s]).map(s => engines[s].reshuffleRemainingNumbers());
+        res.json({ success: true, rooms });
+    } catch (err) {
+        res.status(500).json({ error: err.message });
+    }
+});
+
+// ============================================
 // PROFIT REPORT — house earnings per game
 // Revenue = totalStake collected from card sales
 // Payout  = sum of winner prize amounts
