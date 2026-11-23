@@ -90,8 +90,6 @@ export default function App() {
   const [winnerFilter, setWinnerFilter] = useState('all');
   // Winners history pagination
   const [histPage, setHistPage] = useState(1);
-  // Which game row is expanded to show card numbers (gameId string or null)
-  const [expandedGame, setExpandedGame] = useState(null);
 
   // Helper for API calls
   const apiFetch = async (endpoint, options = {}) => {
@@ -281,7 +279,6 @@ export default function App() {
   useEffect(() => {
     if (isAuth && activeTab === 'rooms') {
       setHistPage(1);
-      setExpandedGame(null);
       loadTabData('rooms');
     }
   }, [winnerFilter]);
@@ -289,7 +286,6 @@ export default function App() {
   // Reload when page changes
   useEffect(() => {
     if (isAuth && activeTab === 'rooms') {
-      setExpandedGame(null);
       loadTabData('rooms');
     }
   }, [histPage]);
@@ -1193,7 +1189,7 @@ export default function App() {
                   <tr>
                     <th>Game ID</th>
                     <th>Room</th>
-                    <th>Winner(s) & Card</th>
+                    <th>Winner(s)</th>
                     <th>Payout</th>
                     <th>Date / Time</th>
                   </tr>
@@ -1201,7 +1197,6 @@ export default function App() {
                 <tbody>
                   {gamesData.recentFinished && gamesData.recentFinished.map((g) => {
                     const winners = g.winners || [];
-                    const isOpen = expandedGame === String(g._id);
                     if (winners.length === 0) {
                       return (
                         <tr key={g._id}>
@@ -1214,12 +1209,7 @@ export default function App() {
                       );
                     }
                     return (
-                      <React.Fragment key={g._id}>
-                        <tr
-                          style={{ cursor: 'pointer' }}
-                          onClick={() => setExpandedGame(isOpen ? null : String(g._id))}
-                          title="Click to show / hide winner card numbers"
-                        >
+                        <tr key={g._id}>
                           <td><code style={{ fontSize: '0.85rem' }}>{String(g._id).slice(-8)}</code></td>
                           <td><strong>{g.stakePerCard} Birr</strong></td>
                           <td>
@@ -1235,9 +1225,6 @@ export default function App() {
                                 </div>
                               ))}
                             </div>
-                            <div style={{ marginTop: '4px', fontSize: '0.75rem', color: 'var(--text-muted)' }}>
-                              {isOpen ? '▲ Hide cards' : '▼ Show cards'}
-                            </div>
                           </td>
                           <td>
                             {winners.map((w, idx) => (
@@ -1246,64 +1233,6 @@ export default function App() {
                           </td>
                           <td style={{ fontSize: '0.85rem', color: 'var(--text-secondary)' }}>{new Date(g.startTime).toLocaleString()}</td>
                         </tr>
-
-                        {/* Expanded card grid rows */}
-                        {isOpen && winners.map((w, idx) => {
-                          const nums = w.cardNumbers || [];
-                          const marked = new Set(w.markedNumbers || []);
-                          const COLS = ['B','I','N','G','O'];
-                          return (
-                            <tr key={`card-${idx}`} style={{ background: 'rgba(0,0,0,0.25)' }}>
-                              <td colSpan="5" style={{ padding: '12px 16px' }}>
-                                <div style={{ marginBottom: '8px', fontWeight: 700, fontSize: '0.9rem' }}>
-                                  {w.isRobot ? '🤖' : '👤'} {w.name} — Card #{w.cardId}
-                                </div>
-                                {nums.length > 0 ? (
-                                  <div style={{ display: 'inline-block' }}>
-                                    {/* Header row */}
-                                    <div style={{ display: 'grid', gridTemplateColumns: 'repeat(5, 44px)', gap: '3px', marginBottom: '3px' }}>
-                                      {COLS.map(l => (
-                                        <div key={l} style={{ width: 44, textAlign: 'center', fontWeight: 900, fontSize: '1rem', color: '#00c8ff' }}>{l}</div>
-                                      ))}
-                                    </div>
-                                    {/* Grid cells */}
-                                    <div style={{ display: 'grid', gridTemplateColumns: 'repeat(5, 44px)', gap: '3px' }}>
-                                      {nums.map((num, i) => {
-                                        const isMarked = num === 'FREE' || marked.has(num);
-                                        const numPart = num === 'FREE' ? 'FREE' : num.replace(/^[BINGO]/, '');
-                                        return (
-                                          <div key={i} style={{
-                                            width: 44, height: 44,
-                                            display: 'flex', alignItems: 'center', justifyContent: 'center',
-                                            borderRadius: '8px',
-                                            fontSize: num === 'FREE' ? '0.6rem' : '0.9rem',
-                                            fontWeight: 800,
-                                            background: isMarked
-                                              ? 'linear-gradient(135deg, #00c8ff, #0057ff)'
-                                              : 'rgba(255,255,255,0.07)',
-                                            border: isMarked
-                                              ? '1px solid transparent'
-                                              : '1px solid rgba(255,255,255,0.12)',
-                                            color: '#fff',
-                                            boxShadow: isMarked ? '0 0 8px rgba(0,200,255,0.5)' : 'none',
-                                          }}>
-                                            {numPart}
-                                          </div>
-                                        );
-                                      })}
-                                    </div>
-                                    <div style={{ marginTop: '6px', fontSize: '0.75rem', color: 'var(--text-muted)' }}>
-                                      🔵 = marked &nbsp;⬛ = unmarked
-                                    </div>
-                                  </div>
-                                ) : (
-                                  <span style={{ color: 'var(--text-muted)', fontStyle: 'italic', fontSize: '0.85rem' }}>Card numbers not stored for this round</span>
-                                )}
-                              </td>
-                            </tr>
-                          );
-                        })}
-                      </React.Fragment>
                     );
                   })}
                   {(!gamesData.recentFinished || gamesData.recentFinished.length === 0) && (

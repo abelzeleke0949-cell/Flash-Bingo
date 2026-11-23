@@ -8,6 +8,7 @@ const CardShuffle = require('../models/CardShuffle');
 const { addBalance, creditWin } = require('../services/walletService');
 const { payRoundCommissions } = require('../services/agentService');
 const { recordBonusPlay } = require('../services/promotionService');
+const { stripOldRoundCards } = require('../services/roundHistory');
 
 // Short window after the first valid bingo during which simultaneous
 // claims can still join; afterwards the pot is split equally among them
@@ -896,11 +897,23 @@ class GameEngine extends EventEmitter {
         await this.emitResults();
         this.emit('gameEnded', { gameId: game._id });
         await this.recordCardWins(game.winners);
+        this.trimRoundHistory();
 
         // Brief pause so the winner announcement is visible, then start the next round
         setTimeout(() => {
             this.setup();
         }, 3000);
+    }
+
+    // After every round: only this room's newest rounds keep their card lists
+    // (see services/roundHistory.js). Not awaited and never throws, so a slow
+    // or failed trim can't delay or break the next round.
+    trimRoundHistory() {
+        stripOldRoundCards(this.stake)
+            .then(({ rounds }) => {
+                if (rounds > 0) console.log(`[RoundHistory] room ${this.stake}: removed cards from ${rounds} old round(s)`);
+            })
+            .catch(err => console.error(`[RoundHistory] room ${this.stake}: trim failed:`, err.message));
     }
 
     async cancelAndRefund(gameId, userId, stake) {
@@ -1019,6 +1032,7 @@ class GameEngine extends EventEmitter {
 
         this.io.to(`room-${this.stake}`).emit('gameEnded', { winners: winnersData });
         this.emit('gameEnded', { gameId: game._id });
+        this.trimRoundHistory();
 
         // Brief pause so the winner announcement is visible, then start the next round
         setTimeout(() => {

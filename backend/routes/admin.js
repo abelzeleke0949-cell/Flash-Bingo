@@ -619,30 +619,28 @@ router.get('/games', async (req, res) => {
         const winnerQuery = { status: 'finished', winners: { $exists: true, $ne: [] } };
         if (req.query.winners === 'real') winnerQuery.winners = { $elemMatch: { userId: { $not: ROBOT_ID } } };
         if (req.query.winners === 'robot') winnerQuery['winners.userId'] = ROBOT_ID;
+        // Only the newest HISTORY_MAX rounds are listed; older rounds stay in
+        // the database (robot card selection and the audit scripts read them).
+        const HISTORY_MAX = 50;
         const histPage  = Math.max(1, parseInt(req.query.page) || 1);
         const histLimit = 10;
         const histSkip  = (histPage - 1) * histLimit;
-        const [rawGames, histTotal] = await Promise.all([
-            Game.find(winnerQuery)
-                .sort({ startTime: -1 })
-                .skip(histSkip)
-                .limit(histLimit)
-                .select('stakePerCard startTime winners cards')
-                .lean(),
+        const histTake  = Math.max(0, Math.min(histLimit, HISTORY_MAX - histSkip));
+        const [rawGames, histCount] = await Promise.all([
+            histTake > 0
+                ? Game.find(winnerQuery)
+                    .sort({ startTime: -1 })
+                    .skip(histSkip)
+                    .limit(histTake)
+                    .select('stakePerCard startTime winners')
+                    .lean()
+                : [],
             Game.countDocuments(winnerQuery),
         ]);
+        const histTotal = Math.min(histCount, HISTORY_MAX);
         const recentFinished = rawGames.map(g => ({
             ...g,
-            winners: (g.winners || []).map(w => {
-                const card = (g.cards || []).find(c => c.cardId === w.cardId);
-                return {
-                    ...w,
-                    isRobot: ROBOT_ID.test(w.userId || ''),
-                    cardNumbers:   card?.numbers        || [],
-                    markedNumbers: card?.markedNumbers  || [],
-                };
-            }),
-            cards: undefined,
+            winners: (g.winners || []).map(w => ({ ...w, isRobot: ROBOT_ID.test(w.userId || '') })),
         }));
         const shuffle = await CardShuffle.findOne({ key: 'current' }).lean();
         res.json({
