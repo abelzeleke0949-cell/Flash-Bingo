@@ -90,6 +90,9 @@ app.use(helmet({
     contentSecurityPolicy: false,            // Telegram SDK needs inline scripts
     crossOriginResourcePolicy: false,        // Don't block cross-origin fetches from the browser
 }));
+// A broadcast can carry an image (up to 10 MB, ~13.4 MB as base64), so only
+// that admin route accepts a bigger body; everything else keeps the 100 KB default
+app.use('/api/admin/broadcast', express.json({ limit: '15mb' }));
 app.use(express.json());
 app.use(express.urlencoded({ extended: true }));
 

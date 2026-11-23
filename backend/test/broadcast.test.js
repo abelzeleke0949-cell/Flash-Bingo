@@ -74,3 +74,51 @@ test('players who blocked the bot are counted and marked, so later broadcasts sk
     assert.deepEqual(stats, { sent: 1, failed: 1, blocked: 2 });
     assert.deepEqual([...marked].sort(), ['blocked', 'gone']);
 });
+
+// ---------- broadcast with an image ----------
+const { parseImageDataUrl, MAX_IMAGE_BYTES } = require('../services/broadcastService');
+
+test('an image is uploaded once, then every other player gets the same file, with the text as caption', async () => {
+    const sent = [];
+    const telegram = {
+        sendMessage: async () => { throw new Error('a photo broadcast must not send plain text'); },
+        sendPhoto: async (chatId, photo, extra) => {
+            sent.push({ chatId, photo, caption: extra.caption, markup: extra.reply_markup });
+            return { photo: [{ file_id: 'small' }, { file_id: 'FILE_BIG' }] };
+        }
+    };
+    const image = Buffer.from('img');
+    const users = Array.from({ length: 5 }, (_, i) => ({ telegramId: `u${i}`, username: `P${i}` }));
+    const stats = await sendBroadcast(telegram, users, u => `hi ${u.username}`, { reply_markup: 'kb' }, image);
+    assert.deepEqual(stats, { sent: 5, failed: 0, blocked: 0 });
+    assert.deepEqual(sent[0].photo, { source: image });                    // uploaded once
+    assert.ok(sent.slice(1).every(s => s.photo === 'FILE_BIG'));           // then reused
+    assert.ok(sent.every(s => s.caption === `hi ${s.chatId.replace('u', 'P')}` && s.markup === 'kb'));
+});
+
+test('if the first player blocked the bot, the image is uploaded with the next one', async () => {
+    const photos = [];
+    const telegram = {
+        sendPhoto: async (chatId, photo) => {
+            photos.push(photo);
+            if (chatId === 'blocked') throw telegramError(403, 'Forbidden: bot was blocked by the user');
+            return { photo: [{ file_id: 'F' }] };
+        }
+    };
+    const image = Buffer.from('img');
+    const stats = await sendBroadcast(telegram, [{ telegramId: 'blocked' }, { telegramId: 'a' }, { telegramId: 'b' }], () => 'x', {}, image);
+    assert.deepEqual(stats, { sent: 2, failed: 0, blocked: 1 });
+    assert.deepEqual(photos, [{ source: image }, { source: image }, 'F']);
+});
+
+test('only JPG, PNG and WebP images up to 10 MB are accepted', () => {
+    const b64 = Buffer.from('hello').toString('base64');
+    assert.equal(parseImageDataUrl(`data:image/png;base64,${b64}`).buffer.toString(), 'hello');
+    assert.ok(parseImageDataUrl(`data:image/jpeg;base64,${b64}`).buffer);
+    assert.ok(parseImageDataUrl(`data:image/webp;base64,${b64}`).buffer);
+    assert.ok(parseImageDataUrl(`data:image/gif;base64,${b64}`).error);
+    assert.ok(parseImageDataUrl(`data:text/html;base64,${b64}`).error);
+    assert.ok(parseImageDataUrl('not a data url').error);
+    const big = Buffer.alloc(MAX_IMAGE_BYTES + 1).toString('base64');
+    assert.match(parseImageDataUrl(`data:image/png;base64,${big}`).error, /10 MB/);
+});

@@ -861,9 +861,20 @@ router.get('/profit-report', async (req, res) => {
 // ============================================
 router.post('/broadcast', async (req, res) => {
     try {
-        const { message } = req.body;
-        if (!message || message.trim() === '') {
-            return res.status(400).json({ error: 'Message text cannot be empty' });
+        const message = typeof req.body.message === 'string' ? req.body.message.trim() : '';
+        // Optional image (data URL from the dashboard): sent as a photo with
+        // the text as its caption
+        let photo = null;
+        if (req.body.image) {
+            const parsed = broadcastService.parseImageDataUrl(req.body.image);
+            if (parsed.error) return res.status(400).json({ error: parsed.error });
+            photo = parsed.buffer;
+            if (message.length > broadcastService.MAX_CAPTION_TEXT) {
+                return res.status(400).json({ error: `With an image the text can be at most ${broadcastService.MAX_CAPTION_TEXT} characters (Telegram's caption limit)` });
+            }
+        }
+        if (!message && !photo) {
+            return res.status(400).json({ error: 'Add a message or an image' });
         }
 
         const users = await broadcastService.broadcastRecipients();
@@ -887,8 +898,8 @@ router.post('/broadcast', async (req, res) => {
         const startedAt = Date.now();
         const stats = await broadcastService.sendBroadcast(bot.telegram, users, (user) => {
             const name = user.username || user.phoneNumber || `Player-${String(user.telegramId).slice(-4)}`;
-            return `👋 ሰላም ${name}፣\n\n${message}`;
-        }, playKeyboard);
+            return message ? `👋 ሰላም ${name}፣\n\n${message}` : `👋 ሰላም ${name}፣`;
+        }, playKeyboard, photo);
 
         console.log(`📢 Broadcast complete in ${Math.round((Date.now() - startedAt) / 1000)}s: ${stats.sent} sent, ${stats.blocked} unreachable (bot blocked — skipped from now on), ${stats.failed} failed`);
     } catch (err) {

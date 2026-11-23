@@ -66,6 +66,9 @@ export default function App() {
   // Broadcast state
   const [broadcastMsg, setBroadcastMsg] = useState('');
   const [broadcastStatus, setBroadcastStatus] = useState('');
+  // Optional broadcast image as a data URL (sent as a Telegram photo)
+  const [broadcastImage, setBroadcastImage] = useState(null);
+  const broadcastImageInput = useRef(null);
 
   // Socket.IO reference and connection status
   const socketRef = useRef(null);
@@ -539,17 +542,53 @@ export default function App() {
     }
   };
 
+  // Telegram photo limits (kept in step with backend/services/broadcastService.js)
+  const BROADCAST_IMAGE_MAX_MB = 10;
+  const BROADCAST_CAPTION_MAX = 900;
+
+  const clearBroadcastImage = () => {
+    setBroadcastImage(null);
+    if (broadcastImageInput.current) broadcastImageInput.current.value = '';
+  };
+
+  const handleBroadcastImage = (e) => {
+    const file = e.target.files && e.target.files[0];
+    if (!file) return;
+    if (!['image/jpeg', 'image/png', 'image/webp'].includes(file.type)) {
+      setBroadcastStatus('❌ Image must be a JPG, PNG or WebP file.');
+      clearBroadcastImage();
+      return;
+    }
+    if (file.size > BROADCAST_IMAGE_MAX_MB * 1024 * 1024) {
+      setBroadcastStatus(`❌ Image is larger than ${BROADCAST_IMAGE_MAX_MB} MB.`);
+      clearBroadcastImage();
+      return;
+    }
+    const reader = new FileReader();
+    reader.onload = () => {
+      setBroadcastImage({ dataUrl: reader.result, name: file.name });
+      setBroadcastStatus('');
+    };
+    reader.onerror = () => setBroadcastStatus('❌ Could not read the image.');
+    reader.readAsDataURL(file);
+  };
+
   const handleBroadcast = async (e) => {
     e.preventDefault();
-    if (!broadcastMsg.trim()) return;
+    if (!broadcastMsg.trim() && !broadcastImage) return;
+    if (broadcastImage && broadcastMsg.trim().length > BROADCAST_CAPTION_MAX) {
+      setBroadcastStatus(`❌ With an image the text can be at most ${BROADCAST_CAPTION_MAX} characters.`);
+      return;
+    }
     try {
       setBroadcastStatus('⏳ Broadcasting to players...');
       const res = await apiFetch('/broadcast', {
         method: 'POST',
-        body: JSON.stringify({ message: broadcastMsg })
+        body: JSON.stringify({ message: broadcastMsg, image: broadcastImage ? broadcastImage.dataUrl : undefined })
       });
       setBroadcastStatus(`✅ Broadcast started successfully! Targeting ${res.totalTargeted || 'all'} Telegram active users.`);
       setBroadcastMsg('');
+      clearBroadcastImage();
     } catch (err) {
       setBroadcastStatus(`❌ Broadcast failed: ${err.message}`);
     }
@@ -1860,8 +1899,44 @@ export default function App() {
                 placeholder="Example: 🎉 ዛሬ አርብ ልዩ የ 100 ብር ቢንጎ ውድድር አዘጋጅተናል! ገብተው ይሸለሙ 🍀 /play"
                 value={broadcastMsg}
                 onChange={(e) => setBroadcastMsg(e.target.value)}
-                required
+                required={!broadcastImage}
               />
+              {broadcastImage && (
+                <div style={{ fontSize: '0.8rem', marginTop: '-12px', color: broadcastMsg.trim().length > BROADCAST_CAPTION_MAX ? 'var(--rose)' : 'var(--text-muted)' }}>
+                  {broadcastMsg.trim().length} / {BROADCAST_CAPTION_MAX} characters (Telegram's limit for text with an image)
+                </div>
+              )}
+
+              <div style={{ display: 'flex', alignItems: 'center', gap: '12px', flexWrap: 'wrap' }}>
+                <input
+                  ref={broadcastImageInput}
+                  type="file"
+                  accept="image/jpeg,image/png,image/webp"
+                  onChange={handleBroadcastImage}
+                  style={{ display: 'none' }}
+                />
+                <button type="button" className="btn-ghost" onClick={() => broadcastImageInput.current && broadcastImageInput.current.click()}>
+                  🖼️ {broadcastImage ? 'Change Image' : 'Upload Image'}
+                </button>
+                {broadcastImage ? (
+                  <button type="button" className="btn-ghost" style={{ color: 'var(--rose)' }} onClick={clearBroadcastImage}>
+                    ✕ Remove Image
+                  </button>
+                ) : (
+                  <span style={{ color: 'var(--text-muted)', fontSize: '0.85rem' }}>Optional — JPG, PNG or WebP, up to {BROADCAST_IMAGE_MAX_MB} MB</span>
+                )}
+              </div>
+              {broadcastImage && (
+                <div>
+                  <img
+                    src={broadcastImage.dataUrl}
+                    alt="Broadcast image preview"
+                    style={{ maxWidth: '100%', maxHeight: '260px', borderRadius: '12px', border: '1px solid rgba(255,255,255,0.15)', display: 'block' }}
+                  />
+                  <div style={{ color: 'var(--text-muted)', fontSize: '0.8rem', marginTop: '6px' }}>{broadcastImage.name}</div>
+                </div>
+              )}
+
               <button type="submit" className="btn-primary" style={{ padding: '14px', fontSize: '1.1rem' }}>
                 🚀 Broadcast via Telegram Bot Now
               </button>
