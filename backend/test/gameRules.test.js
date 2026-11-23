@@ -860,3 +860,13 @@ test("a robot holds its card while paying, and players see the hold right away",
     await new Promise(r => setTimeout(r, 300));
     assert.equal(s.broadcasts, 1);
 });
+
+test('in every room, including 30 and 50 birr, a cooldown card is bought at a random moment, not instantly', () => {
+    const manager = new BotManager({}, {});
+    for (const stake of [5, 10, 30, 50, 100]) {
+        for (let i = 0; i < 50; i++) {
+            const delay = manager.lockedCardDelayMs(stake);
+            assert.ok(delay >= 2000 && delay < 38_000, `${stake} birr: ${delay}ms`);
+        }
+    }
+});
