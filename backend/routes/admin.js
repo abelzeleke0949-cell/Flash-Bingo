@@ -747,6 +747,31 @@ router.post('/numbers/reshuffle', (req, res) => {
 // Payout  = sum of winner prize amounts
 // Profit  = Revenue - Payout (commission + no-winner rounds)
 // ============================================
+// ============================================
+// NEW PLAYERS TODAY — real players who started the bot today. "Today" starts
+// at the server's midnight, the same as the Profit Report's today totals, so
+// the list empties itself every day.
+// ============================================
+router.get('/new-players-today', async (req, res) => {
+    try {
+        const startOfDay = new Date();
+        startOfDay.setHours(0, 0, 0, 0);
+        const players = await User.find({ isBot: { $ne: true }, registeredAt: { $gte: startOfDay } })
+            .sort({ registeredAt: -1 })
+            .limit(5000)
+            .select('telegramId username phoneNumber registeredAt')
+            .lean();
+        res.json({
+            since: startOfDay,
+            count: players.length,
+            withPhone: players.filter(p => p.phoneNumber).length,
+            players
+        });
+    } catch (err) {
+        res.status(500).json({ error: err.message });
+    }
+});
+
 router.get('/profit-report', async (req, res) => {
     try {
         const { limit = 100 } = req.query;

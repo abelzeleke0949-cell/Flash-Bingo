@@ -45,7 +45,8 @@ export default function App() {
   const [withdrawals, setWithdrawals] = useState([]);
   const [transactions, setTransactions] = useState([]);
   const [gamesData, setGamesData] = useState({ activeRooms: [], recentFinished: [] });
-  const [profitData, setProfitData] = useState(null);  const [botConfigs, setBotConfigs] = useState([]);
+  const [profitData, setProfitData] = useState(null);
+  const [newPlayersData, setNewPlayersData] = useState(null);  const [botConfigs, setBotConfigs] = useState([]);
   const [botConfigDrafts, setBotConfigDrafts] = useState({});
   const [botNames, setBotNames] = useState([]);
   const [newBotName, setNewBotName] = useState('');
@@ -293,6 +294,14 @@ export default function App() {
     }
   }, [histPage]);
 
+  // New players today: refresh every minute while the tab is open, so new
+  // sign-ups appear and the list empties itself after midnight
+  useEffect(() => {
+    if (!isAuth || activeTab !== 'newPlayers') return;
+    const timer = setInterval(() => loadTabData('newPlayers'), 60000);
+    return () => clearInterval(timer);
+  }, [activeTab, isAuth]);
+
   // Reload the player list as soon as the deposit filter changes
   useEffect(() => {
     if (isAuth && activeTab === 'players') loadTabData('players');
@@ -347,6 +356,9 @@ export default function App() {
       } else if (tab === 'profit') {
         const data = await apiFetch('/profit-report');
         setProfitData(data);
+      } else if (tab === 'newPlayers') {
+        const data = await apiFetch('/new-players-today');
+        setNewPlayersData(data);
       } else if (tab === 'bots') {
         const [configData, namesData, playersData] = await Promise.all([
           apiFetch('/bot-config'),
@@ -803,6 +815,9 @@ export default function App() {
           <div className={`nav-item ${activeTab === 'profit' ? 'active' : ''}`} onClick={() => handleNavClick('profit')}>
             <span className="nav-icon">💰</span> Profit Report
           </div>
+          <div className={`nav-item ${activeTab === 'newPlayers' ? 'active' : ''}`} onClick={() => handleNavClick('newPlayers')}>
+            <span className="nav-icon">🆕</span> New Players Today
+          </div>
           <div className={`nav-item ${activeTab === 'bots' ? 'active' : ''}`} onClick={() => handleNavClick('bots')}>
             <span className="nav-icon">🤖</span> RPS
           </div>
@@ -840,6 +855,7 @@ export default function App() {
               {activeTab === 'deposits' && 'Telebirr SMS Deposit Log'}
               {activeTab === 'rooms' && 'Live Bingo Games & Winners Log'}
               {activeTab === 'profit' && 'House Profit Report — Per Game Earnings'}
+              {activeTab === 'newPlayers' && 'New Players Registered Today'}
               {activeTab === 'bots' && 'Robot Players — Per-Room Settings'}
               {activeTab === 'botProfit' && 'Bot-Only Room Profit — Rounds With No Real Players'}
               {activeTab === 'agents' && 'Agents & Affiliates — Revenue Share'}
@@ -1403,6 +1419,51 @@ export default function App() {
                   })}
                   {(!profitData.games || profitData.games.length === 0) && (
                     <tr><td colSpan="11" style={{ textAlign: 'center', padding: '32px', color: 'var(--text-muted)' }}>No finished games yet — profit will appear here after the first round completes.</td></tr>
+                  )}
+                </tbody>
+              </table>
+            </div>
+          </div>
+        )}
+
+        {/* NEW PLAYERS TODAY — empties itself every day at midnight */}
+        {activeTab === 'newPlayers' && newPlayersData && (
+          <div>
+            <div className="kpi-grid" style={{ marginBottom: '28px' }}>
+              <div className="glass-panel kpi-card" style={{ borderColor: 'var(--emerald)' }}>
+                <div className="kpi-label">🆕 New Players Today</div>
+                <div className="kpi-value" style={{ color: 'var(--emerald)' }}>{newPlayersData.count || 0}</div>
+                <div className="kpi-subtext">Since {new Date(newPlayersData.since).toLocaleString()}</div>
+              </div>
+              <div className="glass-panel kpi-card">
+                <div className="kpi-label">📱 Shared Their Phone</div>
+                <div className="kpi-value">{newPlayersData.withPhone || 0}</div>
+                <div className="kpi-subtext">The rest started the bot but haven't shared a phone number yet</div>
+              </div>
+            </div>
+
+            <h2 style={{ marginBottom: '16px' }}>👥 Registered Today (Newest First)</h2>
+            <div className="glass-panel table-container">
+              <table className="data-table">
+                <thead>
+                  <tr>
+                    <th>#</th>
+                    <th>Name</th>
+                    <th>Phone</th>
+                    <th>Registered</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {(newPlayersData.players || []).map((p, i) => (
+                    <tr key={p.telegramId}>
+                      <td style={{ color: 'var(--text-muted)' }}>{(newPlayersData.players.length - i)}</td>
+                      <td style={{ fontWeight: 600 }}>{p.username || 'Unknown'}</td>
+                      <td>{p.phoneNumber || <span style={{ color: 'var(--text-muted)' }}>Not shared</span>}</td>
+                      <td style={{ fontSize: '0.85rem', color: 'var(--text-secondary)' }}>{new Date(p.registeredAt).toLocaleString()}</td>
+                    </tr>
+                  ))}
+                  {(!newPlayersData.players || newPlayersData.players.length === 0) && (
+                    <tr><td colSpan="4" style={{ textAlign: 'center', padding: '32px', color: 'var(--text-muted)' }}>No new players have registered today yet.</td></tr>
                   )}
                 </tbody>
               </table>

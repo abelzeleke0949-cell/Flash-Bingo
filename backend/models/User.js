@@ -58,6 +58,8 @@ const userSchema = new mongoose.Schema({
 
 // Index for referral queries
 userSchema.index({ referredBy: 1 });
+// Admin "new players today" list
+userSchema.index({ registeredAt: -1 });
 
 // Virtual for total balance (available + frozen)
 userSchema.virtual('totalBalance').get(function() {
