@@ -814,6 +814,43 @@ test('robot purchases share one room broadcast', async () => {
     assert.equal(broadcasts, 1);
 });
 
+test('robot cards start the round with FREE (the middle square) marked, and FREE counts toward a win', async () => {
+    const User = require('../models/User');
+    const walletService = require('../services/walletService');
+    const real = { findOne: User.findOne, deduct: walletService.deductBalance, update: Game.updateOne };
+    User.findOne = async () => ({ balance: 100, username: 'Robot' });
+    walletService.deductBalance = async () => ({ success: true, user: { username: 'Robot' } });
+    let pushed;
+    Game.updateOne = async (_filter, update) => { pushed = update.$push.cards.$each; return { modifiedCount: 1 }; };
+    try {
+        const engine = bareEngine(10);
+        engine.io = { to: () => ({ emit: () => {} }) };
+        const ok = await new BotManager({}, {}).purchaseBotCards(10, engine, 'g1', 'bot_a', {}, new Set(),
+            { stakePerCard: 10, cardSalt: 0 }, ['7', '8']);
+        assert.equal(ok, true);
+        assert.equal(pushed.length, 2);
+        for (const card of pushed) {
+            assert.equal(card.numbers[12], 'FREE');          // the middle square
+            assert.deepEqual(card.markedNumbers, ['FREE']);  // marked from the start
+            assert.equal(card.ownerId, 'bot_a');
+        }
+
+        // The middle row needs only its 4 real numbers called: FREE completes it
+        const card = pushed[0];
+        const middleRow = card.numbers.slice(10, 15).filter(n => n !== 'FREE');
+        assert.equal(middleRow.length, 4);
+        assert.equal(engine.fullCheckWin(card.numbers, card.markedNumbers), false);
+        assert.equal(engine.fullCheckWin(card.numbers, [...card.markedNumbers, ...middleRow]), true);
+        // The claim check for robots (marks rebuilt from the called numbers) keeps FREE too
+        assert.ok(engine.effectiveMarks('bot_a', card, middleRow).includes('FREE'));
+        assert.equal(engine.fullCheckWin(card.numbers, engine.effectiveMarks('bot_a', card, middleRow)), true);
+    } finally {
+        User.findOne = real.findOne;
+        walletService.deductBalance = real.deduct;
+        Game.updateOne = real.update;
+    }
+});
+
 test('a robot that loses the race for its card gets its stake back', async () => {
     const User = require('../models/User');
     const walletService = require('../services/walletService');
@@ -887,24 +924,41 @@ test("a robot holds its card while paying, and players see the hold right away",
     assert.equal(s.broadcasts, 1);
 });
 
-test('multi-card robots: one group of 3x3, 1x4, 1x2, 1x5 cards per 10-20, 21-30, 31-40 ... robots', () => {
+test('multi-card robots: one group of 3x3, 1x4, 1x2, 1x5 cards per 11-20, 21-30, 31-40 ... robots', () => {
     const sorted = (plan) => [...plan].sort((a, b) => a - b);
     const group5 = [2, 3, 3, 3, 4, 5];   // 5 and 10 birr rooms
-    const group4 = [2, 3, 3, 3, 4, 4];   // 30/50/100 birr: the 5-card robot takes 4
+    const group4 = [2, 3, 3, 3, 4, 4];   // 30 birr: the 5-card robot takes 4
     const groups = (g, one) => sorted(Array.from({ length: g }, () => one).flat());
 
-    for (const [robots, g] of [[10, 1], [15, 1], [20, 1], [21, 2], [30, 2], [31, 3], [40, 3], [41, 4], [100, 9]]) {
+    for (const [robots, g] of [[11, 1], [15, 1], [20, 1], [21, 2], [30, 2], [31, 3], [40, 3], [41, 4], [100, 9]]) {
         assert.deepEqual(sorted(multiCardPlan(5, robots)), groups(g, group5), `5 birr, ${robots} robots`);
         assert.deepEqual(sorted(multiCardPlan(10, robots)), groups(g, group5), `10 birr, ${robots} robots`);
         for (const stake of [30, 50, 100]) {
             assert.deepEqual(sorted(multiCardPlan(stake, robots)), groups(g, group4), `${stake} birr, ${robots} robots`);
         }
     }
-    // Under 10 robots: one robot on 2 or 3 cards, as before
-    for (const robots of [2, 5, 9]) {
-        const plan = multiCardPlan(10, robots);
-        assert.equal(plan.length, 1);
-        assert.ok(plan[0] === 2 || plan[0] === 3);
+});
+
+test('with 1-10 robots, 3 robots take a random 2-4 cards each, so the pot changes between games', () => {
+    for (const stake of [5, 10, 30]) {
+        for (const robots of [3, 5, 9, 10]) {
+            const seen = new Set();
+            const totals = new Set();
+            for (let i = 0; i < 300; i++) {
+                const plan = multiCardPlan(stake, robots);
+                assert.equal(plan.length, 3, `${stake} birr, ${robots} robots`);
+                for (const n of plan) { assert.ok(n >= 2 && n <= 4); seen.add(n); }
+                totals.add(plan.reduce((a, b) => a + b, 0) + (robots - 3)); // all robot cards
+            }
+            assert.deepEqual([...seen].sort(), [2, 3, 4], `${stake} birr, ${robots} robots: every count happens`);
+            assert.ok(totals.size >= 5, `${stake} birr, ${robots} robots: card total varies (${[...totals]})`);
+        }
+        // With fewer than 3 robots, only one of them takes 2-4
+        for (const robots of [1, 2]) {
+            const plan = multiCardPlan(stake, robots);
+            assert.equal(plan.length, 1);
+            assert.ok(plan[0] >= 2 && plan[0] <= 4);
+        }
     }
 });
 

@@ -37,32 +37,37 @@ const STATE_EMIT_COALESCE_MS = 250;
 const FORCE_FILL_CONCURRENCY = 10;
 
 // Robots that buy more than one card in a round:
-//  - Under MULTI_CARD_GROUP_FROM robots: one robot takes 2-3 cards.
-//  - From MULTI_CARD_GROUP_FROM robots up, MULTI_CARD_GROUP per group:
+//  - Up to SMALL_ROOM_MAX_ROBOTS (10) robots: SMALL_ROOM_MULTI_CARD_ROBOTS (3)
+//    robots each take a random 2-4 cards, drawn again every round, so a room
+//    of only robots doesn't show the same pot every game (10 robots: 13-19
+//    cards). With fewer than 3 robots, only one of them does.
+//  - From 11 robots up, MULTI_CARD_GROUP per group:
 //    3 robots take 3 cards, 1 takes 4, 1 takes 2, 1 takes 5.
-//    Groups: 10-20 robots -> 1, 21-30 -> 2, 31-40 -> 3, 41-50 -> 4, ...
+//    Groups: 11-20 robots -> 1, 21-30 -> 2, 31-40 -> 3, 41-50 -> 4, ...
 //  - A robot never takes more cards than a player may hold in that room, so
-//    the 5-card robot takes 4 in the 30/50/100 birr rooms.
+//    the 5-card robot takes 4 in the 30 birr room.
 // Every other robot takes exactly 1 card.
-const MULTI_CARD_GROUP_FROM = 10;
-const MULTI_CARD_GROUP = [3, 3, 3, 4, 2, 5];
-// Small rooms (under MULTI_CARD_GROUP_FROM robots): one robot takes 2-3 cards
+const SMALL_ROOM_MAX_ROBOTS = 10;
+const SMALL_ROOM_MULTI_CARD_ROBOTS = 3;
 const SMALL_MIN_MULTI_CARDS = 2;
-const SMALL_MAX_MULTI_CARDS = 3;
+const SMALL_MAX_MULTI_CARDS = 4;
+const MULTI_CARD_GROUP = [3, 3, 3, 4, 2, 5];
 
 // How many groups a room of `targetCount` robots gets (0 = small room)
 function multiCardGroupCount(targetCount) {
-    if (targetCount < MULTI_CARD_GROUP_FROM) return 0;
+    if (targetCount <= SMALL_ROOM_MAX_ROBOTS) return 0;
     return Math.max(1, Math.ceil(targetCount / 10) - 1);
 }
 
 // Card counts for the round's multi-card robots, one entry per robot
 function multiCardPlan(stake, targetCount) {
     const groups = multiCardGroupCount(targetCount);
-    if (groups === 0) {
-        return [SMALL_MIN_MULTI_CARDS + Math.floor(Math.random() * (SMALL_MAX_MULTI_CARDS - SMALL_MIN_MULTI_CARDS + 1))];
-    }
     const cap = maxCardsPerPlayer(stake);
+    if (groups === 0) {
+        const robots = targetCount < SMALL_ROOM_MULTI_CARD_ROBOTS ? 1 : SMALL_ROOM_MULTI_CARD_ROBOTS;
+        return Array.from({ length: robots }, () => Math.min(cap,
+            SMALL_MIN_MULTI_CARDS + Math.floor(Math.random() * (SMALL_MAX_MULTI_CARDS - SMALL_MIN_MULTI_CARDS + 1))));
+    }
     const plan = [];
     for (let g = 0; g < groups; g++) {
         for (const cards of MULTI_CARD_GROUP) plan.push(Math.min(cards, cap));

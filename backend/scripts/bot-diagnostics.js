@@ -57,7 +57,7 @@ async function main() {
             console.log(`Current round (${current.status}): ${botCards} robot cards, ${current.cards.length - botCards} real-player cards`);
 
             // Card totals alone can't tell 3 robots on 2 cards from 1 robot on 3,
-            // so group by owner to check the multi-card plan (under 10 robots: 1 robot on 2-3 cards; from 10: per group 3x3, 1x4, 1x2, 1x5)
+            // so group by owner to check the multi-card plan (1-10 robots: 3 robots on 2-4 cards; from 11: per group 3x3, 1x4, 1x2, 1x5)
             const byOwner = new Map();
             for (const c of current.cards.filter(x => x.ownerId.startsWith('bot_'))) {
                 byOwner.set(c.ownerId, (byOwner.get(c.ownerId) || 0) + 1);
