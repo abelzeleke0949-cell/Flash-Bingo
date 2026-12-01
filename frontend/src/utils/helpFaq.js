@@ -5,7 +5,7 @@
 import { linesRequired, maxCardsPerPlayer } from './bingoWin';
 
 // The rooms, as in RoomSelection.jsx
-const STAKES = [5, 10, 30, 50, 100];
+const STAKES = [5, 10, 30];
 // House share of card sales per room — client copy of the server's
 // COMMISSION_RATE_BY_STAKE (backend/game/engine.js)
 const HOUSE_PERCENT = { 5: 40 };

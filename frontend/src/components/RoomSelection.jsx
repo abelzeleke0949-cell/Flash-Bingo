@@ -13,14 +13,14 @@ const ROOMS = [
   { stake: 10, label: '10 ብር', emoji: '🎯' },
   // { stake: 20, label: '20 ብር' },
   { stake: 30, label: '30 ብር', emoji: '🔥' },
-  { stake: 50, label: '50 ብር', emoji: '💎' },
-  { stake: 100, label: '100 ብር', emoji: '👑' },
+  // The 50 and 100 birr rooms were closed (December 2026); the 3 cards left
+  // are bigger so they fill the same space (see .room-row in index.css).
 ];
 
 // Amounts elsewhere print as plain digits + ' ብር' (header balance, the in-game
 // ደራሽ, the card-selection total). Match that, but group thousands because the
-// 100 birr room can reach 40,000 (500 cards x 100 x 0.8). The decimal branch
-// can't fire with the current stakes — 5 x 0.6 and 10/30/50/100 x 0.8 are all
+// 30 birr room can reach 12,000 (500 cards x 30 x 0.8). The decimal branch
+// can't fire with the current stakes — 5 x 0.6 and 10/30 x 0.8 are all
 // integers —
 // it's only there so a future odd stake can't print 47.99999999.
 function formatBirr(amount) {

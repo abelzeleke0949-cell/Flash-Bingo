@@ -650,10 +650,12 @@ body {
   --room-b: 0, 87, 255;
 }
 
+/* Three rooms (5, 10, 30 birr). The cards are sized so the three fill the
+   space the old five-card list took (5 x 78px + gaps ~ 3 x 132px + gaps). */
 .room-list {
   display: flex;
   flex-direction: column;
-  gap: 12px;
+  gap: 16px;
   width: 100%;
   max-width: 500px;
 }
@@ -664,16 +666,24 @@ body {
    on the border box, behind an opaque fill on the padding box. Depth comes
    from the shadow in dark mode; light mode strips every box-shadow with
    !important (blanket rule at the top). */
+/* Grid: the emoji tile on the left and › on the right span both lines; the
+   middle has the stake + status pill on top and the prize under them, so a
+   5-digit prize gets the card's full middle width instead of sharing a line. */
 .room-row {
-  display: flex;
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  grid-template-areas:
+    "icon main  chevron"
+    "icon prize chevron";
   align-items: center;
-  gap: 14px;
+  align-content: center;
+  gap: 8px 18px;
   width: 100%;
-  min-height: 78px;
+  min-height: 132px;
   margin: 0;
-  padding: 14px 16px;
+  padding: 20px;
   border: 1.5px solid transparent;
-  border-radius: 16px;
+  border-radius: 20px;
   background:
     linear-gradient(110deg, rgba(var(--room-a), 0.2), rgba(var(--room-b), 0.22), rgba(var(--room-a), 0.2)) padding-box,
     linear-gradient(var(--bg-color), var(--bg-color)) padding-box,
@@ -741,33 +751,33 @@ body {
 
 /* Emoji tile on the left of each card */
 .room-icon {
-  flex: 0 0 auto;
+  grid-area: icon;
   display: flex;
   align-items: center;
   justify-content: center;
-  width: 50px;
-  height: 50px;
-  border-radius: 13px;
-  font-size: 28px;
+  width: 70px;
+  height: 70px;
+  border-radius: 18px;
+  font-size: 40px;
   line-height: 1;
   background: linear-gradient(135deg, rgba(var(--room-a), 0.2), rgba(var(--room-b), 0.24));
   border: 1px solid rgba(var(--room-a), 0.45);
 }
 
-/* The stake and its status pill, stacked */
+/* The stake with its status pill beside it (under it if the line is full) */
 .room-main {
+  grid-area: main;
   display: flex;
-  flex-direction: column;
-  align-items: flex-start;
-  gap: 6px;
-  flex: 1 1 auto;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 12px;
   min-width: 0;
 }
 
 /* The stake is what players choose by, so it's the biggest, boldest text on
    the card, in the same A -> B gradient. Light mode keeps plain black. */
 .room-stake {
-  font-size: 24px;
+  font-size: 34px;
   font-weight: 900;
   line-height: 1.1;
   white-space: nowrap;
@@ -791,7 +801,7 @@ body {
 }
 
 .room-field-value {
-  font-size: 15px;
+  font-size: 18px;
   font-weight: 800;
   color: var(--text-color);
   line-height: 1.2;
@@ -800,12 +810,14 @@ body {
   text-overflow: ellipsis;
 }
 
-/* The prize sits on the right; it may shrink (with an ellipsis) on the
-   narrowest phones rather than push the card wider */
+/* The prize, on its own line under the stake; it may still shrink (with an
+   ellipsis) rather than push the card wider */
 .room-prize {
-  flex: 0 1 auto;
+  grid-area: prize;
+  justify-self: start;
+  max-width: 100%;
   min-width: 0;
-  text-align: right;
+  text-align: left;
 }
 
 /* "ደራሽ" in front of the prize amount — smaller so the number stays the focus */
@@ -833,7 +845,7 @@ body {
    (for the ellipsis), which would cut a text-shadow off, but a filter is drawn
    after that clip. */
 .room-field-value.is-win.has-prize {
-  font-size: 17px;
+  font-size: 21px;
   font-weight: 900;
   color: #ffe14d;
   animation: room-prize-glow 2.4s ease-in-out infinite;
@@ -860,9 +872,9 @@ body {
 
 /* "›" — tells players the card itself opens the room */
 .room-chevron {
-  flex: 0 0 auto;
+  grid-area: chevron;
   margin-left: -4px;
-  font-size: 28px;
+  font-size: 34px;
   font-weight: 700;
   line-height: 1;
   color: rgb(var(--room-a));
@@ -902,11 +914,23 @@ body {
    before anything wraps or clips */
 @media (max-width: 400px) {
   .room-selection-screen { padding: 16px 8px 24px; }
-  .room-row { gap: 10px; min-height: 70px; padding: 12px; }
-  .room-icon { width: 42px; height: 42px; font-size: 24px; border-radius: 11px; }
-  .room-stake { font-size: 20px; }
-  .room-field-value { font-size: 14px; }
-  .room-field-value.is-win.has-prize { font-size: 15px; }
+  .room-list { gap: 14px; }
+  .room-row { gap: 8px 14px; min-height: 118px; padding: 16px 14px; border-radius: 18px; }
+  .room-icon { width: 56px; height: 56px; font-size: 32px; border-radius: 15px; }
+  .room-stake { font-size: 27px; }
+  .room-field-value { font-size: 16px; }
+  .room-field-value.is-win.has-prize { font-size: 18px; }
+  .room-chevron { font-size: 28px; }
+}
+
+/* The smallest phones (320-360px): keep a 5-digit prize like 12,000 ብር
+   readable next to the stake */
+@media (max-width: 360px) {
+  .room-row { gap: 6px 12px; padding: 14px 12px; }
+  .room-icon { width: 48px; height: 48px; font-size: 28px; border-radius: 13px; }
+  .room-stake { font-size: 24px; }
+  .room-field-value { font-size: 15px; }
+  .room-field-value.is-win.has-prize { font-size: 16px; }
   .room-chevron { font-size: 24px; }
 }
 

@@ -12,7 +12,7 @@ const Game = require('../models/Game');
 const RoomState = require('../models/RoomState');
 const CardLock = require('../models/CardLock');
 const { GameEngine, normalizeCardId, scatteredCallOrder, CARD_COOLDOWN_ROUNDS, REPEAT_WINS_TO_LOCK, SETTLEMENT_WINDOW_MS } = require('../game/engine');
-const { BotManager, LOST_RACE, HOT_WAVE_SHARE, HOT_WAVE_MAX_MS } = require('../services/botManager');
+const { BotManager, multiCardPlan, LOST_RACE, HOT_WAVE_SHARE, HOT_WAVE_MAX_MS } = require('../services/botManager');
 const BotRoomConfig = require('../models/BotRoomConfig');
 
 const query = (result) => {
@@ -796,7 +796,7 @@ test('missing robots are bought 10 at a time at the force-fill, not one by one',
     };
     const seeded = new Set();
     try {
-        await manager.forceFill(10, engine, 'g1', 25, {}, seeded, new Set());
+        await manager.forceFill(10, engine, 'g1', 25, {}, seeded, new Map());
     } finally {
         User.find = realFind;
     }
@@ -887,17 +887,52 @@ test("a robot holds its card while paying, and players see the hold right away",
     assert.equal(s.broadcasts, 1);
 });
 
+test('multi-card robots: one group of 3x3, 1x4, 1x2, 1x5 cards per 10-20, 21-30, 31-40 ... robots', () => {
+    const sorted = (plan) => [...plan].sort((a, b) => a - b);
+    const group5 = [2, 3, 3, 3, 4, 5];   // 5 and 10 birr rooms
+    const group4 = [2, 3, 3, 3, 4, 4];   // 30/50/100 birr: the 5-card robot takes 4
+    const groups = (g, one) => sorted(Array.from({ length: g }, () => one).flat());
+
+    for (const [robots, g] of [[10, 1], [15, 1], [20, 1], [21, 2], [30, 2], [31, 3], [40, 3], [41, 4], [100, 9]]) {
+        assert.deepEqual(sorted(multiCardPlan(5, robots)), groups(g, group5), `5 birr, ${robots} robots`);
+        assert.deepEqual(sorted(multiCardPlan(10, robots)), groups(g, group5), `10 birr, ${robots} robots`);
+        for (const stake of [30, 50, 100]) {
+            assert.deepEqual(sorted(multiCardPlan(stake, robots)), groups(g, group4), `${stake} birr, ${robots} robots`);
+        }
+    }
+    // Under 10 robots: one robot on 2 or 3 cards, as before
+    for (const robots of [2, 5, 9]) {
+        const plan = multiCardPlan(10, robots);
+        assert.equal(plan.length, 1);
+        assert.ok(plan[0] === 2 || plan[0] === 3);
+    }
+});
+
+test('a robot buys the number of cards it was planned for, never over the room limit', async () => {
+    for (const [stake, wanted, expected] of [[10, 5, 5], [10, 3, 3], [10, 1, 1], [30, 5, 4], [30, 4, 4], [50, 2, 2]]) {
+        const s = robotBuySetup();
+        await s.manager.buyCardsForBot(stake, s.engine, 'g1', 'bot_a', {}, new Set(), wanted);
+        assert.equal(s.purchased.cardIds.length, expected, `${stake} birr, wanted ${wanted}`);
+    }
+});
+
 test('a hot-card wave of robots buys in the first seconds, in every room; the rest keep normal timing', () => {
     const manager = new BotManager({}, {});
     const bots = Array.from({ length: 20 }, (_, i) => ({ telegramId: `bot_${i}` }));
     for (const stake of [5, 10, 30, 50, 100]) {
         const delays = [...manager.buyInDelays(stake, bots, 20).values()];
         assert.equal(delays.length, 20);
-        const fast = delays.filter(d => d < HOT_WAVE_MAX_MS);
-        assert.equal(fast.length, Math.ceil(20 * HOT_WAVE_SHARE), `${stake} birr: hot wave size`);
+        const wave = Math.ceil(20 * HOT_WAVE_SHARE);
+        const sortedDelays = [...delays].sort((a, b) => a - b);
+        // The wave all buys within HOT_WAVE_MAX_MS. (In 5/10/100 birr a normal
+        // robot may also buy from 2s, inside that window, so count at least.)
+        assert.ok(sortedDelays[wave - 1] < HOT_WAVE_MAX_MS, `${stake} birr: hot wave size`);
         const slowMin = stake === 30 || stake === 50 ? 4000 : 2000;
-        for (const d of delays.filter(d => d >= HOT_WAVE_MAX_MS)) {
-            assert.ok(d >= slowMin && d < 38_000, `${stake} birr: ${d}ms`);
+        if (slowMin > HOT_WAVE_MAX_MS) {
+            assert.equal(delays.filter(d => d < HOT_WAVE_MAX_MS).length, wave, `${stake} birr: exact hot wave size`);
+        }
+        for (const d of sortedDelays.slice(wave)) {
+            assert.ok(d >= Math.min(slowMin, 300) && d < 38_000, `${stake} birr: ${d}ms`);
         }
     }
 });

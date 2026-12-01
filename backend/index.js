@@ -23,6 +23,8 @@ const bot = require('./bot/index');
 const { agentBot } = require('./bot/agentBot');
 const agentService = require('./services/agentService');
 const { GameEngine, generateCard, normalizeCardId, maxCardsPerPlayer } = require('./game/engine');
+const { STAKES } = require('./game/rooms');
+const { refundClosedRoomRounds } = require('./services/roomRetirement');
 const User = require('./models/User');
 const Game = require('./models/Game');
 const Transaction = require('./models/Transaction');
@@ -116,7 +118,14 @@ app.use(express.static(path.join(__dirname, '../frontend/dist'), {
 // DATABASE CONNECTION
 // ============================================
 mongoose.connect(process.env.MONGO_URI)
-    .then(() => console.log('✅ MongoDB connected'))
+    .then(() => {
+        console.log('✅ MongoDB connected');
+        // Rounds left open in a room that has since been closed (50/100 birr)
+        // are refunded to their players
+        refundClosedRoomRounds().catch(err =>
+            console.error('[ClosedRooms] Refunding closed rooms failed:', err.message)
+        );
+    })
     .catch(err => {
         console.error('❌ MongoDB connection error:', err.message);
         process.exit(1);
@@ -190,8 +199,7 @@ const io = new Server(server, {
     }
 });
 
-// Initialize Game Engines for different stakes
-const STAKES = [5, 10, /* 20, */ 30, 50, 100];
+// Initialize Game Engines for different stakes (the open rooms: game/rooms.js)
 const engines = {};
 for (const stake of STAKES) {
     engines[stake] = new GameEngine(io, stake);

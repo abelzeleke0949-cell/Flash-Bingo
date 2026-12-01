@@ -37,31 +37,37 @@ const STATE_EMIT_COALESCE_MS = 250;
 const FORCE_FILL_CONCURRENCY = 10;
 
 // Robots that buy more than one card in a round:
-//  - Under BOTS_PER_MULTI_CARD_BLOCK robots: one robot takes 2-3 cards.
-//  - From BOTS_PER_MULTI_CARD_BLOCK robots up: MULTI_CARD_BOTS_PER_BLOCK robots
-//    per complete block take BIG_MULTI_CARDS cards each (10-19 bots -> 4,
-//    20-29 -> 8, 30-39 -> 12, ...), capped at the room's per-player card limit
-//    so a robot never holds more cards than a player could (4 in 30/50/100 birr).
+//  - Under MULTI_CARD_GROUP_FROM robots: one robot takes 2-3 cards.
+//  - From MULTI_CARD_GROUP_FROM robots up, MULTI_CARD_GROUP per group:
+//    3 robots take 3 cards, 1 takes 4, 1 takes 2, 1 takes 5.
+//    Groups: 10-20 robots -> 1, 21-30 -> 2, 31-40 -> 3, 41-50 -> 4, ...
+//  - A robot never takes more cards than a player may hold in that room, so
+//    the 5-card robot takes 4 in the 30/50/100 birr rooms.
 // Every other robot takes exactly 1 card.
-const BOTS_PER_MULTI_CARD_BLOCK = 10;
-const MULTI_CARD_BOTS_PER_BLOCK = 4;
-const BIG_MULTI_CARDS = 5;
-// Small rooms (under one block): the multi-card robot takes 2-3 cards
+const MULTI_CARD_GROUP_FROM = 10;
+const MULTI_CARD_GROUP = [3, 3, 3, 4, 2, 5];
+// Small rooms (under MULTI_CARD_GROUP_FROM robots): one robot takes 2-3 cards
 const SMALL_MIN_MULTI_CARDS = 2;
 const SMALL_MAX_MULTI_CARDS = 3;
 
-// How many of the round's robots take extra cards
-function multiCardBotQuota(targetCount) {
-    const blocks = Math.floor(targetCount / BOTS_PER_MULTI_CARD_BLOCK);
-    return blocks > 0 ? blocks * MULTI_CARD_BOTS_PER_BLOCK : 1;
+// How many groups a room of `targetCount` robots gets (0 = small room)
+function multiCardGroupCount(targetCount) {
+    if (targetCount < MULTI_CARD_GROUP_FROM) return 0;
+    return Math.max(1, Math.ceil(targetCount / 10) - 1);
 }
 
-// How many cards one of the round's multi-card robots buys
-function multiCardCountFor(stake, targetCount) {
-    if (targetCount >= BOTS_PER_MULTI_CARD_BLOCK) {
-        return Math.min(BIG_MULTI_CARDS, maxCardsPerPlayer(stake));
+// Card counts for the round's multi-card robots, one entry per robot
+function multiCardPlan(stake, targetCount) {
+    const groups = multiCardGroupCount(targetCount);
+    if (groups === 0) {
+        return [SMALL_MIN_MULTI_CARDS + Math.floor(Math.random() * (SMALL_MAX_MULTI_CARDS - SMALL_MIN_MULTI_CARDS + 1))];
     }
-    return SMALL_MIN_MULTI_CARDS + Math.floor(Math.random() * (SMALL_MAX_MULTI_CARDS - SMALL_MIN_MULTI_CARDS + 1));
+    const cap = maxCardsPerPlayer(stake);
+    const plan = [];
+    for (let g = 0; g < groups; g++) {
+        for (const cards of MULTI_CARD_GROUP) plan.push(Math.min(cards, cap));
+    }
+    return plan;
 }
 
 // Card selection. Robots pick cards the way a sharp regular does, from this
@@ -467,9 +473,9 @@ class BotManager {
         this.engines = engines;
         // stake -> Map<gameId, Set<botTelegramId>> already bought-in this round
         this.seededByStake = new Map();
-        // stake -> Map<gameId, Set<botTelegramId>> chosen to buy multiple cards.
-        // Kept per game, not per countdown, so a restart tops the set up instead
-        // of drawing a fresh one over quota.
+        // stake -> Map<gameId, Map<botTelegramId, cardCount>>: the robots chosen
+        // to buy more than one card, and how many. Kept per game, not per
+        // countdown, so a restart tops the plan up instead of drawing a fresh one.
         this.multiCardByStake = new Map();
         // stake -> Map<cardId, { gameId, timer, buy }>: the robot waiting to
         // buy each cooldown card this round (see holdLockedCards)
@@ -605,35 +611,31 @@ class BotManager {
         // robots, bought straight away with a real stake — see holdLockedCards.
         const candidates = await this.holdLockedCards(stake, engine, gameId, config, seededSet, picked);
 
-        // Multi-card quota scales with the room's robot count (see
-        // multiCardBotQuota): 1 under 10 robots, then 4 per complete block of
-        // 10. Counted off targetCount (the room's configured robot
+        // Which robots take more than one card, and how many (see
+        // multiCardPlan). Counted off targetCount (the room's configured robot
         // population) rather than candidates.length, which is only however many
         // still need seeding in this pass and shrinks on a countdown restart.
         const multiMap = this.multiCardByStake.get(stake);
-        let multiCardBotIds = multiMap.get(String(gameId));
-        if (!multiCardBotIds) {
-            multiCardBotIds = new Set();
-            multiMap.set(String(gameId), multiCardBotIds);
+        let multiCards = multiMap.get(String(gameId));
+        if (!multiCards) {
+            multiCards = new Map();
+            multiMap.set(String(gameId), multiCards);
         }
-        const multiQuota = multiCardBotQuota(targetCount);
-        const extraMultiNeeded = Math.min(
-            Math.max(0, multiQuota - multiCardBotIds.size),
-            candidates.length
-        );
+        // A restarted countdown only hands out the part of the plan not yet given
+        const unassigned = multiCardPlan(stake, targetCount).slice(multiCards.size);
         // `candidates` is already shuffled above, so its first N are a uniform
         // random distinct subset — no second shuffle, no duplicate picks.
-        for (const bot of candidates.slice(0, extraMultiNeeded)) {
-            multiCardBotIds.add(bot.telegramId);
-        }
+        candidates.slice(0, unassigned.length).forEach((bot, i) => {
+            multiCards.set(bot.telegramId, unassigned[i]);
+        });
 
         const delays = this.buyInDelays(stake, candidates, targetCount);
         for (let i = 0; i < candidates.length; i++) {
             const bot = candidates[i];
-            const isMultiCardBot = multiCardBotIds.has(bot.telegramId);
+            const cardCount = multiCards.get(bot.telegramId) || 1;
             const delay = delays.get(bot.telegramId);
             setTimeout(() => {
-                this.buyCardsForBot(stake, engine, gameId, bot.telegramId, config, seededSet, isMultiCardBot).catch(err =>
+                this.buyCardsForBot(stake, engine, gameId, bot.telegramId, config, seededSet, cardCount).catch(err =>
                     console.error(`[BotManager] buy-in error for ${bot.telegramId}:`, err.message)
                 );
             }, delay);
@@ -641,7 +643,7 @@ class BotManager {
 
         // Guaranteed fill so the countdown never has to restart for lack of players
         setTimeout(() => {
-            this.forceFill(stake, engine, gameId, targetCount, config, seededSet, multiCardBotIds).catch(err =>
+            this.forceFill(stake, engine, gameId, targetCount, config, seededSet, multiCards).catch(err =>
                 console.error(`[BotManager] force-fill error (stake ${stake}):`, err.message)
             );
         }, FORCE_FILL_AT_SECONDS * 1000);
@@ -674,7 +676,7 @@ class BotManager {
     // Buys in every robot still missing, FORCE_FILL_CONCURRENCY at a time — one
     // by one, 150 robots could not finish in the 5 seconds left — then logs
     // how many robots made it into the round.
-    async forceFill(stake, engine, gameId, targetCount, config, seededSet, multiCardBotIds) {
+    async forceFill(stake, engine, gameId, targetCount, config, seededSet, multiCards) {
         if (String(engine.currentGameId) !== String(gameId) || engine.state !== 'COUNTDOWN') return;
 
         if (seededSet.size < targetCount) {
@@ -684,8 +686,8 @@ class BotManager {
             const worker = async () => {
                 while (queue.length > 0) {
                     const bot = queue.shift();
-                    const isMultiCardBot = multiCardBotIds.has(bot.telegramId);
-                    await this.buyCardsForBot(stake, engine, gameId, bot.telegramId, config, seededSet, isMultiCardBot)
+                    const cardCount = multiCards.get(bot.telegramId) || 1;
+                    await this.buyCardsForBot(stake, engine, gameId, bot.telegramId, config, seededSet, cardCount)
                         .catch(err => console.error(`[BotManager] force-fill buy failed for ${bot.telegramId}:`, err.message));
                 }
             };
@@ -699,21 +701,21 @@ class BotManager {
     // Buys this robot's cards for the round: free cards ranked by the room's
     // recently called numbers, or exactly `forcedCardIds` (cooldown cards).
     // Returns true if it bought.
-    async buyCardsForBot(stake, engine, gameId, botId, config, seededSet, isMultiCardBot = false, forcedCardIds = null) {
+    async buyCardsForBot(stake, engine, gameId, botId, config, seededSet, cardCount = 1, forcedCardIds = null) {
         // Robots in the hot-card wave all go for the same top cards at nearly
         // the same moment. One that loses its card to another buyer has been
         // refunded, so it just picks again — the next best free card.
         // Cooldown cards (forcedCardIds) can't be swapped, so they don't retry.
         const attempts = forcedCardIds ? 1 : BOT_PICK_ATTEMPTS;
         for (let attempt = 1; attempt <= attempts; attempt++) {
-            const result = await this.buyCardsForBotOnce(stake, engine, gameId, botId, config, seededSet, isMultiCardBot, forcedCardIds);
+            const result = await this.buyCardsForBotOnce(stake, engine, gameId, botId, config, seededSet, cardCount, forcedCardIds);
             if (result !== LOST_RACE) return result;
         }
         console.warn(`[BotManager] ${stake} birr: bot ${botId} lost the race for its cards ${attempts}x — sits this round out`);
         return false;
     }
 
-    async buyCardsForBotOnce(stake, engine, gameId, botId, config, seededSet, isMultiCardBot, forcedCardIds) {
+    async buyCardsForBotOnce(stake, engine, gameId, botId, config, seededSet, wantedCards, forcedCardIds) {
         // Defensive re-checks — the round may have moved on since this was scheduled
         if (String(engine.currentGameId) !== String(gameId) || engine.state !== 'COUNTDOWN') {
             if (!seededSet.has(botId)) {
@@ -738,11 +740,9 @@ class BotManager {
             return false;
         }
 
-        // The round's multi-card robots take 2-3 cards (under 10 robots) or 5
-        // (capped at the room's player limit); every other robot takes exactly 1
-        const cardCount = isMultiCardBot
-            ? multiCardCountFor(stake, Math.max(config.botCount, MIN_BOTS_PER_ROUND))
-            : 1;
+        // How many cards this robot takes was set when the round's robots were
+        // planned (multiCardPlan); never more than a player may hold here
+        const cardCount = Math.max(1, Math.min(Number(wantedCards) || 1, maxCardsPerPlayer(stake)));
         
         let cardIds;
         if (forcedCardIds) {
@@ -1175,4 +1175,4 @@ function initBotManager(io, engines) {
     return manager;
 }
 
-module.exports = { initBotManager, syncBotPool, dedupeBotNames, BotManager, LOST_RACE, HOT_WAVE_SHARE, HOT_WAVE_MAX_MS, buildCardSelectionProfile, buildRecentNumberWeights, scoreCardNumbers, cardBaseScores, pickHumanLikeCardIds };
+module.exports = { initBotManager, syncBotPool, dedupeBotNames, BotManager, multiCardPlan, LOST_RACE, HOT_WAVE_SHARE, HOT_WAVE_MAX_MS, buildCardSelectionProfile, buildRecentNumberWeights, scoreCardNumbers, cardBaseScores, pickHumanLikeCardIds };

@@ -18,10 +18,9 @@ const Promotion = require('../models/Promotion');
 const agentService = require('../services/agentService');
 const { notifyAgent } = require('../bot/agentBot');
 
-// Kept in sync with the hardcoded STAKES list in index.js — there's no
-// DB-driven room config in this app, so bot settings are still keyed by
-// this fixed stake list.
-const STAKES = [5, 10, 30, 50, 100];
+// The open rooms (game/rooms.js) — there's no DB-driven room config in this
+// app, so bot settings are still keyed by this fixed stake list.
+const { STAKES } = require('../game/rooms');
 // Robot players' telegramIds always start with bot_ (services/botManager.js)
 const ROBOT_ID = /^bot_/;
 
