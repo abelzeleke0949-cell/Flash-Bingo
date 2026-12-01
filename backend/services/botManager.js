@@ -44,6 +44,8 @@ const FORCE_FILL_CONCURRENCY = 10;
 //  - From 11 robots up, MULTI_CARD_GROUP per group:
 //    3 robots take 3 cards, 1 takes 4, 1 takes 2, 1 takes 5.
 //    Groups: 11-20 robots -> 1, 21-30 -> 2, 31-40 -> 3, 41-50 -> 4, ...
+//    On top of the groups, TWO_CARD_ROBOTS_PER_10 robots per 10 in the room
+//    (rounded down) take 2 cards: 20 robots -> 6, 30 -> 9, 40 -> 12.
 //  - A robot never takes more cards than a player may hold in that room, so
 //    the 5-card robot takes 4 in the 30 birr room.
 // Every other robot takes exactly 1 card.
@@ -52,6 +54,7 @@ const SMALL_ROOM_MULTI_CARD_ROBOTS = 3;
 const SMALL_MIN_MULTI_CARDS = 2;
 const SMALL_MAX_MULTI_CARDS = 4;
 const MULTI_CARD_GROUP = [3, 3, 3, 4, 2, 5];
+const TWO_CARD_ROBOTS_PER_10 = 3;
 
 // How many groups a room of `targetCount` robots gets (0 = small room)
 function multiCardGroupCount(targetCount) {
@@ -72,7 +75,11 @@ function multiCardPlan(stake, targetCount) {
     for (let g = 0; g < groups; g++) {
         for (const cards of MULTI_CARD_GROUP) plan.push(Math.min(cards, cap));
     }
-    return plan;
+    const twoCardRobots = Math.floor(targetCount * TWO_CARD_ROBOTS_PER_10 / 10);
+    for (let i = 0; i < twoCardRobots; i++) plan.push(Math.min(2, cap));
+    // Never more robots on extra cards than the room has (it can't happen
+    // with these numbers — about 9 in 10 at most — but keeps it safe)
+    return plan.slice(0, targetCount);
 }
 
 // Card selection. Robots pick cards the way a sharp regular does, from this

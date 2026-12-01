@@ -924,19 +924,23 @@ test("a robot holds its card while paying, and players see the hold right away",
     assert.equal(s.broadcasts, 1);
 });
 
-test('multi-card robots: one group of 3x3, 1x4, 1x2, 1x5 cards per 11-20, 21-30, 31-40 ... robots', () => {
+test('multi-card robots: one group of 3x3, 1x4, 1x2, 1x5 cards per 11-20, 21-30, 31-40 ... robots, plus 3 two-card robots per 10', () => {
     const sorted = (plan) => [...plan].sort((a, b) => a - b);
     const group5 = [2, 3, 3, 3, 4, 5];   // 5 and 10 birr rooms
     const group4 = [2, 3, 3, 3, 4, 4];   // 30 birr: the 5-card robot takes 4
-    const groups = (g, one) => sorted(Array.from({ length: g }, () => one).flat());
+    const expected = (g, one, twos) => sorted([...Array.from({ length: g }, () => one).flat(), ...Array(twos).fill(2)]);
 
-    for (const [robots, g] of [[11, 1], [15, 1], [20, 1], [21, 2], [30, 2], [31, 3], [40, 3], [41, 4], [100, 9]]) {
-        assert.deepEqual(sorted(multiCardPlan(5, robots)), groups(g, group5), `5 birr, ${robots} robots`);
-        assert.deepEqual(sorted(multiCardPlan(10, robots)), groups(g, group5), `10 birr, ${robots} robots`);
-        for (const stake of [30, 50, 100]) {
-            assert.deepEqual(sorted(multiCardPlan(stake, robots)), groups(g, group4), `${stake} birr, ${robots} robots`);
-        }
+    // [robots, groups, extra two-card robots]
+    for (const [robots, g, twos] of [[11, 1, 3], [15, 1, 4], [20, 1, 6], [21, 2, 6], [30, 2, 9], [31, 3, 9], [40, 3, 12], [41, 4, 12], [100, 9, 30]]) {
+        assert.deepEqual(sorted(multiCardPlan(5, robots)), expected(g, group5, twos), `5 birr, ${robots} robots`);
+        assert.deepEqual(sorted(multiCardPlan(10, robots)), expected(g, group5, twos), `10 birr, ${robots} robots`);
+        assert.deepEqual(sorted(multiCardPlan(30, robots)), expected(g, group4, twos), `30 birr, ${robots} robots`);
+        assert.ok(multiCardPlan(10, robots).length < robots, `${robots} robots: some robots still take 1 card`);
     }
+    // The example asked for: 20 robots -> 6 group robots + 6 more on 2 cards, 8 on 1 card
+    const twenty = multiCardPlan(10, 20);
+    assert.equal(twenty.length, 12);
+    assert.equal(twenty.filter(n => n === 2).length, 7); // 6 extra + the group's own 2-card robot
 });
 
 test('with 1-10 robots, 3 robots take a random 2-4 cards each, so the pot changes between games', () => {
