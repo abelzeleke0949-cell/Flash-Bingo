@@ -57,7 +57,7 @@ async function main() {
             console.log(`Current round (${current.status}): ${botCards} robot cards, ${current.cards.length - botCards} real-player cards`);
 
             // Card totals alone can't tell 3 robots on 2 cards from 1 robot on 3,
-            // so group by owner to check the multi-card quota (1 per 10 robots)
+            // so group by owner to check the multi-card quota (1 under 10 robots, then 4 per 10 robots)
             const byOwner = new Map();
             for (const c of current.cards.filter(x => x.ownerId.startsWith('bot_'))) {
                 byOwner.set(c.ownerId, (byOwner.get(c.ownerId) || 0) + 1);

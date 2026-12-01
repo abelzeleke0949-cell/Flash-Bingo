@@ -209,6 +209,13 @@ const TOTAL_CARDS = 500;
 const REPEAT_WINS_TO_LOCK = 1;
 const REPEAT_WIN_WINDOW_ROUNDS = 20;
 const CARD_COOLDOWN_ROUNDS = 5;
+// Rooms with no card cooldown: a winning card is free for anyone to pick
+// next round, and no robot takes it.
+const NO_COOLDOWN_STAKES = new Set([5, 30, 50]);
+
+function cardCooldownEnabled(stake) {
+    return !NO_COOLDOWN_STAKES.has(stake);
+}
 
 // The one accepted spelling of a card number: a whole number 1..TOTAL_CARDS
 // as a plain decimal string ("7", never "07", "7x" or 7.0). generateCard
@@ -293,6 +300,12 @@ class GameEngine extends EventEmitter {
         try {
             const state = await RoomState.findOne({ stake: this.stake }).lean();
             this.round = state ? state.round : 0;
+            if (!cardCooldownEnabled(this.stake)) {
+                // Ignores any lock saved before this room's cooldown was turned off
+                this.lockedCards = new Set();
+                this.revealedLocks = new Set();
+                return;
+            }
             const locks = await CardLock.find({ stake: this.stake, unlockRound: { $gt: this.round } })
                 .select('cardId').lean();
             this.lockedCards = new Set(locks.map(l => l.cardId));
@@ -307,6 +320,7 @@ class GameEngine extends EventEmitter {
     // locked for the next CARD_COOLDOWN_ROUNDS rounds, and its win history
     // starts fresh. Never throws — the round is already settled.
     async recordCardWins(winners) {
+        if (!cardCooldownEnabled(this.stake)) return;
         const round = this.round;
         for (const cardId of new Set((winners || []).map(w => w.cardId).filter(Boolean))) {
             try {
@@ -1152,4 +1166,4 @@ class GameEngine extends EventEmitter {
     }
 }
 
-module.exports = { GameEngine, generateCard, ensureWaitingGame, normalizeCardId, computeCommission, commissionRateFor, linesRequiredFor, maxCardsPerPlayer, scatteredCallOrder, TOTAL_CARDS, CARD_COOLDOWN_ROUNDS, REPEAT_WINS_TO_LOCK, REPEAT_WIN_WINDOW_ROUNDS, SETTLEMENT_WINDOW_MS };
+module.exports = { GameEngine, cardCooldownEnabled, generateCard, ensureWaitingGame, normalizeCardId, computeCommission, commissionRateFor, linesRequiredFor, maxCardsPerPlayer, scatteredCallOrder, TOTAL_CARDS, CARD_COOLDOWN_ROUNDS, REPEAT_WINS_TO_LOCK, REPEAT_WIN_WINDOW_ROUNDS, SETTLEMENT_WINDOW_MS };
