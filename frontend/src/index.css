@@ -650,12 +650,12 @@ body {
   --room-b: 0, 87, 255;
 }
 
-/* Three rooms (5, 10, 30 birr). The cards are sized so the three fill the
-   space the old five-card list took (5 x 78px + gaps ~ 3 x 132px + gaps). */
+/* Three rooms (5, 10, 30 birr), a little bigger than the old five-card list's
+   78px cards so the three fill more of the screen. */
 .room-list {
   display: flex;
   flex-direction: column;
-  gap: 16px;
+  gap: 14px;
   width: 100%;
   max-width: 500px;
 }
@@ -677,13 +677,13 @@ body {
     "icon prize chevron";
   align-items: center;
   align-content: center;
-  gap: 8px 18px;
+  gap: 6px 16px;
   width: 100%;
-  min-height: 132px;
+  min-height: 108px;
   margin: 0;
-  padding: 20px;
+  padding: 16px 18px;
   border: 1.5px solid transparent;
-  border-radius: 20px;
+  border-radius: 18px;
   background:
     linear-gradient(110deg, rgba(var(--room-a), 0.2), rgba(var(--room-b), 0.22), rgba(var(--room-a), 0.2)) padding-box,
     linear-gradient(var(--bg-color), var(--bg-color)) padding-box,
@@ -755,10 +755,10 @@ body {
   display: flex;
   align-items: center;
   justify-content: center;
-  width: 70px;
-  height: 70px;
-  border-radius: 18px;
-  font-size: 40px;
+  width: 58px;
+  height: 58px;
+  border-radius: 15px;
+  font-size: 32px;
   line-height: 1;
   background: linear-gradient(135deg, rgba(var(--room-a), 0.2), rgba(var(--room-b), 0.24));
   border: 1px solid rgba(var(--room-a), 0.45);
@@ -777,7 +777,7 @@ body {
 /* The stake is what players choose by, so it's the biggest, boldest text on
    the card, in the same A -> B gradient. Light mode keeps plain black. */
 .room-stake {
-  font-size: 34px;
+  font-size: 28px;
   font-weight: 900;
   line-height: 1.1;
   white-space: nowrap;
@@ -801,7 +801,7 @@ body {
 }
 
 .room-field-value {
-  font-size: 18px;
+  font-size: 16px;
   font-weight: 800;
   color: var(--text-color);
   line-height: 1.2;
@@ -845,7 +845,7 @@ body {
    (for the ellipsis), which would cut a text-shadow off, but a filter is drawn
    after that clip. */
 .room-field-value.is-win.has-prize {
-  font-size: 21px;
+  font-size: 18px;
   font-weight: 900;
   color: #ffe14d;
   animation: room-prize-glow 2.4s ease-in-out infinite;
@@ -874,7 +874,7 @@ body {
 .room-chevron {
   grid-area: chevron;
   margin-left: -4px;
-  font-size: 34px;
+  font-size: 30px;
   font-weight: 700;
   line-height: 1;
   color: rgb(var(--room-a));
@@ -914,23 +914,23 @@ body {
    before anything wraps or clips */
 @media (max-width: 400px) {
   .room-selection-screen { padding: 16px 8px 24px; }
-  .room-list { gap: 14px; }
-  .room-row { gap: 8px 14px; min-height: 118px; padding: 16px 14px; border-radius: 18px; }
-  .room-icon { width: 56px; height: 56px; font-size: 32px; border-radius: 15px; }
-  .room-stake { font-size: 27px; }
-  .room-field-value { font-size: 16px; }
-  .room-field-value.is-win.has-prize { font-size: 18px; }
-  .room-chevron { font-size: 28px; }
+  .room-list { gap: 12px; }
+  .room-row { gap: 6px 12px; min-height: 98px; padding: 14px 12px; border-radius: 16px; }
+  .room-icon { width: 50px; height: 50px; font-size: 28px; border-radius: 13px; }
+  .room-stake { font-size: 24px; }
+  .room-field-value { font-size: 15px; }
+  .room-field-value.is-win.has-prize { font-size: 16px; }
+  .room-chevron { font-size: 26px; }
 }
 
 /* The smallest phones (320-360px): keep a 5-digit prize like 12,000 ብር
    readable next to the stake */
 @media (max-width: 360px) {
-  .room-row { gap: 6px 12px; padding: 14px 12px; }
-  .room-icon { width: 48px; height: 48px; font-size: 28px; border-radius: 13px; }
-  .room-stake { font-size: 24px; }
-  .room-field-value { font-size: 15px; }
-  .room-field-value.is-win.has-prize { font-size: 16px; }
+  .room-row { gap: 5px 10px; padding: 12px; }
+  .room-icon { width: 44px; height: 44px; font-size: 25px; border-radius: 12px; }
+  .room-stake { font-size: 22px; }
+  .room-field-value { font-size: 14px; }
+  .room-field-value.is-win.has-prize { font-size: 15px; }
   .room-chevron { font-size: 24px; }
 }
 

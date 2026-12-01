@@ -184,6 +184,15 @@ export default function App() {
       setLiveRooms(prev => ({ ...prev, [state.stakePerCard]: state }));
     });
 
+    // The rooms the server runs (sent on every (re)connect). A dashboard left
+    // open across a restart drops rooms that were closed (e.g. 50/100 birr).
+    socket.on('adminWatching', (stakes) => {
+      if (!Array.isArray(stakes)) return;
+      const open = new Set(stakes.map(Number));
+      setLiveRooms(prev => Object.fromEntries(Object.entries(prev).filter(([stake]) => open.has(Number(stake)))));
+      setRoomPlayers(prev => Object.fromEntries(Object.entries(prev).filter(([stake]) => open.has(Number(stake)))));
+    });
+
     // A round ended: refresh the winners list (and totals) once things settle
     socket.on('gameEnded', () => {
       scheduleReload('rooms', 1500);
