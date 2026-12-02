@@ -755,8 +755,24 @@ class GameEngine extends EventEmitter {
             return { success: false, message: '1 ዝግ ይዝጉ' };
         }
 
-        // All valid winners — human or robot — can join the settlement window equally,
-        // whoever claimed first.
+        // --- Robot-exclusive win guard ---
+        // If the settlement window is already open (status === 'settling'), check
+        // whether the existing winners are of the opposite type. When a robot has
+        // already claimed, real players may NOT join the pot (and vice-versa).
+        // This prevents a real player and a robot from splitting the same prize.
+        if (game.status === 'settling' && (game.winners || []).length > 0) {
+            const existingWinnerIsBot = String(game.winners[0].userId).startsWith('bot_');
+            if (existingWinnerIsBot && !isBot) {
+                // A robot already holds this win; real players are excluded.
+                console.log(`[WIN-GUARD] Real player ${userId} blocked — robot winner already registered.`);
+                return { success: false, message: 'Robot player won this round!' };
+            }
+            if (!existingWinnerIsBot && isBot) {
+                // A real player already holds this win; robots are excluded.
+                console.log(`[WIN-GUARD] Robot ${userId} blocked — real player winner already registered.`);
+                return { success: false, message: 'Real player won this round!' };
+            }
+        }
 
         // Valid bingo. Atomically either open the settlement window (first winner)
         // or join as an additional simultaneous winner. One win entry per user.
@@ -846,9 +862,24 @@ class GameEngine extends EventEmitter {
         const game = await Game.findById(this.currentGameId);
         if (!game || game.status !== 'finished') return;
 
+        // Safety net: if any robot is in the winners list, skip crediting real players.
+        // The gate in claimBingoCorrect() already prevents mixed winners, but this
+        // double-checks in case a race slipped through.
+        const hasRobotWinner = game.winners.some(w => String(w.userId).startsWith('bot_'));
+        const hasRealWinner  = game.winners.some(w => !String(w.userId).startsWith('bot_'));
+        if (hasRobotWinner && hasRealWinner) {
+            console.warn(`[CREDIT-GUARD] Mixed winners detected in game ${game._id} — skipping real player payouts.`);
+        }
+
         for (const w of game.winners) {
             if (this.creditedUsers.has(String(w.userId))) continue;
             this.creditedUsers.add(String(w.userId));
+
+            // If there are any robot winners, skip crediting real players entirely.
+            if (hasRobotWinner && !String(w.userId).startsWith('bot_')) {
+                console.warn(`[CREDIT-GUARD] Skipped real player payout: userId=${w.userId} game=${game._id}`);
+                continue;
+            }
 
             // Find the winning card to get the realFraction stamped at purchase
             // time (how much of the card cost was real money vs bonus money).
