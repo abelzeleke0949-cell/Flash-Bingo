@@ -25,18 +25,28 @@ async function post(path, body = {}) {
   return data;
 }
 
-function Die({ value, rolling }) {
+// Shows the last roll, with a border in the colour of whoever rolled it. On
+// your turn the die itself is a roll button too.
+function Die({ value, rolling, color, canRoll, onRoll }) {
   const pips = {
     1: [[50, 50]], 2: [[28, 28], [72, 72]], 3: [[28, 28], [50, 50], [72, 72]],
     4: [[28, 28], [72, 28], [28, 72], [72, 72]], 5: [[28, 28], [72, 28], [50, 50], [28, 72], [72, 72]],
     6: [[28, 25], [72, 25], [28, 50], [72, 50], [28, 75], [72, 75]]
   }[value] || [];
-  return (
-    <svg className={`ludo-die ${rolling ? 'is-rolling' : ''}`} viewBox="0 0 100 100" aria-label={value ? `ዳይስ ${value}` : 'ዳይስ'}>
-      <rect x="4" y="4" width="92" height="92" rx="18" />
+  const face = (
+    <svg className={`ludo-die ${rolling ? 'is-rolling' : ''}`} viewBox="0 0 100 100" aria-hidden="true">
+      <rect x="4" y="4" width="92" height="92" rx="18" style={color ? { stroke: color, strokeWidth: 7 } : undefined} />
       {pips.map(([x, y], i) => <circle key={i} cx={x} cy={y} r="9" />)}
     </svg>
   );
+  if (canRoll) {
+    return (
+      <button type="button" className="ludo-die-btn is-ready" onClick={onRoll} aria-label="ዳይሱን ይጣሉ">
+        {face}
+      </button>
+    );
+  }
+  return <span className="ludo-die-btn" aria-label={value ? `ዳይስ ${value}` : 'ዳይስ'}>{face}</span>;
 }
 
 function Board({ table, mySeat, canMove, onToken }) {
@@ -331,7 +341,13 @@ export default function Ludo({ socket, onExit, onBalance }) {
 
       {table.status === 'playing' && (
         <div className="ludo-controls">
-          <Die value={table.dice} rolling={rolling} />
+          <Die
+            value={table.dice ?? table.lastRoll?.value}
+            color={table.lastRoll ? COLORS[table.lastRoll.seat] : undefined}
+            rolling={rolling}
+            canRoll={myTurn && table.phase === 'roll' && !busy}
+            onRoll={roll}
+          />
           <div className="ludo-turn">
             <div className="ludo-turn-text">
               {myTurn

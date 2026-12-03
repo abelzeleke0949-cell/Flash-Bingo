@@ -120,6 +120,9 @@ test('turns: no move passes the turn; a 6 gives another roll; you can only act o
     let r = await ludo.roll('a');
     assert.equal(r.table.lastEvent.type, 'no-move');
     assert.equal(r.table.turnSeat, 2);
+    // The roll stays on show after the turn moved on (the die isn't blanked)
+    assert.equal(r.table.dice, null);
+    assert.deepEqual(r.table.lastRoll, { seat: 0, value: 3 });
     diceQueue.push(6);                            // out of base (one real choice: automatic), roll again
     r = await ludo.roll('b');
     assert.equal(r.table.tokens[2][0], 0);

@@ -166,7 +166,23 @@
   gap: 12px;
   width: 100%;
 }
-.ludo-die { width: 56px; height: 56px; flex: 0 0 auto; }
+.ludo-die { width: 56px; height: 56px; display: block; }
+.ludo-die-btn {
+  flex: 0 0 auto;
+  padding: 0;
+  border: none;
+  border-radius: 14px;
+  background: none;
+  line-height: 0;
+}
+button.ludo-die-btn { cursor: pointer; -webkit-tap-highlight-color: transparent; }
+/* Your turn to roll: the die glows to show it can be tapped */
+.ludo-die-btn.is-ready { animation: ludo-die-ready 1s ease-in-out infinite; }
+@keyframes ludo-die-ready {
+  0%, 100% { box-shadow: 0 0 0 0 rgba(255, 215, 0, 0.7); }
+  50% { box-shadow: 0 0 0 6px rgba(255, 215, 0, 0); }
+}
+[data-theme="light"] .ludo-die-btn.is-ready { outline: 2px solid #f59e0b; outline-offset: 2px; }
 .ludo-die rect { fill: #ffffff; stroke: #333; stroke-width: 3; }
 .ludo-die circle { fill: #222; }
 .ludo-die.is-rolling { animation: ludo-roll 0.3s linear infinite; }
@@ -206,5 +222,5 @@
 
 @media (prefers-reduced-motion: reduce) {
   .ludo-token { transition: none; }
-  .ludo-token-ring, .ludo-die.is-rolling { animation: none; }
+  .ludo-token-ring, .ludo-die.is-rolling, .ludo-die-btn.is-ready { animation: none; }
 }

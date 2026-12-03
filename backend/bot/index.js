@@ -588,9 +588,20 @@ bot.hears(/^\/play|Play 🎮/i, async (ctx) => {
         ? process.env.FRONTEND_URL 
         : 'https://lightb.tech';
 
-    await ctx.reply("ከታች ያለውን በመጫን ጨዋታውን ይጀምሩ:", Markup.inlineKeyboard([
-        Markup.button.webApp("🎮 Light Bingo Play", webAppUrl)
-    ]));
+    const buttons = [[Markup.button.webApp("🎮 Light Bingo Play", webAppUrl)]];
+
+    // Ludo shortcut, only while Ludo is open: ?open=ludo makes the mini app
+    // go straight to Ludo (frontend/src/App.jsx)
+    const ludoOpen = await require('../ludo/ludoManager').getSettings()
+        .then(s => s.enabled)
+        .catch(() => false);
+    if (ludoOpen) {
+        const ludoUrl = new URL(webAppUrl);
+        ludoUrl.searchParams.set('open', 'ludo');
+        buttons.push([Markup.button.webApp("🎲 Play Ludo (ሉዶ ይጫወቱ)", ludoUrl.toString())]);
+    }
+
+    await ctx.reply("ከታች ያለውን በመጫን ጨዋታውን ይጀምሩ:", Markup.inlineKeyboard(buttons));
 });
 
 bot.hears(/^\/balance|Balance 💳/i, async (ctx) => {

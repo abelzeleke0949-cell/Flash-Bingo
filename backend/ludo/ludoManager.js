@@ -88,6 +88,7 @@ function view(t) {
         turnSeat: t.turnSeat,
         phase: t.phase,
         dice: t.dice,
+        lastRoll: t.lastRoll || null,
         legal: t.phase === 'move' ? t.legal : [],
         deadline: t.deadline,
         // Time left, measured on the server (phone clocks can be off)
@@ -268,6 +269,9 @@ async function doRoll(t, manual) {
     if (manual) t.acted = true;
     const dice = rollDie();
     t.dice = dice;
+    // What was rolled, kept on show until the next roll — t.dice is cleared
+    // as soon as the turn moves on, which hid most rolls from the players
+    t.lastRoll = { seat: t.turnSeat, value: dice };
     t.sixes = dice === 6 ? (t.sixes || 0) + 1 : 0;
     const seat = t.turnSeat;
 

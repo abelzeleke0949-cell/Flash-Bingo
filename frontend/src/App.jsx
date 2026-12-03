@@ -28,10 +28,25 @@ const socket = io({
   }
 });
 
+// Opened from the bot's "🎲 Play Ludo" button (?open=ludo): start on Ludo.
+// Read once and removed from the address, so a reload starts normally.
+function takeOpenLudoRequest() {
+  try {
+    const url = new URL(window.location.href);
+    if (url.searchParams.get('open') !== 'ludo') return false;
+    url.searchParams.delete('open');
+    window.history.replaceState(window.history.state, '', url.toString());
+    return true;
+  } catch {
+    return false;
+  }
+}
+const startOnLudo = takeOpenLudoRequest();
+
 function App() {
   const [user, setUser] = useState(null);
   const [gameState, setGameState] = useState(null);
-  const [view, setView] = useState('roomSelection');
+  const [view, setView] = useState(startOnLudo ? 'ludo' : 'roomSelection');
   const [roomStake, setRoomStake] = useState(null);
   const [myCards, setMyCards] = useState([]);
   const [hideBalance, setHideBalance] = useState(false);
