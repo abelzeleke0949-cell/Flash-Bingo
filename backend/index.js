@@ -25,6 +25,10 @@ const agentService = require('./services/agentService');
 const { GameEngine, generateCard, normalizeCardId, maxCardsPerPlayer } = require('./game/engine');
 const { STAKES } = require('./game/rooms');
 const { refundClosedRoomRounds } = require('./services/roomRetirement');
+const { startGiftExpiryChecks } = require('./services/giftBonusService');
+const rewardsService = require('./services/rewardsService');
+const depositLinks = require('./services/depositLinks');
+const wheelService = require('./services/wheelService');
 const User = require('./models/User');
 const Game = require('./models/Game');
 const Transaction = require('./models/Transaction');
@@ -125,6 +129,10 @@ mongoose.connect(process.env.MONGO_URI)
         refundClosedRoomRounds().catch(err =>
             console.error('[ClosedRooms] Refunding closed rooms failed:', err.message)
         );
+        // Gift bonuses whose hour is up: kept if played, otherwise taken back
+        startGiftExpiryChecks();
+        // Weekly cashback, paid by itself at the weekday + hour set in the dashboard
+        rewardsService.startRewardSchedulers();
     })
     .catch(err => {
         console.error('❌ MongoDB connection error:', err.message);
@@ -209,6 +217,10 @@ for (const stake of STAKES) {
 // events and plays through the same wallet/game-engine functions real
 // players use. No-ops per room until an admin enables it.
 require('./services/botManager').initBotManager(io, engines);
+
+// Daily streak and weekly cashback: listen to every room's round starts and
+// win payouts (services/rewardsService.js)
+rewardsService.attachToEngines(engines);
 
 // Exposed so the admin bot-player-deletion routes can pull a bot's card
 // out of whatever round it's currently in via engine.removeBotCard().
@@ -447,6 +459,34 @@ app.post('/api/user', requireTelegramAuth, async (req, res) => {
 
 // The running deposit-bonus promotion for the mini app's header banner, or
 // null. Public: it's the same for every player.
+// Spin the wheel (services/wheelService.js): whether it's open for this
+// player, and their one spin per switch-on
+app.get('/api/wheel', requireTelegramAuth, async (req, res) => {
+    try {
+        res.json(await wheelService.playerWheel(req.user.telegramId));
+    } catch (err) {
+        res.json({ enabled: false });
+    }
+});
+
+app.post('/api/wheel/spin', requireTelegramAuth, financialLimiter, async (req, res) => {
+    try {
+        const result = await wheelService.spin(req.user.telegramId);
+        if (result.error) {
+            const msg = {
+                CLOSED: 'የዕድል መንኮራኩሩ ተዘግቷል። (The wheel is closed.)',
+                NOT_ELIGIBLE: 'መንኮራኩሩ ገንዘብ ላስገቡ ተጫዋቾች ብቻ ነው። (The wheel is for players who have deposited.)',
+                FAILED: 'አልተሳካም፣ እባክዎ እንደገና ይሞክሩ። (Something went wrong, please try again.)'
+            }[result.error];
+            return res.status(result.error === 'FAILED' ? 500 : 400).json({ error: result.error, message: msg });
+        }
+        res.json(result);
+    } catch (err) {
+        console.error('[Wheel] Spin failed:', err.message);
+        res.status(500).json({ error: 'FAILED', message: 'አልተሳካም፣ እባክዎ እንደገና ይሞክሩ። (Something went wrong, please try again.)' });
+    }
+});
+
 app.get('/api/promotion', async (req, res) => {
     try {
         res.json({ promotion: await promotionService.getActivePromotion() });
@@ -557,8 +597,12 @@ app.post('/api/sms-webhook', webhookLimiter, requireWebhookAuth, async (req, res
     // cbeAccountNumber (see bot/index.js's 'pay_cbe' action + cbeLinkState).
     let matchQuery = null;
     let autoClaimedUser = null;
+    // Whether this deposit may be credited automatically at all (CBE: only
+    // money into our own accounts, never between them)
+    let autoAllowed = false;
 
     if (text.toLowerCase().includes('telebirr') || text.includes('ቴሌብር')) {
+        autoAllowed = true;
         let phoneMatch = text.match(/\((?:251|0)?[97]\*+(\d{4})\)/);
         if (phoneMatch) {
             matchQuery = { phoneNumber: new RegExp(`${phoneMatch[1]}$`) };
@@ -581,17 +625,42 @@ app.post('/api/sms-webhook', webhookLimiter, requireWebhookAuth, async (req, res
             console.log(`⚠️ CBE deposit ${txnId} is not to one of our accounts (to ${toAcctMatch ? toAcctMatch[1] : 'unknown'}) — saved for review, not auto-credited`);
         } else if (fromOurAccount) {
             console.log(`⚠️ CBE deposit ${txnId} came from one of our own accounts (${acctMatch[1]}) — saved for review, not auto-credited`);
-        } else if (acctMatch) {
-            matchQuery = { cbeAccountNumber: new RegExp(`${acctMatch[1]}$`) };
+        } else {
+            autoAllowed = true;
+            if (acctMatch) {
+                matchQuery = { cbeAccountNumber: new RegExp(`${acctMatch[1]}$`) };
+            }
         }
     }
 
-    if (matchQuery) {
-        const matchingUsers = await User.find(matchQuery);
+    // A sender the admin matched to a player before (by claiming one of their
+    // deposits by hand) goes straight to that player — services/depositLinks.js
+    let linkUsed = null;
+    if (autoAllowed) {
+        const link = await depositLinks.findLink(text).catch(err => {
+            console.error(`[DepositLink] Lookup failed for ${txnId}:`, err.message);
+            return null;
+        });
+        if (link) {
+            const linked = await User.findOne({ telegramId: link.telegramId });
+            if (linked) {
+                autoClaimedUser = linked;
+                linkUsed = link;
+            }
+        }
+    }
 
+    // Otherwise the usual match: the last 4 digits, if exactly one player has them
+    if (!autoClaimedUser && matchQuery) {
+        const matchingUsers = await User.find(matchQuery);
         if (matchingUsers.length === 1) {
             autoClaimedUser = matchingUsers[0];
-            
+        } else {
+            console.log(`⚠️ Auto-claim failed for ${txnId}: found ${matchingUsers.length} matching users`);
+        }
+    }
+
+    if (autoClaimedUser) {
             // Auto claim it!
             txn.status = 'claimed';
             txn.claimedBy = autoClaimedUser.telegramId;
@@ -610,7 +679,8 @@ app.post('/api/sms-webhook', webhookLimiter, requireWebhookAuth, async (req, res
             // so it raises how much this user can later withdraw (see walletService.creditDeposit).
             const result = await walletService.creditDeposit(autoClaimedUser.telegramId, amount);
 
-            console.log(`✅ AUTO-CLAIMED transaction: ${txnId} for ${amount} ETB by ${autoClaimedUser.telegramId}`);
+            console.log(`✅ AUTO-CLAIMED transaction: ${txnId} for ${amount} ETB by ${autoClaimedUser.telegramId}${linkUsed ? ' (remembered sender)' : ''}`);
+            if (linkUsed) depositLinks.recordUse(linkUsed._id).catch(() => {});
 
             // Deposit-bonus promotion, if one is running. A failure here must
             // not undo or hide the deposit itself, which is already credited.
@@ -632,10 +702,7 @@ app.post('/api/sms-webhook', webhookLimiter, requireWebhookAuth, async (req, res
                 console.error("Could not notify user of auto-deposit:", err.message);
             }
 
-            return res.json({ success: true, txnId, amount, autoClaimed: true });
-        } else {
-            console.log(`⚠️ Auto-claim failed for ${txnId}: found ${matchingUsers.length} matching users`);
-        }
+            return res.json({ success: true, txnId, amount, autoClaimed: true, viaLink: !!linkUsed });
     }
 
     // Save as unclaimed if auto-claim didn't happen
@@ -828,6 +895,17 @@ app.post('/api/agent/:telegramId/withdraw', requireTelegramAuth, requireSelf, fi
         res.json({ success: true, withdrawal: w, agentBalance: result.agentBalance });
     } catch (err) {
         res.status(500).json({ error: 'Withdrawal request failed' });
+    }
+});
+
+// Agent wallet -> the agent's own game wallet (real, withdrawable money)
+app.post('/api/agent/:telegramId/to-game-wallet', requireTelegramAuth, requireSelf, financialLimiter, async (req, res) => {
+    try {
+        const result = await agentService.moveAgentToGameWallet(req.params.telegramId, req.body?.amount);
+        if (!result.success) return res.status(400).json({ error: result.error, minimum: agentService.AGENT_MIN_TO_GAME });
+        res.json(result);
+    } catch (err) {
+        res.status(500).json({ error: 'Transfer failed' });
     }
 });
 

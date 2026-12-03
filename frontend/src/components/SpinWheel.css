@@ -1,0 +1,167 @@
+/* Spin the wheel: lobby banner + modal (components/SpinWheel.jsx) */
+
+.wheel-banner {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  width: 100%;
+  max-width: 500px;
+  margin: 0 auto 12px;
+  padding: 12px 14px;
+  border: 1.5px solid rgba(245, 158, 11, 0.8);
+  border-radius: 16px;
+  background: linear-gradient(110deg, rgba(124, 58, 237, 0.35), rgba(225, 29, 116, 0.3), rgba(245, 158, 11, 0.3));
+  color: var(--text-color);
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+  -webkit-tap-highlight-color: transparent;
+  animation: wheel-banner-glow 2.2s ease-in-out infinite;
+}
+.wheel-banner:active { transform: scale(0.98); }
+
+@keyframes wheel-banner-glow {
+  0%, 100% { box-shadow: 0 0 8px rgba(245, 158, 11, 0.3); }
+  50% { box-shadow: 0 0 22px rgba(245, 158, 11, 0.7); }
+}
+
+.wheel-banner-icon {
+  flex: 0 0 auto;
+  font-size: 34px;
+  line-height: 1;
+  animation: wheel-banner-spin 6s linear infinite;
+}
+@keyframes wheel-banner-spin { to { transform: rotate(360deg); } }
+
+.wheel-banner-text {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  flex: 1 1 auto;
+  min-width: 0;
+}
+.wheel-banner-text strong { font-size: 16px; font-weight: 900; }
+.wheel-banner-text span { font-size: 13px; opacity: 0.9; }
+.wheel-banner-go { font-size: 28px; font-weight: 700; color: #f59e0b; }
+
+[data-theme="light"] .wheel-banner {
+  background: linear-gradient(110deg, rgba(124, 58, 237, 0.12), rgba(225, 29, 116, 0.1), rgba(245, 158, 11, 0.14));
+  animation: none;
+}
+
+/* Modal */
+.wheel-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 70;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 16px;
+  background: rgba(0, 0, 0, 0.65);
+}
+
+.wheel-panel {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 12px;
+  width: 100%;
+  max-width: 380px;
+  padding: 20px 16px 18px;
+  border: 1px solid var(--glass-border);
+  border-radius: 20px;
+  background: var(--popup-bg);
+  color: var(--text-color);
+  text-align: center;
+}
+
+.wheel-close {
+  position: absolute;
+  top: 10px;
+  right: 12px;
+  border: none;
+  background: none;
+  color: var(--text-color);
+  font-size: 20px;
+  cursor: pointer;
+  opacity: 0.7;
+}
+.wheel-close:disabled { opacity: 0.25; cursor: default; }
+
+.wheel-title { margin: 0; font-size: 22px; font-weight: 900; }
+.wheel-sub { margin: 0; font-size: 13px; opacity: 0.85; }
+
+.wheel-stage {
+  position: relative;
+  width: min(300px, 78vw);
+  aspect-ratio: 1;
+  margin-top: 8px;
+}
+
+.wheel-svg {
+  width: 100%;
+  height: 100%;
+  border-radius: 50%;
+  box-shadow: 0 0 24px rgba(245, 158, 11, 0.5);
+  will-change: transform;
+}
+
+/* The pointer stays still at the top; the wheel turns under it */
+.wheel-pointer {
+  position: absolute;
+  top: -14px;
+  left: 50%;
+  z-index: 2;
+  width: 0;
+  height: 0;
+  transform: translateX(-50%);
+  border-left: 14px solid transparent;
+  border-right: 14px solid transparent;
+  border-top: 28px solid #f59e0b;
+  filter: drop-shadow(0 2px 3px rgba(0, 0, 0, 0.5));
+}
+
+.wheel-label {
+  fill: #fff;
+  font-weight: 800;
+  paint-order: stroke;
+  stroke: rgba(0, 0, 0, 0.45);
+  stroke-width: 3px;
+}
+
+.wheel-hub { fill: #f59e0b; stroke: #fff; stroke-width: 4; }
+
+.wheel-spin-btn,
+.wheel-done-btn {
+  width: 100%;
+  padding: 14px;
+  border: none;
+  border-radius: 14px;
+  background: linear-gradient(90deg, #f59e0b, #e11d74);
+  color: #fff;
+  font: inherit;
+  font-size: 18px;
+  font-weight: 900;
+  cursor: pointer;
+}
+.wheel-spin-btn:disabled { opacity: 0.7; cursor: default; }
+.wheel-done-btn { background: var(--accent-color); font-size: 16px; }
+
+.wheel-result {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  font-size: 22px;
+  font-weight: 900;
+}
+.wheel-result span { font-size: 13px; font-weight: 600; opacity: 0.85; }
+.wheel-result.is-win { color: #ffd700; }
+[data-theme="light"] .wheel-result.is-win { color: #a16207; }
+
+.wheel-error { margin: 0; color: #f43f5e; font-size: 13px; }
+
+@media (prefers-reduced-motion: reduce) {
+  .wheel-banner, .wheel-banner-icon { animation: none; }
+}

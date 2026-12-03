@@ -420,6 +420,15 @@ class GameEngine extends EventEmitter {
         const players = new Set(game.cards.map(c => c.ownerId)).size - robots;
         console.log(`[Round] ${this.stake} birr: robots in round ${robots} (${robotCards.length} cards), players ${players} (${playerCards} cards)`);
 
+        // Who played this round, and with how much real money — the daily
+        // streak and weekly cashback (services/rewardsService.js) listen
+        this.emit('roundStarted', {
+            gameId: game._id,
+            stakePerCard: game.stakePerCard,
+            startTime: game.startTime,
+            cards: game.cards.map(c => ({ ownerId: c.ownerId, realFraction: c.realFraction }))
+        });
+
         // Count this round for the card cooldown. Only rounds that actually
         // start count — a countdown restarted for lack of players doesn't.
         try {
@@ -894,6 +903,8 @@ class GameEngine extends EventEmitter {
                     userId: w.userId,
                     balance: result.user.balance
                 });
+                // Counted against the player's week for cashback (rewardsService)
+                this.emit('playerCredited', { userId: w.userId, amount: w.amount });
             }
         }
     }

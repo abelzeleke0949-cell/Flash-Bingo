@@ -50,6 +50,9 @@ const FORCE_FILL_CONCURRENCY = 10;
 //    the 5-card robot takes 4 in the 30 birr room.
 // Every other robot takes exactly 1 card.
 const SMALL_ROOM_MAX_ROBOTS = 10;
+// stake -> robot count: with fewer robots than this in that room, every robot
+// takes exactly 1 card (no robot holds more than one). 30 birr: under 10 robots.
+const SINGLE_CARD_ROBOTS_BELOW = { 30: 10 };
 const SMALL_ROOM_MULTI_CARD_ROBOTS = 3;
 const SMALL_MIN_MULTI_CARDS = 2;
 const SMALL_MAX_MULTI_CARDS = 4;
@@ -64,6 +67,10 @@ function multiCardGroupCount(targetCount) {
 
 // Card counts for the round's multi-card robots, one entry per robot
 function multiCardPlan(stake, targetCount) {
+    // Rooms where, below a robot count, every robot takes exactly 1 card
+    const singleBelow = SINGLE_CARD_ROBOTS_BELOW[stake];
+    if (singleBelow && targetCount < singleBelow) return [];
+
     const groups = multiCardGroupCount(targetCount);
     const cap = maxCardsPerPlayer(stake);
     if (groups === 0) {

@@ -64,6 +64,26 @@ export default function App() {
   const [adjustReason, setAdjustReason] = useState('');
   const [modalOpen, setModalOpen] = useState(false);
 
+  // Gift bonus (Players & Wallets): one click gives every real depositor a
+  // bonus that's taken back after an hour unless they play a round
+  const [giftInfo, setGiftInfo] = useState(null);
+  const [giftAmount, setGiftAmount] = useState('10');
+  const [giftMsg, setGiftMsg] = useState('');
+  const [giftStatus, setGiftStatus] = useState('');
+  const [giftSending, setGiftSending] = useState(false);
+
+  // Deposits tab: senders remembered by a manual claim (auto-credited from then on)
+  const [depositLinks, setDepositLinks] = useState([]);
+
+  // Rewards tab: daily streak + weekly cashback (settings, drafts, status)
+  const [rewardsData, setRewardsData] = useState(null);
+  const [streakDraft, setStreakDraft] = useState(null);
+  const [cashbackDraft, setCashbackDraft] = useState(null);
+  const [rewardsStatus, setRewardsStatus] = useState('');
+  // Spin the wheel (also on the Rewards tab)
+  const [wheelData, setWheelData] = useState(null);
+  const [wheelDraft, setWheelDraft] = useState(null);
+
   // Broadcast state
   const [broadcastMsg, setBroadcastMsg] = useState('');
   const [broadcastStatus, setBroadcastStatus] = useState('');
@@ -344,15 +364,23 @@ export default function App() {
         if (searchQuery) params.set('search', searchQuery);
         if (depositFilter !== 'all') params.set('deposit', depositFilter);
         const qs = params.toString();
-        const data = await apiFetch(`/users${qs ? `?${qs}` : ''}`);
+        const [data, gift] = await Promise.all([
+          apiFetch(`/users${qs ? `?${qs}` : ''}`),
+          apiFetch('/gift-bonus').catch(() => null)
+        ]);
         setUsersTotal(typeof data.total === 'number' ? data.total : null);
         setUsers(data.users || (Array.isArray(data) ? data : []));
+        if (gift) setGiftInfo(gift);
       } else if (tab === 'withdrawals') {
         const data = await apiFetch('/withdrawals');
         setWithdrawals(data.withdrawals || (Array.isArray(data) ? data : []));
       } else if (tab === 'deposits') {
-        const data = await apiFetch('/transactions');
+        const [data, links] = await Promise.all([
+          apiFetch('/transactions'),
+          apiFetch('/deposit-links').catch(() => null)
+        ]);
         setTransactions(data.txns || data.transactions || (Array.isArray(data) ? data : []));
+        if (links) setDepositLinks(links.links || []);
       } else if (tab === 'rooms') {
         const [data, players] = await Promise.all([
           apiFetch(`/games?winners=${winnerFilter}&page=${histPage}`),
@@ -388,6 +416,10 @@ export default function App() {
       } else if (tab === 'agents') {
         const data = await apiFetch('/agents');
         setAgents(data.agents || []);
+      } else if (tab === 'rewards') {
+        const [rewards, wheel] = await Promise.all([apiFetch('/rewards'), apiFetch('/wheel')]);
+        applyRewardsData(rewards);
+        applyWheelData(wheel);
       } else if (tab === 'promotion') {
         const data = await apiFetch('/promotion');
         const p = data.promotion || {};
@@ -557,7 +589,20 @@ export default function App() {
         body: JSON.stringify({ identifier: identifier.trim() })
       });
       loadTabData('deposits');
-      alert(`✅ Claimed ${txn.amount} ETB for ${res.user.username || res.user.telegramId}. New balance: ${res.user.balance} ETB. Player notified on Telegram.`);
+      const linkNote = res.linked
+        ? `\n\n🔗 Remembered: future ${res.linked.provider === 'cbe' ? 'CBE' : 'Telebirr'} deposits from "${res.linked.senderName}" (…${res.linked.last4}) will be credited to this player automatically.`
+        : '\n\n(The SMS has no sender name and digits, so this sender could not be remembered.)';
+      alert(`✅ Claimed ${txn.amount} ETB for ${res.user.username || res.user.telegramId}. New balance: ${res.user.balance} ETB. Player notified on Telegram.${linkNote}`);
+    } catch (err) {
+      alert(`❌ Error: ${err.message}`);
+    }
+  };
+
+  const handleRemoveDepositLink = async (link) => {
+    if (!window.confirm(`Stop auto-crediting deposits from "${link.senderName}" (…${link.last4}) to ${link.player || link.telegramId}?\n\nTheir next deposit will need a manual claim again.`)) return;
+    try {
+      await apiFetch(`/deposit-links/${link.id}`, { method: 'DELETE' });
+      setDepositLinks(prev => prev.filter(l => l.id !== link.id));
     } catch (err) {
       alert(`❌ Error: ${err.message}`);
     }
@@ -594,6 +639,36 @@ export default function App() {
     reader.readAsDataURL(file);
   };
 
+  const handleGiftBonus = async (e) => {
+    e.preventDefault();
+    if (giftSending) return;
+    const amount = Number(giftAmount);
+    const min = giftInfo?.minAmount ?? 1;
+    const max = giftInfo?.maxAmount ?? 100;
+    if (!Number.isFinite(amount) || amount < min || amount > max) {
+      setGiftStatus(`❌ Amount must be between ${min} and ${max} birr.`);
+      return;
+    }
+    const who = giftInfo ? `${giftInfo.depositors} real depositors` : 'every real depositor';
+    if (!window.confirm(`Give ${amount} birr bonus to ${who}?\n\nPlayers who don't play a round within 1 hour lose it.`)) return;
+    try {
+      setGiftSending(true);
+      setGiftStatus('⏳ Giving the bonus...');
+      const res = await apiFetch('/gift-bonus', {
+        method: 'POST',
+        body: JSON.stringify({ amount, message: giftMsg })
+      });
+      setGiftStatus(`✅ ${res.message}`);
+      setGiftMsg('');
+      const gift = await apiFetch('/gift-bonus').catch(() => null);
+      if (gift) setGiftInfo(gift);
+    } catch (err) {
+      setGiftStatus(`❌ ${err.message}`);
+    } finally {
+      setGiftSending(false);
+    }
+  };
+
   const handleBroadcast = async (e) => {
     e.preventDefault();
     if (!broadcastMsg.trim() && !broadcastImage) return;
@@ -628,6 +703,107 @@ export default function App() {
   const handlePromoChange = (field, value) => {
     setPromoDraft(prev => ({ ...prev, [field]: value }));
   };
+
+  // Rewards tab: the server's settings become the form drafts
+  const applyRewardsData = (data) => {
+    setRewardsData(data);
+    const s = data.settings;
+    setStreakDraft({ enabled: s.streak.enabled, amounts: s.streak.amounts.map(String) });
+    setCashbackDraft({
+      enabled: s.cashback.enabled,
+      percent: String(s.cashback.percent),
+      weekday: String(s.cashback.weekday),
+      hour: String(s.cashback.hour),
+      minLoss: String(s.cashback.minLoss),
+      maxCashback: String(s.cashback.maxCashback),
+      message: s.cashback.message || ''
+    });
+  };
+
+  const handleSaveStreak = async (e) => {
+    e.preventDefault();
+    try {
+      setRewardsStatus('⏳ Saving daily streak...');
+      const data = await apiFetch('/rewards/streak', {
+        method: 'PUT',
+        body: JSON.stringify({ enabled: streakDraft.enabled, amounts: streakDraft.amounts.map(Number) })
+      });
+      applyRewardsData(data);
+      setRewardsStatus('✅ Daily streak saved.');
+    } catch (err) {
+      setRewardsStatus(`❌ ${err.message}`);
+    }
+  };
+
+  const handleSaveCashback = async (e) => {
+    e.preventDefault();
+    try {
+      setRewardsStatus('⏳ Saving weekly cashback...');
+      const data = await apiFetch('/rewards/cashback', {
+        method: 'PUT',
+        body: JSON.stringify({
+          enabled: cashbackDraft.enabled,
+          percent: Number(cashbackDraft.percent),
+          weekday: Number(cashbackDraft.weekday),
+          hour: Number(cashbackDraft.hour),
+          minLoss: Number(cashbackDraft.minLoss),
+          maxCashback: Number(cashbackDraft.maxCashback),
+          message: cashbackDraft.message
+        })
+      });
+      applyRewardsData(data);
+      setRewardsStatus('✅ Weekly cashback saved.');
+    } catch (err) {
+      setRewardsStatus(`❌ ${err.message}`);
+    }
+  };
+
+  const applyWheelData = (data) => {
+    setWheelData(data);
+    const s = data.settings;
+    setWheelDraft({
+      enabled: s.enabled,
+      budget: String(s.budget),
+      message: s.message || '',
+      prizes: s.prizes.map(p => ({ label: p.label, amount: String(p.amount), weight: String(p.weight) }))
+    });
+  };
+
+  const updateWheelPrize = (i, field, value) => {
+    setWheelDraft(prev => ({ ...prev, prizes: prev.prizes.map((p, j) => (j === i ? { ...p, [field]: value } : p)) }));
+  };
+
+  const handleSaveWheel = async (e) => {
+    e.preventDefault();
+    const turningOn = wheelDraft.enabled && !wheelData.settings.enabled;
+    if (turningOn && !window.confirm(
+      `Switch the wheel on?\n\nThis starts a new round: every real depositor (${wheelData.depositors}) can spin once, ` +
+      `and they are all messaged on Telegram now. Prizes are real money.`
+    )) return;
+    try {
+      setRewardsStatus('⏳ Saving the wheel...');
+      const data = await apiFetch('/wheel', {
+        method: 'PUT',
+        body: JSON.stringify({
+          enabled: wheelDraft.enabled,
+          budget: Number(wheelDraft.budget),
+          message: wheelDraft.message,
+          prizes: wheelDraft.prizes.map(p => ({ label: p.label, amount: Number(p.amount), weight: Number(p.weight) }))
+        })
+      });
+      applyWheelData(data);
+      setRewardsStatus(data.opened
+        ? `✅ The wheel is on. Messaging ${data.messaging} real depositors now.`
+        : '✅ Wheel saved.');
+    } catch (err) {
+      setRewardsStatus(`❌ ${err.message}`);
+    }
+  };
+
+  // Ethiopia time (UTC+3) for dates shown on the Rewards tab
+  const fmtEthiopia = (d) => d
+    ? new Date(new Date(d).getTime() + 3 * 3600 * 1000).toISOString().slice(0, 16).replace('T', ' ')
+    : '—';
 
   const handleSavePromotion = async (e) => {
     e.preventDefault();
@@ -842,7 +1018,9 @@ export default function App() {
           <div className={`nav-item ${activeTab === 'promotion' ? 'active' : ''}`} onClick={() => handleNavClick('promotion')}>
             <span className="nav-icon">🎁</span> Promotions
           </div>
-        </nav>
+          <div className={`nav-item ${activeTab === 'rewards' ? 'active' : ''}`} onClick={() => handleNavClick('rewards')}>
+            <span className="nav-icon">🔥</span> Rewards
+          </div>        </nav>
 
         <div className="sidebar-footer">
           <button className="btn-ghost" style={{ width: '100%', marginBottom: '12px' }} onClick={handleLogout}>
@@ -870,7 +1048,7 @@ export default function App() {
               {activeTab === 'agents' && 'Agents & Affiliates — Revenue Share'}
               {activeTab === 'broadcast' && 'Community Telegram Broadcaster'}
               {activeTab === 'promotion' && 'Deposit Bonus Promotion & Banner'}
-            </h1>
+              {activeTab === 'rewards' && 'Spin the Wheel, Daily Streak & Weekly Cashback'}            </h1>
             <span style={{ color: socketConnected ? 'var(--emerald)' : 'var(--text-secondary)', fontSize: '0.9rem' }}>
               <span className="pulse-indicator" style={{ background: socketConnected ? 'var(--emerald)' : 'var(--text-muted)' }}></span> 
               {socketConnected ? 'Live Updates Active' : 'Connecting...'}
@@ -927,6 +1105,77 @@ export default function App() {
         {/* TAB 2: PLAYERS MANAGER */}
         {activeTab === 'players' && (
           <div>
+            {/* Gift bonus: one click to every real depositor */}
+            <div className="glass-panel" style={{ padding: '24px', marginBottom: '24px', maxWidth: '700px' }}>
+              <h3 style={{ marginBottom: '6px' }}>🎁 Gift Bonus to Real Depositors</h3>
+              <p style={{ color: 'var(--text-secondary)', fontSize: '0.9rem', marginBottom: '16px' }}>
+                Gives the bonus to all {giftInfo ? <strong>{giftInfo.depositors}</strong> : ''} real depositors (players who deposited at least once; never robots) and sends them your message on Telegram.
+                It's bonus money: playable, not withdrawable (winnings from it are). <strong>Anyone who doesn't play at least one round within 1 hour loses it.</strong>
+              </p>
+              <form onSubmit={handleGiftBonus} style={{ display: 'flex', flexDirection: 'column', gap: '12px' }}>
+                <label style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
+                  <span>Amount (birr)</span>
+                  <input
+                    type="number"
+                    className="input-field"
+                    style={{ maxWidth: '120px' }}
+                    min={giftInfo?.minAmount ?? 1}
+                    max={giftInfo?.maxAmount ?? 100}
+                    step="1"
+                    value={giftAmount}
+                    onChange={(e) => setGiftAmount(e.target.value)}
+                    required
+                  />
+                </label>
+                <textarea
+                  className="input-field"
+                  rows="3"
+                  maxLength={giftInfo?.maxMessageLength ?? 3500}
+                  placeholder="Your message, e.g. ለታማኝ ተጫዋቾቻችን ስጦታ! 🎉"
+                  value={giftMsg}
+                  onChange={(e) => setGiftMsg(e.target.value)}
+                />
+                <div style={{ fontSize: '0.8rem', color: 'var(--text-muted)' }}>
+                  The bot adds this line under your message: 🎁 የ{giftAmount || '…'} ብር ቦነስ ተሰጥቶዎታል! በ1 ሰዓት ውስጥ ቢያንስ አንድ ዙር ካልተጫወቱ ቦነሱ ይጠፋል። ⏰
+                </div>
+                <div>
+                  <button type="submit" className="btn-primary" disabled={giftSending}>
+                    {giftSending ? '⏳ Giving...' : `🎁 Give ${giftAmount || 0} birr to ${giftInfo ? giftInfo.depositors : 'all'} depositors`}
+                  </button>
+                </div>
+                {giftStatus && <div style={{ fontSize: '0.9rem' }}>{giftStatus}</div>}
+              </form>
+
+              {giftInfo?.batches?.length > 0 && (
+                <div className="table-container" style={{ marginTop: '20px' }}>
+                  <table className="data-table">
+                    <thead>
+                      <tr>
+                        <th>Given</th>
+                        <th>Amount</th>
+                        <th>Players</th>
+                        <th>Kept (played)</th>
+                        <th>Taken back</th>
+                        <th>Within the hour</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {giftInfo.batches.map((b) => (
+                        <tr key={b.id} title={b.message || ''}>
+                          <td>{new Date(b.createdAt).toLocaleString()}</td>
+                          <td>{b.amount} ETB</td>
+                          <td>{b.recipients}</td>
+                          <td style={{ color: 'var(--emerald)' }}>{b.kept}</td>
+                          <td>{b.expired} <span style={{ color: 'var(--text-muted)' }}>({b.reclaimed} ETB)</span></td>
+                          <td>{b.pending}</td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              )}
+            </div>
+
             <div style={{ display: 'flex', gap: '16px', marginBottom: '24px', maxWidth: '450px' }}>
               <input
                 type="text"
@@ -1130,6 +1379,48 @@ export default function App() {
                 ))}
                 {transactions.length === 0 && (
                   <tr><td colSpan="7" style={{ textAlign: 'center', padding: '32px', color: 'var(--text-muted)' }}>No deposit transactions received yet.</td></tr>
+                )}
+              </tbody>
+            </table>
+
+            {/* Senders remembered by a manual claim */}
+            <h3 style={{ margin: '28px 0 6px' }}>🔗 Remembered Senders</h3>
+            <p style={{ color: 'var(--text-secondary)', fontSize: '0.85rem', marginBottom: '12px' }}>
+              When you claim a deposit by hand, its sender (name + last 4 digits in the SMS) is remembered, and their later
+              deposits are credited to the same player automatically. Remove a line if it was claimed for the wrong player.
+            </p>
+            <table className="data-table">
+              <thead>
+                <tr>
+                  <th>Sender</th>
+                  <th>Via</th>
+                  <th>Credited to</th>
+                  <th>Auto-credited</th>
+                  <th>Remembered</th>
+                  <th>Action</th>
+                </tr>
+              </thead>
+              <tbody>
+                {depositLinks.map((l) => (
+                  <tr key={l.id}>
+                    <td style={{ textTransform: 'capitalize' }}>{l.senderName} <span style={{ color: 'var(--text-muted)' }}>…{l.last4}</span></td>
+                    <td>{l.provider === 'cbe' ? 'CBE' : 'Telebirr'}</td>
+                    <td>{l.player || '—'} <code style={{ color: 'var(--text-muted)' }}>{l.telegramId}</code></td>
+                    <td>{l.uses} time{l.uses === 1 ? '' : 's'}</td>
+                    <td>{new Date(l.createdAt).toLocaleDateString()}</td>
+                    <td>
+                      <button
+                        className="btn-ghost"
+                        style={{ border: '1px solid var(--rose)', color: 'var(--rose)', padding: '6px 12px', fontSize: '0.85rem' }}
+                        onClick={() => handleRemoveDepositLink(l)}
+                      >
+                        🗑️ Remove
+                      </button>
+                    </td>
+                  </tr>
+                ))}
+                {depositLinks.length === 0 && (
+                  <tr><td colSpan="6" style={{ textAlign: 'center', padding: '20px', color: 'var(--text-muted)' }}>No remembered senders yet — they appear after you claim a deposit by hand.</td></tr>
                 )}
               </tbody>
             </table>
@@ -1812,6 +2103,228 @@ export default function App() {
                   )}
                 </tbody>
               </table>
+            </div>
+          </div>
+        )}
+
+        {/* REWARDS: daily streak + weekly cashback */}
+        {activeTab === 'rewards' && rewardsData && streakDraft && cashbackDraft && (
+          <div style={{ display: 'flex', flexDirection: 'column', gap: '24px', maxWidth: '760px' }}>
+            {rewardsStatus && <div className="glass-panel" style={{ padding: '12px 16px' }}>{rewardsStatus}</div>}
+
+            {/* Spin the wheel */}
+            {wheelData && wheelDraft && (() => {
+              const totalWeight = wheelDraft.prizes.reduce((s, p) => s + (Number(p.weight) || 0), 0);
+              const perSpin = totalWeight > 0
+                ? wheelDraft.prizes.reduce((s, p) => s + (Number(p.amount) || 0) * (Number(p.weight) || 0), 0) / totalWeight
+                : 0;
+              const budget = Number(wheelDraft.budget) || 0;
+              const estimate = perSpin * wheelData.depositors;
+              return (
+                <div className="glass-panel" style={{ padding: '28px' }}>
+                  <h2 style={{ marginBottom: '8px' }}>
+                    🎡 Spin the Wheel{' '}
+                    <span style={{ fontSize: '0.9rem', color: wheelData.settings.enabled ? 'var(--emerald)' : 'var(--text-secondary)' }}>
+                      {wheelData.settings.enabled ? '● On' : '○ Off'}
+                    </span>
+                  </h2>
+                  <p style={{ color: 'var(--text-secondary)', marginBottom: '18px', fontSize: '0.9rem' }}>
+                    While it's on, every real depositor sees a wheel on the room list and can spin it <strong>once</strong>.
+                    Switching it on again starts a new round (everyone can spin once more). Prizes are
+                    <strong> real, withdrawable money</strong>. Switching it on messages all real depositors.
+                    It switches itself off when the budget can't pay any money prize any more.
+                  </p>
+                  {wheelData.settings.enabled && (
+                    <div style={{ fontSize: '0.9rem', marginBottom: '14px' }}>
+                      This round: <strong>{wheelData.spins}</strong> spins, <strong>{wheelData.winners}</strong> won money,
+                      paid <strong>{wheelData.settings.paid} ETB</strong>
+                      {wheelData.remaining !== null && <> · <strong>{wheelData.remaining} ETB</strong> budget left</>}
+                    </div>
+                  )}
+                  <form onSubmit={handleSaveWheel} style={{ display: 'flex', flexDirection: 'column', gap: '14px' }}>
+                    <label style={{ display: 'flex', alignItems: 'center', gap: '10px', fontWeight: 600 }}>
+                      <input type="checkbox" checked={wheelDraft.enabled}
+                        onChange={(e) => setWheelDraft({ ...wheelDraft, enabled: e.target.checked })} />
+                      Wheel on
+                    </label>
+
+                    <table className="data-table">
+                      <thead>
+                        <tr><th>Slice</th><th>Label on wheel</th><th>Prize (birr)</th><th>Chance (weight)</th><th>%</th><th></th></tr>
+                      </thead>
+                      <tbody>
+                        {wheelDraft.prizes.map((p, i) => (
+                          <tr key={i}>
+                            <td>{i + 1}</td>
+                            <td><input className="input-field" maxLength="20" value={p.label} onChange={(e) => updateWheelPrize(i, 'label', e.target.value)} /></td>
+                            <td><input type="number" className="input-field" min="0" max="1000" step="1" value={p.amount} onChange={(e) => updateWheelPrize(i, 'amount', e.target.value)} /></td>
+                            <td><input type="number" className="input-field" min="0.1" step="0.1" value={p.weight} onChange={(e) => updateWheelPrize(i, 'weight', e.target.value)} /></td>
+                            <td>{totalWeight > 0 ? ((Number(p.weight) || 0) / totalWeight * 100).toFixed(1) : 0}%</td>
+                            <td>
+                              <button type="button" className="btn-ghost" disabled={wheelDraft.prizes.length <= 2}
+                                onClick={() => setWheelDraft(prev => ({ ...prev, prizes: prev.prizes.filter((_, j) => j !== i) }))}>✕</button>
+                            </td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                    <div>
+                      <button type="button" className="btn-ghost" disabled={wheelDraft.prizes.length >= 12}
+                        onClick={() => setWheelDraft(prev => ({ ...prev, prizes: [...prev.prizes, { label: '5 ብር', amount: '5', weight: '5' }] }))}>
+                        ➕ Add slice
+                      </button>
+                    </div>
+
+                    <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(200px, 1fr))', gap: '12px' }}>
+                      <label style={{ display: 'flex', flexDirection: 'column', gap: '4px', fontSize: '0.85rem' }}>
+                        Budget per round (birr, 0 = no limit)
+                        <input type="number" className="input-field" min="0" step="1" value={wheelDraft.budget}
+                          onChange={(e) => setWheelDraft({ ...wheelDraft, budget: e.target.value })} />
+                      </label>
+                    </div>
+                    <div style={{ fontSize: '0.85rem', color: 'var(--text-muted)' }}>
+                      Average prize per spin: <strong>{perSpin.toFixed(2)} birr</strong> ·
+                      if all {wheelData.depositors} real depositors spin: about <strong>{Math.round(estimate)} birr</strong>
+                      {budget > 0 && <> (at most the {budget} birr budget)</>}
+                    </div>
+
+                    <label style={{ display: 'flex', flexDirection: 'column', gap: '4px', fontSize: '0.85rem' }}>
+                      Message to real depositors when it's switched on — {'{max}'} becomes the biggest prize
+                      <textarea className="input-field" rows="3" maxLength="3000" value={wheelDraft.message}
+                        onChange={(e) => setWheelDraft({ ...wheelDraft, message: e.target.value })} />
+                    </label>
+                    <div><button type="submit" className="btn-primary">💾 Save Wheel</button></div>
+                  </form>
+                </div>
+              );
+            })()}
+
+            {/* Daily streak */}
+            <div className="glass-panel" style={{ padding: '28px' }}>
+              <h2 style={{ marginBottom: '8px' }}>
+                🔥 Daily Streak{' '}
+                <span style={{ fontSize: '0.9rem', color: rewardsData.settings.streak.enabled ? 'var(--emerald)' : 'var(--text-secondary)' }}>
+                  {rewardsData.settings.streak.enabled ? '● On' : '○ Off'}
+                </span>
+              </h2>
+              <p style={{ color: 'var(--text-secondary)', marginBottom: '18px', fontSize: '0.9rem' }}>
+                Real depositors get a <strong>bonus</strong> reward (playable, not withdrawable) automatically the first time
+                they play a round each day (Ethiopia time), with a Telegram message. Playing the next day moves them to the
+                next day's reward; after day 7 it starts again at day 1. Missing a day resets to day 1.
+                Day 7 gets a special "🏆 7 days" message.
+              </p>
+              <form onSubmit={handleSaveStreak} style={{ display: 'flex', flexDirection: 'column', gap: '16px' }}>
+                <label style={{ display: 'flex', alignItems: 'center', gap: '10px', fontWeight: 600 }}>
+                  <input type="checkbox" checked={streakDraft.enabled}
+                    onChange={(e) => setStreakDraft({ ...streakDraft, enabled: e.target.checked })} />
+                  Daily streak on
+                </label>
+                <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(90px, 1fr))', gap: '10px' }}>
+                  {streakDraft.amounts.map((a, i) => (
+                    <label key={i} style={{ display: 'flex', flexDirection: 'column', gap: '4px', fontSize: '0.85rem' }}>
+                      <span>Day {i + 1}{i === 6 ? ' 🏆' : ''}</span>
+                      <input type="number" className="input-field" min="0" max="1000" step="1" value={a}
+                        onChange={(e) => {
+                          const amounts = [...streakDraft.amounts];
+                          amounts[i] = e.target.value;
+                          setStreakDraft({ ...streakDraft, amounts });
+                        }} />
+                    </label>
+                  ))}
+                </div>
+                <div style={{ fontSize: '0.85rem', color: 'var(--text-muted)' }}>
+                  Birr of bonus per day · a full 7-day streak pays {streakDraft.amounts.reduce((s, a) => s + (Number(a) || 0), 0)} birr ·
+                  rewarded today: <strong>{rewardsData.streak.rewardedToday}</strong> · on a streak now: <strong>{rewardsData.streak.onStreak}</strong>
+                </div>
+                <div><button type="submit" className="btn-primary">💾 Save Daily Streak</button></div>
+              </form>
+            </div>
+
+            {/* Weekly cashback */}
+            <div className="glass-panel" style={{ padding: '28px' }}>
+              <h2 style={{ marginBottom: '8px' }}>
+                💸 Weekly Cashback{' '}
+                <span style={{ fontSize: '0.9rem', color: rewardsData.settings.cashback.enabled ? 'var(--emerald)' : 'var(--text-secondary)' }}>
+                  {rewardsData.settings.cashback.enabled ? '● On' : '○ Off'}
+                </span>
+              </h2>
+              <p style={{ color: 'var(--text-secondary)', marginBottom: '18px', fontSize: '0.9rem' }}>
+                Every week at the day and hour below (Ethiopia time), each real depositor gets back the percent of their
+                <strong> real-money loss</strong> over the 7 days before (real money spent on cards minus what they won), as
+                <strong> real, withdrawable money</strong>, with a Telegram message. Switching it on (or changing the day/hour)
+                only pays from the next payout time.
+              </p>
+              <form onSubmit={handleSaveCashback} style={{ display: 'flex', flexDirection: 'column', gap: '14px' }}>
+                <label style={{ display: 'flex', alignItems: 'center', gap: '10px', fontWeight: 600 }}>
+                  <input type="checkbox" checked={cashbackDraft.enabled}
+                    onChange={(e) => setCashbackDraft({ ...cashbackDraft, enabled: e.target.checked })} />
+                  Weekly cashback on
+                </label>
+                <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(160px, 1fr))', gap: '12px' }}>
+                  <label style={{ display: 'flex', flexDirection: 'column', gap: '4px', fontSize: '0.85rem' }}>
+                    Percent back (%)
+                    <input type="number" className="input-field" min="0" max="50" step="0.5" value={cashbackDraft.percent}
+                      onChange={(e) => setCashbackDraft({ ...cashbackDraft, percent: e.target.value })} />
+                  </label>
+                  <label style={{ display: 'flex', flexDirection: 'column', gap: '4px', fontSize: '0.85rem' }}>
+                    Pay day
+                    <select className="input-field" value={cashbackDraft.weekday}
+                      onChange={(e) => setCashbackDraft({ ...cashbackDraft, weekday: e.target.value })}>
+                      {rewardsData.weekdays.map((d, i) => <option key={d} value={i}>{d}</option>)}
+                    </select>
+                  </label>
+                  <label style={{ display: 'flex', flexDirection: 'column', gap: '4px', fontSize: '0.85rem' }}>
+                    Pay hour (Ethiopia time)
+                    <select className="input-field" value={cashbackDraft.hour}
+                      onChange={(e) => setCashbackDraft({ ...cashbackDraft, hour: e.target.value })}>
+                      {Array.from({ length: 24 }, (_, h) => <option key={h} value={h}>{String(h).padStart(2, '0')}:00</option>)}
+                    </select>
+                  </label>
+                  <label style={{ display: 'flex', flexDirection: 'column', gap: '4px', fontSize: '0.85rem' }}>
+                    Minimum weekly loss (birr)
+                    <input type="number" className="input-field" min="0" step="1" value={cashbackDraft.minLoss}
+                      onChange={(e) => setCashbackDraft({ ...cashbackDraft, minLoss: e.target.value })} />
+                  </label>
+                  <label style={{ display: 'flex', flexDirection: 'column', gap: '4px', fontSize: '0.85rem' }}>
+                    Max cashback per player (0 = no max)
+                    <input type="number" className="input-field" min="0" step="1" value={cashbackDraft.maxCashback}
+                      onChange={(e) => setCashbackDraft({ ...cashbackDraft, maxCashback: e.target.value })} />
+                  </label>
+                </div>
+                <label style={{ display: 'flex', flexDirection: 'column', gap: '4px', fontSize: '0.85rem' }}>
+                  Message to players — {'{amount}'}, {'{percent}'} and {'{loss}'} are filled in
+                  <textarea className="input-field" rows="4" maxLength="3000" value={cashbackDraft.message}
+                    onChange={(e) => setCashbackDraft({ ...cashbackDraft, message: e.target.value })} />
+                </label>
+                <div style={{ fontSize: '0.85rem', color: 'var(--text-muted)' }}>
+                  Next payout: <strong>{rewardsData.settings.cashback.enabled ? fmtEthiopia(rewardsData.cashback.nextPayAt) : 'off'}</strong>
+                  {' '}for {rewardsData.cashback.nextPeriod.start} – {rewardsData.cashback.nextPeriod.end} ·
+                  this week so far (at the saved settings): <strong>{rewardsData.cashback.soFar.players}</strong> players,
+                  <strong> {rewardsData.cashback.soFar.total} birr</strong>
+                </div>
+                <div><button type="submit" className="btn-primary">💾 Save Weekly Cashback</button></div>
+              </form>
+
+              {rewardsData.cashback.runs.length > 0 && (
+                <div className="table-container" style={{ marginTop: '20px' }}>
+                  <table className="data-table">
+                    <thead>
+                      <tr><th>Week</th><th>Percent</th><th>Players paid</th><th>Total paid</th><th>Paid at</th></tr>
+                    </thead>
+                    <tbody>
+                      {rewardsData.cashback.runs.map(r => (
+                        <tr key={r.periodEnd}>
+                          <td>{r.periodStart} – {r.periodEnd}</td>
+                          <td>{r.percent}%</td>
+                          <td>{r.players}</td>
+                          <td>{r.total} ETB</td>
+                          <td>{r.finishedAt ? fmtEthiopia(r.finishedAt) : '⏳ paying…'}</td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              )}
             </div>
           </div>
         )}

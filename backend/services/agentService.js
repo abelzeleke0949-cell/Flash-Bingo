@@ -247,6 +247,36 @@ async function adjustAgentBalance(telegramId, delta) {
     return { success: true, user };
 }
 
+// Smallest amount an agent can move into their game wallet
+const AGENT_MIN_TO_GAME = 1;
+
+/**
+ * Agent moves commission into their own game wallet, as real (withdrawable)
+ * money they can play with. One atomic update of the same User document
+ * takes it from agentBalance and adds it to balance, so it can't half-happen
+ * or be spent twice. Not a deposit: totalDeposited is unchanged.
+ * @returns {Promise<{success: boolean, error?: string, agentBalance?: number, balance?: number}>}
+ */
+async function moveAgentToGameWallet(telegramId, amount) {
+    telegramId = String(telegramId);
+    amount = Number(amount);
+    if (!Number.isFinite(amount) || amount <= 0) return { success: false, error: 'INVALID_AMOUNT' };
+    amount = round2(amount);
+    if (amount < AGENT_MIN_TO_GAME) return { success: false, error: 'BELOW_MINIMUM' };
+
+    const user = await User.findOneAndUpdate(
+        { telegramId, isAgent: true, isBot: { $ne: true }, agentBalance: { $gte: amount - BALANCE_EPSILON } },
+        { $inc: { agentBalance: -amount, balance: amount } },
+        { returnDocument: 'after' }
+    );
+    if (!user) {
+        const exists = await User.exists({ telegramId, isAgent: true });
+        return { success: false, error: exists ? 'INSUFFICIENT' : 'NOT_AGENT' };
+    }
+    console.log(`[Agent] ${telegramId} moved ${amount} birr from the agent wallet to the game wallet`);
+    return { success: true, amount, agentBalance: round2(user.agentBalance), balance: round2(user.balance) };
+}
+
 /** Opt a registered (non-robot) player into the program. */
 async function becomeAgent(telegramId) {
     return User.findOneAndUpdate(
@@ -352,6 +382,8 @@ module.exports = {
     requestAgentWithdrawal,
     resolveAgentWithdrawal,
     adjustAgentBalance,
+    moveAgentToGameWallet,
+    AGENT_MIN_TO_GAME,
     becomeAgent,
     revokeAgent,
     getAgentStats,

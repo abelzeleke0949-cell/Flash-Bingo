@@ -14,6 +14,11 @@ const bot = require('../bot/index');
 const walletService = require('../services/walletService');
 const promotionService = require('../services/promotionService');
 const broadcastService = require('../services/broadcastService');
+const giftBonusService = require('../services/giftBonusService');
+const rewardsService = require('../services/rewardsService');
+const depositLinks = require('../services/depositLinks');
+const wheelService = require('../services/wheelService');
+const DepositLink = require('../models/DepositLink');
 const Promotion = require('../models/Promotion');
 const agentService = require('../services/agentService');
 const { notifyAgent } = require('../bot/agentBot');
@@ -527,7 +532,55 @@ router.post('/transactions/:id/claim', async (req, res) => {
             console.warn(`Could not notify user ${user.telegramId} of manual claim:`, botErr.message);
         }
 
-        res.json({ success: true, transaction: txn, user: bonusInfo.user || result.user, bonus: bonusInfo.bonus });
+        // Remember this sender: their later deposits go to this player by
+        // themselves (services/depositLinks.js)
+        const link = await depositLinks.rememberLink(txn.rawSms, user.telegramId).catch(err => {
+            console.error(`[DepositLink] Could not remember the sender of ${txn.txnId}:`, err.message);
+            return null;
+        });
+
+        res.json({
+            success: true,
+            transaction: txn,
+            user: bonusInfo.user || result.user,
+            bonus: bonusInfo.bonus,
+            linked: link ? { provider: link.provider, last4: link.last4, senderName: link.senderName } : null
+        });
+    } catch (err) {
+        res.status(500).json({ error: err.message });
+    }
+});
+
+// Remembered deposit senders (made by claiming a deposit by hand)
+router.get('/deposit-links', async (req, res) => {
+    try {
+        const links = await DepositLink.find().sort({ createdAt: -1 }).limit(500).lean();
+        const users = await User.find({ telegramId: { $in: [...new Set(links.map(l => l.telegramId))] } })
+            .select('telegramId username phoneNumber').lean();
+        const byId = new Map(users.map(u => [u.telegramId, u]));
+        res.json({
+            links: links.map(l => ({
+                id: String(l._id),
+                provider: l.provider,
+                last4: l.last4,
+                senderName: l.senderName,
+                telegramId: l.telegramId,
+                player: byId.get(l.telegramId)?.username || byId.get(l.telegramId)?.phoneNumber || null,
+                uses: l.uses || 0,
+                createdAt: l.createdAt,
+                lastUsedAt: l.lastUsedAt || null
+            }))
+        });
+    } catch (err) {
+        res.status(500).json({ error: err.message });
+    }
+});
+
+router.delete('/deposit-links/:id', async (req, res) => {
+    try {
+        const removed = await DepositLink.findByIdAndDelete(req.params.id);
+        if (!removed) return res.status(404).json({ error: 'Link not found' });
+        res.json({ success: true });
     } catch (err) {
         res.status(500).json({ error: err.message });
     }
@@ -929,6 +982,143 @@ router.post('/broadcast', async (req, res) => {
     } catch (err) {
         // The response has usually gone out already; only answer if it hasn't
         console.error('[Broadcast] error:', err.message);
+        if (!res.headersSent) res.status(500).json({ error: err.message });
+    }
+});
+
+// ============================================
+// GIFT BONUS (Players & Wallets)
+// ============================================
+// One click gives every real depositor the same bonus; it's taken back after
+// an hour from anyone who didn't play a round (services/giftBonusService.js).
+
+router.get('/gift-bonus', async (req, res) => {
+    try {
+        const [depositors, batches] = await Promise.all([
+            giftBonusService.countDepositors(),
+            giftBonusService.recentGiftBatches(10)
+        ]);
+        res.json({
+            depositors,
+            batches,
+            minAmount: giftBonusService.MIN_AMOUNT,
+            maxAmount: giftBonusService.MAX_AMOUNT,
+            maxMessageLength: giftBonusService.MAX_MESSAGE_LENGTH
+        });
+    } catch (err) {
+        res.status(500).json({ error: err.message });
+    }
+});
+
+router.post('/gift-bonus', async (req, res) => {
+    try {
+        const result = await giftBonusService.giveGiftToDepositors(req.body?.amount, req.body?.message);
+        if (result.error) return res.status(400).json({ error: result.error });
+
+        const { batch, credited } = result;
+        // Players who blocked the bot still get the bonus, but can't be messaged
+        const reachable = credited.filter(u => !u.botBlocked);
+        const minutes = Math.ceil(reachable.length * broadcastService.SEND_INTERVAL_MS / 60000);
+        res.json({
+            success: true,
+            credited: credited.length,
+            messaging: reachable.length,
+            message: `${batch.amount} birr given to ${credited.length} real depositors. Messages are going out to ${reachable.length} of them (about ${minutes} min).`
+        });
+
+        // Same WebApp button as the broadcast
+        const webAppUrl = process.env.FRONTEND_URL && process.env.FRONTEND_URL.startsWith('https://')
+            ? process.env.FRONTEND_URL
+            : 'https://lightb.tech';
+        const playKeyboard = Markup.inlineKeyboard([
+            Markup.button.webApp('🎮 Light Bingo ይጫወቱ', webAppUrl)
+        ]);
+        const stats = await broadcastService.sendBroadcast(
+            bot.telegram,
+            reachable,
+            (user) => giftBonusService.giftMessage(user, batch.amount, batch.message),
+            playKeyboard
+        );
+        console.log(`🎁 Gift messages: ${stats.sent} sent, ${stats.blocked} unreachable, ${stats.failed} failed`);
+    } catch (err) {
+        console.error('[GiftBonus] error:', err.message);
+        if (!res.headersSent) res.status(500).json({ error: err.message });
+    }
+});
+
+// ============================================
+// REWARDS: daily streak + weekly cashback (services/rewardsService.js)
+// ============================================
+
+router.get('/rewards', async (req, res) => {
+    try {
+        res.json(await rewardsService.dashboardData());
+    } catch (err) {
+        res.status(500).json({ error: err.message });
+    }
+});
+
+router.put('/rewards/streak', async (req, res) => {
+    try {
+        const result = await rewardsService.saveStreakSettings(req.body || {});
+        if (result.error) return res.status(400).json({ error: result.error });
+        res.json(await rewardsService.dashboardData());
+    } catch (err) {
+        res.status(500).json({ error: err.message });
+    }
+});
+
+router.put('/rewards/cashback', async (req, res) => {
+    try {
+        const result = await rewardsService.saveCashbackSettings(req.body || {});
+        if (result.error) return res.status(400).json({ error: result.error });
+        res.json(await rewardsService.dashboardData());
+    } catch (err) {
+        res.status(500).json({ error: err.message });
+    }
+});
+
+// Spin the wheel (services/wheelService.js)
+router.get('/wheel', async (req, res) => {
+    try {
+        res.json(await wheelService.wheelStats(await giftBonusService.countDepositors()));
+    } catch (err) {
+        res.status(500).json({ error: err.message });
+    }
+});
+
+router.put('/wheel', async (req, res) => {
+    try {
+        const result = await wheelService.saveWheelSettings(req.body || {});
+        if (result.error) return res.status(400).json({ error: result.error });
+
+        let messaging = 0;
+        let recipients = [];
+        if (result.opened) {
+            // Tell real depositors it's open (players who blocked the bot can't be messaged)
+            recipients = await User.find(
+                { totalDeposited: { $gt: 0 }, isBot: { $ne: true }, botBlocked: { $ne: true }, telegramId: { $exists: true, $ne: null, $not: /^bot_/ } },
+                'telegramId username phoneNumber'
+            ).lean();
+            messaging = recipients.length;
+        }
+        const stats = await wheelService.wheelStats(await giftBonusService.countDepositors());
+        res.json({ ...stats, opened: result.opened, messaging });
+
+        if (result.opened && recipients.length) {
+            const webAppUrl = process.env.FRONTEND_URL && process.env.FRONTEND_URL.startsWith('https://')
+                ? process.env.FRONTEND_URL
+                : 'https://lightb.tech';
+            const playKeyboard = Markup.inlineKeyboard([Markup.button.webApp('🎡 አሁኑኑ ያሽከርክሩ', webAppUrl)]);
+            const text = wheelService.openMessage(result.wheel);
+            const sent = await broadcastService.sendBroadcast(bot.telegram, recipients, (user) => {
+                const name = user.username || user.phoneNumber || `Player-${String(user.telegramId).slice(-4)}`;
+                return `👋 ሰላም ${name}፣\n\n${text}`;
+            }, playKeyboard);
+            console.log(`🎡 Wheel opened — messages: ${sent.sent} sent, ${sent.blocked} unreachable, ${sent.failed} failed`);
+        }
+    } catch (err) {
+        console.error('[Wheel] Save failed:', err.message);
         if (!res.headersSent) res.status(500).json({ error: err.message });
     }
 });

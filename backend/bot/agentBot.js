@@ -15,13 +15,15 @@ const agentBot = token ? new Telegraf(token) : null;
 
 // A withdrawal conversation is dropped if the agent goes quiet this long
 const WITHDRAW_TIMEOUT_MS = 5 * 60 * 1000;
-// telegramId -> { step: 'amount' | 'account', amount?: number, expiresAt: number }
+// telegramId -> { step: 'amount' | 'account' | 'game', amount?: number, expiresAt: number }
+// ('game' = typing how much to move into the game wallet)
 const withdrawState = new Map();
 
 const MENU = {
     stats: '📊 የእኔ ሁኔታ (My Stats)',
     link: '🔗 የእኔ ሊንክ (My Link)',
-    withdraw: '💸 ገንዘብ አውጣ (Withdraw)'
+    withdraw: '💸 ገንዘብ አውጣ (Withdraw)',
+    toGame: '🎮 ወደ መጫወቻ ሂሳብ (To Game Wallet)'
 };
 const MENU_LABELS = Object.values(MENU);
 
@@ -77,11 +79,12 @@ if (agentBot) {
         { command: 'stats', description: '📊 የእኔ ሁኔታ / My stats' },
         { command: 'link', description: '🔗 የእኔ ሊንክ / My link' },
         { command: 'withdraw', description: '💸 ገንዘብ አውጣ / Withdraw' },
+        { command: 'togame', description: '🎮 ወደ መጫወቻ ሂሳብ / To game wallet' },
         { command: 'cancel', description: '↩️ ሰርዝ / Cancel' }
     ]).catch(err => console.warn('[AgentBot] Failed to set commands:', err.message));
 
     const sendAgentMenu = (ctx, text = '💼 የኤጀንት ማውጫ (Agent Menu):') =>
-        ctx.reply(text, Markup.keyboard([[MENU.stats, MENU.link], [MENU.withdraw]]).resize());
+        ctx.reply(text, Markup.keyboard([[MENU.stats, MENU.link], [MENU.withdraw, MENU.toGame]]).resize());
 
     // Returns the agent's User doc, or replies and returns null
     const requireAgent = async (ctx) => {
@@ -167,6 +170,56 @@ if (agentBot) {
     agentBot.command('withdraw', handleWithdraw);
     agentBot.hears(MENU.withdraw, handleWithdraw);
 
+    // Agent wallet -> game wallet (real, withdrawable money to play with)
+    const moveToGame = async (ctx, telegramId, amount) => {
+        const result = await agentService.moveAgentToGameWallet(telegramId, amount);
+        if (!result.success) {
+            const msg = {
+                INSUFFICIENT: '❌ በቂ የኤጀንት ሂሳብ የለዎትም። (Not enough agent balance.)',
+                NOT_AGENT: '❌ እርስዎ ኤጀንት አይደሉም። (You are not an agent.)',
+                BELOW_MINIMUM: `❌ ቢያንስ ${agentService.AGENT_MIN_TO_GAME} ብር ማስተላለፍ ይችላሉ። (Minimum is ${agentService.AGENT_MIN_TO_GAME} birr.)`
+            }[result.error] || '❌ ማስተላለፉ አልተሳካም። ምንም አልተቀነሰም። እባክዎ እንደገና ይሞክሩ። (Transfer failed, nothing was moved. Please try again.)';
+            return sendAgentMenu(ctx, msg);
+        }
+        return sendAgentMenu(ctx,
+            `✅ ${result.amount} ብር ወደ መጫወቻ ሂሳብዎ ተላልፏል! (${result.amount} birr moved to your game wallet!)\n\n` +
+            `🎮 የመጫወቻ ሂሳብ (Game wallet): ${result.balance} ብር\n` +
+            `👛 ቀሪ የኤጀንት ሂሳብ (Agent balance left): ${result.agentBalance} ብር\n\n` +
+            `መጫወት ወይም እንደተለመደው ማውጣት ይችላሉ። (You can play with it, or withdraw it as usual.) 🍀`
+        );
+    };
+
+    const handleToGame = async (ctx) => {
+        const user = await requireAgent(ctx);
+        if (!user) return;
+        const balance = round2(user.agentBalance || 0);
+        if (balance < agentService.AGENT_MIN_TO_GAME) {
+            return ctx.reply(`❌ የኤጀንት ሂሳብዎ ${balance} ብር ነው — የሚተላለፍ ገንዘብ የለም። (Your agent balance is ${balance} birr — nothing to move.)`);
+        }
+        withdrawState.set(user.telegramId, { step: 'game', expiresAt: Date.now() + WITHDRAW_TIMEOUT_MS });
+        await ctx.reply(
+            `🎮 ወደ መጫወቻ ሂሳብዎ ስንት ብር ማስተላለፍ ይፈልጋሉ? (How much do you want to move to your game wallet?)\n\n` +
+            `👛 የኤጀንት ሂሳብ (Agent balance): ${balance} ብር\n\n` +
+            `መጠኑን ይፃፉ፣ ወይም ሁሉንም ለማስተላለፍ ከታች ይጫኑ። ለመሰረዝ /cancel ይበሉ። (Type the amount, or tap below to move it all. /cancel to stop.)`,
+            Markup.inlineKeyboard([Markup.button.callback(`➡️ ሁሉንም አስተላልፍ (Move all ${balance} ብር)`, 'agent_to_game_all')])
+        );
+    };
+    agentBot.command('togame', handleToGame);
+    agentBot.hears(MENU.toGame, handleToGame);
+
+    agentBot.action('agent_to_game_all', async (ctx) => {
+        await ctx.answerCbQuery().catch(() => {});
+        const telegramId = ctx.from.id.toString();
+        withdrawState.delete(telegramId);
+        const user = await User.findOne({ telegramId, isAgent: true }).select('agentBalance').lean();
+        const balance = round2(user?.agentBalance || 0);
+        if (!user || balance < agentService.AGENT_MIN_TO_GAME) {
+            return sendAgentMenu(ctx, `❌ የሚተላለፍ የኤጀንት ገንዘብ የለም። (No agent money to move.) 👛 ${balance} ብር`);
+        }
+        await ctx.editMessageReplyMarkup(undefined).catch(() => {}); // the button can't be pressed twice
+        await moveToGame(ctx, telegramId, balance);
+    });
+
     agentBot.command('cancel', async (ctx) => {
         withdrawState.delete(ctx.from.id.toString());
         await sendAgentMenu(ctx, '↩️ ተሰርዟል። (Cancelled.)');
@@ -185,6 +238,15 @@ if (agentBot) {
         if (Date.now() > state.expiresAt) {
             withdrawState.delete(telegramId);
             return ctx.reply('⌛ ጊዜው አልፏል። እባክዎ እንደገና ይጀምሩ። (Timed out. Please start again.)');
+        }
+
+        if (state.step === 'game') {
+            const amount = Number(text.replace(/,/g, ''));
+            if (!Number.isFinite(amount) || amount <= 0) {
+                return ctx.reply('❌ እባክዎ ትክክለኛ የብር መጠን ያስገቡ። (Please enter a valid amount.)');
+            }
+            withdrawState.delete(telegramId);
+            return moveToGame(ctx, telegramId, amount);
         }
 
         if (state.step === 'amount') {

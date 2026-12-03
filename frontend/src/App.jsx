@@ -7,6 +7,7 @@ import HelpChat from './components/HelpChat';
 import WinnerCard from './components/WinnerCard';
 import PromoBanner from './components/PromoBanner';
 import { getAuthHeaders } from './utils/auth';
+import SpinWheel from './components/SpinWheel';
 
 // Format a birr amount to at most 2 decimal places, trimming trailing zeros.
 // 33.333... → "33.33"   100 → "100"   49.5 → "49.5"
@@ -600,6 +601,10 @@ function App() {
       {/* Promotion only on the stake selection screen, never over card selection or play */}
       {view === 'roomSelection' && <PromoBanner promotion={promotion} />}
 
+      {/* Spin the wheel, while the admin has it on (real depositors, once per switch-on) */}
+      {view === 'roomSelection' && (
+        <SpinWheel onBalance={(balance) => setUser(prev => prev ? { ...prev, balance } : prev)} />
+      )}
       {view === 'roomSelection' && (
         <RoomSelection onSelectRoom={handleSelectRoom} roomStatuses={roomStatuses} />
       )}
