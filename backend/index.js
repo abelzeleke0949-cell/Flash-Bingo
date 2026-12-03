@@ -29,6 +29,7 @@ const { startGiftExpiryChecks } = require('./services/giftBonusService');
 const rewardsService = require('./services/rewardsService');
 const depositLinks = require('./services/depositLinks');
 const wheelService = require('./services/wheelService');
+const ludoManager = require('./ludo/ludoManager');
 const User = require('./models/User');
 const Game = require('./models/Game');
 const Transaction = require('./models/Transaction');
@@ -133,6 +134,10 @@ mongoose.connect(process.env.MONGO_URI)
         startGiftExpiryChecks();
         // Weekly cashback, paid by itself at the weekday + hour set in the dashboard
         rewardsService.startRewardSchedulers();
+        // Ludo tables left open by a restart are cancelled and refunded
+        ludoManager.refundUnfinishedTables().catch(err =>
+            console.error('[Ludo] Refunding unfinished tables failed:', err.message)
+        );
     })
     .catch(err => {
         console.error('❌ MongoDB connection error:', err.message);
@@ -221,6 +226,9 @@ require('./services/botManager').initBotManager(io, engines);
 // Daily streak and weekly cashback: listen to every room's round starts and
 // win payouts (services/rewardsService.js)
 rewardsService.attachToEngines(engines);
+
+// Ludo tables push their state to the players' sockets
+ludoManager.init(io);
 
 // Exposed so the admin bot-player-deletion routes can pull a bot's card
 // out of whatever round it's currently in via engine.removeBotCard().
@@ -332,6 +340,14 @@ io.on('connection', (socket) => {
         }
     }
     
+    // Ludo: a player's socket follows the table they play at
+    socket.on('ludo:watch', (tableId) => {
+        const telegramId = socket.user?.telegramId;
+        if (!telegramId || !ludoManager.canWatch(telegramId, tableId)) return;
+        for (const room of socket.rooms) if (room.startsWith('ludo-')) socket.leave(room);
+        socket.join(`ludo-${tableId}`);
+    });
+
     socket.on('joinRoom', async (stake) => {
         // Leave any existing rooms
         for (const s of STAKES) {
@@ -459,6 +475,41 @@ app.post('/api/user', requireTelegramAuth, async (req, res) => {
 
 // The running deposit-bonus promotion for the mini app's header banner, or
 // null. Public: it's the same for every player.
+// ============================================
+// LUDO (ludo/ludoManager.js, ludo/rules.js)
+// ============================================
+// Whether Ludo is open, the stake options, and the player's own table (if any)
+app.get('/api/ludo', requireTelegramAuth, async (req, res) => {
+    try {
+        const settings = await ludoManager.getSettings();
+        res.json({
+            enabled: settings.enabled,
+            stakes: settings.stakes,
+            commissionPercent: settings.commissionPercent,
+            sizes: [2, 4],
+            current: ludoManager.current(req.user.telegramId)
+        });
+    } catch (err) {
+        res.json({ enabled: false });
+    }
+});
+
+const ludoAction = (fn) => async (req, res) => {
+    try {
+        const result = await fn(req);
+        if (result?.error) return res.status(400).json(result);
+        res.json(result);
+    } catch (err) {
+        console.error('[Ludo] Action failed:', err.message);
+        res.status(500).json({ error: 'FAILED' });
+    }
+};
+app.post('/api/ludo/join', requireTelegramAuth, financialLimiter,
+    ludoAction(req => ludoManager.join(req.user.telegramId, req.body?.stake, req.body?.size)));
+app.post('/api/ludo/roll', requireTelegramAuth, gameLimiter, ludoAction(req => ludoManager.roll(req.user.telegramId)));
+app.post('/api/ludo/move', requireTelegramAuth, gameLimiter, ludoAction(req => ludoManager.move(req.user.telegramId, req.body?.token)));
+app.post('/api/ludo/leave', requireTelegramAuth, financialLimiter, ludoAction(req => ludoManager.leave(req.user.telegramId)));
+
 // Spin the wheel (services/wheelService.js): whether it's open for this
 // player, and their one spin per switch-on
 app.get('/api/wheel', requireTelegramAuth, async (req, res) => {

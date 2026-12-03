@@ -131,10 +131,45 @@ export function WheelModal({ prizes, onClose, onBalance }) {
   );
 }
 
+// Opened from the bot's "🎡 አሁኑኑ ያሽከርክሩ" button (?open=wheel): show the
+// wheel straight away. Read once and removed from the address, so a reload
+// or coming back to the room list doesn't open it again.
+function takeOpenWheelRequest() {
+  try {
+    const url = new URL(window.location.href);
+    if (url.searchParams.get('open') !== 'wheel') return false;
+    url.searchParams.delete('open');
+    window.history.replaceState(window.history.state, '', url.toString());
+    return true;
+  } catch {
+    return false;
+  }
+}
+const openWheelOnLoad = takeOpenWheelRequest();
+let openWheelHandled = false;
+
 // Banner + modal. `onBalance(newBalance)` updates the header balance.
 export default function SpinWheel({ onBalance }) {
   const [wheel, setWheel] = useState(null);
   const [open, setOpen] = useState(false);
+  const [notice, setNotice] = useState('');
+
+  // Came from the bot's wheel button: open the wheel as soon as we know the
+  // player can spin, or say why not
+  useEffect(() => {
+    if (!openWheelOnLoad || openWheelHandled || !wheel) return;
+    openWheelHandled = true;
+    if (wheel.enabled && wheel.eligible && !wheel.spun && Array.isArray(wheel.prizes)) setOpen(true);
+    else if (wheel.enabled && wheel.spun) setNotice('በዚህ ዙር አስቀድመው አሽከርክረዋል። 🍀');
+    else if (wheel.enabled && !wheel.eligible) setNotice('መንኮራኩሩ ገንዘብ ላስገቡ ተጫዋቾች ብቻ ነው።');
+    else setNotice('የዕድል መንኮራኩሩ ተዘግቷል።');
+  }, [wheel]);
+
+  useEffect(() => {
+    if (!notice) return undefined;
+    const t = setTimeout(() => setNotice(''), 6000);
+    return () => clearTimeout(t);
+  }, [notice]);
 
   const load = () => {
     fetch('/api/wheel', { headers: getAuthHeaders() })
@@ -151,6 +186,7 @@ export default function SpinWheel({ onBalance }) {
     return () => clearInterval(timer);
   }, []);
 
+  if (notice) return <div className="wheel-notice" role="status">🎡 {notice}</div>;
   if (!wheel?.enabled || !wheel.eligible || !Array.isArray(wheel.prizes)) return null;
   // Already spun: the banner goes once the modal is closed
   if (wheel.spun && !open) return null;

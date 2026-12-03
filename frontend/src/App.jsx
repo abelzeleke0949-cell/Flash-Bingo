@@ -8,6 +8,7 @@ import WinnerCard from './components/WinnerCard';
 import PromoBanner from './components/PromoBanner';
 import { getAuthHeaders } from './utils/auth';
 import SpinWheel from './components/SpinWheel';
+import Ludo, { LudoEntry } from './components/Ludo';
 
 // Format a birr amount to at most 2 decimal places, trimming trailing zeros.
 // 33.333... → "33.33"   100 → "100"   49.5 → "49.5"
@@ -605,6 +606,17 @@ function App() {
       {view === 'roomSelection' && (
         <SpinWheel onBalance={(balance) => setUser(prev => prev ? { ...prev, balance } : prev)} />
       )}
+
+      {/* Ludo: a separate game with its own tables (components/Ludo.jsx) */}
+      {view === 'roomSelection' && <LudoEntry onOpen={() => setView('ludo')} />}
+      {view === 'ludo' && (
+        <Ludo
+          socket={socket}
+          onExit={() => setView('roomSelection')}
+          onBalance={(balance) => setUser(prev => prev ? { ...prev, balance } : prev)}
+        />
+      )}
+
       {view === 'roomSelection' && (
         <RoomSelection onSelectRoom={handleSelectRoom} roomStatuses={roomStatuses} />
       )}

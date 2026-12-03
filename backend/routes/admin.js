@@ -18,6 +18,7 @@ const giftBonusService = require('../services/giftBonusService');
 const rewardsService = require('../services/rewardsService');
 const depositLinks = require('../services/depositLinks');
 const wheelService = require('../services/wheelService');
+const ludoManager = require('../ludo/ludoManager');
 const DepositLink = require('../models/DepositLink');
 const Promotion = require('../models/Promotion');
 const agentService = require('../services/agentService');
@@ -1078,6 +1079,25 @@ router.put('/rewards/cashback', async (req, res) => {
     }
 });
 
+// Ludo (ludo/ludoManager.js): settings, live tables, earnings
+router.get('/ludo', async (req, res) => {
+    try {
+        res.json(await ludoManager.adminData());
+    } catch (err) {
+        res.status(500).json({ error: err.message });
+    }
+});
+
+router.put('/ludo', async (req, res) => {
+    try {
+        const result = await ludoManager.saveSettings(req.body || {});
+        if (result.error) return res.status(400).json({ error: result.error });
+        res.json(await ludoManager.adminData());
+    } catch (err) {
+        res.status(500).json({ error: err.message });
+    }
+});
+
 // Spin the wheel (services/wheelService.js)
 router.get('/wheel', async (req, res) => {
     try {
@@ -1109,7 +1129,11 @@ router.put('/wheel', async (req, res) => {
             const webAppUrl = process.env.FRONTEND_URL && process.env.FRONTEND_URL.startsWith('https://')
                 ? process.env.FRONTEND_URL
                 : 'https://lightb.tech';
-            const playKeyboard = Markup.inlineKeyboard([Markup.button.webApp('🎡 አሁኑኑ ያሽከርክሩ', webAppUrl)]);
+            // ?open=wheel makes the mini app open the wheel right away
+            // (components/SpinWheel.jsx), instead of just the stake list
+            const wheelUrl = new URL(webAppUrl);
+            wheelUrl.searchParams.set('open', 'wheel');
+            const playKeyboard = Markup.inlineKeyboard([Markup.button.webApp('🎡 አሁኑኑ ያሽከርክሩ', wheelUrl.toString())]);
             const text = wheelService.openMessage(result.wheel);
             const sent = await broadcastService.sendBroadcast(bot.telegram, recipients, (user) => {
                 const name = user.username || user.phoneNumber || `Player-${String(user.telegramId).slice(-4)}`;

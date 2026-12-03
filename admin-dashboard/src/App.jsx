@@ -80,6 +80,11 @@ export default function App() {
   const [streakDraft, setStreakDraft] = useState(null);
   const [cashbackDraft, setCashbackDraft] = useState(null);
   const [rewardsStatus, setRewardsStatus] = useState('');
+  // Ludo tab: settings form, live tables, earnings
+  const [ludoData, setLudoData] = useState(null);
+  const [ludoDraft, setLudoDraft] = useState(null);
+  const [ludoStatus, setLudoStatus] = useState('');
+
   // Spin the wheel (also on the Rewards tab)
   const [wheelData, setWheelData] = useState(null);
   const [wheelDraft, setWheelDraft] = useState(null);
@@ -416,6 +421,8 @@ export default function App() {
       } else if (tab === 'agents') {
         const data = await apiFetch('/agents');
         setAgents(data.agents || []);
+      } else if (tab === 'ludo') {
+        applyLudoData(await apiFetch('/ludo'));
       } else if (tab === 'rewards') {
         const [rewards, wheel] = await Promise.all([apiFetch('/rewards'), apiFetch('/wheel')]);
         applyRewardsData(rewards);
@@ -758,6 +765,33 @@ export default function App() {
     }
   };
 
+  const applyLudoData = (data) => {
+    setLudoData(data);
+    setLudoDraft({
+      enabled: data.settings.enabled,
+      stakes: data.settings.stakes.join(', '),
+      commissionPercent: String(data.settings.commissionPercent)
+    });
+  };
+
+  const handleSaveLudo = async (e) => {
+    e.preventDefault();
+    const stakes = ludoDraft.stakes.split(/[,\s]+/).filter(Boolean).map(Number);
+    if (ludoDraft.enabled && !ludoData.settings.enabled &&
+      !window.confirm('Open Ludo to players now? Real-money tables become available in the mini app.')) return;
+    try {
+      setLudoStatus('⏳ Saving...');
+      const data = await apiFetch('/ludo', {
+        method: 'PUT',
+        body: JSON.stringify({ enabled: ludoDraft.enabled, stakes, commissionPercent: Number(ludoDraft.commissionPercent) })
+      });
+      applyLudoData(data);
+      setLudoStatus('✅ Ludo settings saved.');
+    } catch (err) {
+      setLudoStatus(`❌ ${err.message}`);
+    }
+  };
+
   const applyWheelData = (data) => {
     setWheelData(data);
     const s = data.settings;
@@ -1021,6 +1055,9 @@ export default function App() {
           <div className={`nav-item ${activeTab === 'rewards' ? 'active' : ''}`} onClick={() => handleNavClick('rewards')}>
             <span className="nav-icon">🔥</span> Rewards
           </div>
+          <div className={`nav-item ${activeTab === 'ludo' ? 'active' : ''}`} onClick={() => handleNavClick('ludo')}>
+            <span className="nav-icon">🎲</span> Ludo
+          </div>
         </nav>
 
         <div className="sidebar-footer">
@@ -1050,6 +1087,7 @@ export default function App() {
               {activeTab === 'broadcast' && 'Community Telegram Broadcaster'}
               {activeTab === 'promotion' && 'Deposit Bonus Promotion & Banner'}
               {activeTab === 'rewards' && 'Spin the Wheel, Daily Streak & Weekly Cashback'}
+              {activeTab === 'ludo' && 'Ludo Tables & Earnings'}
             </h1>
             <span style={{ color: socketConnected ? 'var(--emerald)' : 'var(--text-secondary)', fontSize: '0.9rem' }}>
               <span className="pulse-indicator" style={{ background: socketConnected ? 'var(--emerald)' : 'var(--text-muted)' }}></span> 
@@ -2102,6 +2140,109 @@ export default function App() {
                   ))}
                   {agents.length === 0 && (
                     <tr><td colSpan="6" style={{ textAlign: 'center', padding: '32px', color: 'var(--text-muted)' }}>No agents yet. Players join through the agent bot.</td></tr>
+                  )}
+                </tbody>
+              </table>
+            </div>
+          </div>
+        )}
+
+        {/* LUDO */}
+        {activeTab === 'ludo' && ludoData && ludoDraft && (
+          <div style={{ display: 'flex', flexDirection: 'column', gap: '24px', maxWidth: '900px' }}>
+            <div className="kpi-grid">
+              <div className="glass-card kpi-card">
+                <div className="kpi-label">Commission today</div>
+                <div className="kpi-value" style={{ color: 'var(--emerald)' }}>{ludoData.today.commission} ETB</div>
+                <div style={{ color: 'var(--text-muted)', fontSize: '0.85rem' }}>{ludoData.today.games} games</div>
+              </div>
+              <div className="glass-card kpi-card">
+                <div className="kpi-label">Commission all time</div>
+                <div className="kpi-value">{ludoData.total.commission} ETB</div>
+                <div style={{ color: 'var(--text-muted)', fontSize: '0.85rem' }}>{ludoData.total.games} games</div>
+              </div>
+              <div className="glass-card kpi-card">
+                <div className="kpi-label">Tables now</div>
+                <div className="kpi-value">{ludoData.live.filter(t => t.status === 'playing').length} playing</div>
+                <div style={{ color: 'var(--text-muted)', fontSize: '0.85rem' }}>{ludoData.live.filter(t => t.status === 'waiting').length} waiting for players</div>
+              </div>
+            </div>
+
+            <div className="glass-panel" style={{ padding: '28px' }}>
+              <h2 style={{ marginBottom: '8px' }}>
+                🎲 Ludo{' '}
+                <span style={{ fontSize: '0.9rem', color: ludoData.settings.enabled ? 'var(--emerald)' : 'var(--text-secondary)' }}>
+                  {ludoData.settings.enabled ? '● Open to players' : '○ Closed'}
+                </span>
+              </h2>
+              <p style={{ color: 'var(--text-secondary)', marginBottom: '18px', fontSize: '0.9rem' }}>
+                Quick Ludo with 2- or 4-player tables: the first player with 2 tokens home wins the pot minus your commission.
+                Players pick one of the stakes below and are matched with others who picked the same stake and table size.
+                A table that doesn't fill in 3 minutes is cancelled and refunded. Leaving a started game, or missing 3 turns in
+                a row, loses the stake. Closing Ludo stops new tables; games already running finish normally.
+              </p>
+              <form onSubmit={handleSaveLudo} style={{ display: 'flex', flexDirection: 'column', gap: '14px' }}>
+                <label style={{ display: 'flex', alignItems: 'center', gap: '10px', fontWeight: 600 }}>
+                  <input type="checkbox" checked={ludoDraft.enabled}
+                    onChange={(e) => setLudoDraft({ ...ludoDraft, enabled: e.target.checked })} />
+                  Ludo open to players
+                </label>
+                <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(220px, 1fr))', gap: '12px' }}>
+                  <label style={{ display: 'flex', flexDirection: 'column', gap: '4px', fontSize: '0.85rem' }}>
+                    Stakes (birr, comma separated)
+                    <input className="input-field" value={ludoDraft.stakes}
+                      onChange={(e) => setLudoDraft({ ...ludoDraft, stakes: e.target.value })} />
+                  </label>
+                  <label style={{ display: 'flex', flexDirection: 'column', gap: '4px', fontSize: '0.85rem' }}>
+                    Commission (% of the pot)
+                    <input type="number" className="input-field" min="0" max="50" step="1" value={ludoDraft.commissionPercent}
+                      onChange={(e) => setLudoDraft({ ...ludoDraft, commissionPercent: e.target.value })} />
+                  </label>
+                </div>
+                <div><button type="submit" className="btn-primary">💾 Save Ludo</button></div>
+                {ludoStatus && <div style={{ fontSize: '0.9rem' }}>{ludoStatus}</div>}
+              </form>
+            </div>
+
+            {ludoData.live.length > 0 && (
+              <div className="glass-panel table-container">
+                <h3 style={{ padding: '16px 16px 0' }}>Tables now</h3>
+                <table className="data-table">
+                  <thead><tr><th>Stake</th><th>Size</th><th>Status</th><th>Players</th><th>Moves</th></tr></thead>
+                  <tbody>
+                    {ludoData.live.map(t => (
+                      <tr key={t.id}>
+                        <td>{t.stake} ETB</td>
+                        <td>{t.size} players</td>
+                        <td>{t.status === 'playing' ? '🟢 Playing' : '🟡 Waiting'}</td>
+                        <td>{t.players.join(', ')}</td>
+                        <td>{t.moves}</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            )}
+
+            <div className="glass-panel table-container">
+              <h3 style={{ padding: '16px 16px 0' }}>Recent games</h3>
+              <table className="data-table">
+                <thead><tr><th>Finished</th><th>Stake</th><th>Size</th><th>Pot</th><th>Commission</th><th>Winner</th><th>Prize</th><th>How</th></tr></thead>
+                <tbody>
+                  {ludoData.recent.map(g => (
+                    <tr key={g.id}>
+                      <td>{g.finishedAt ? new Date(g.finishedAt).toLocaleString() : '—'}</td>
+                      <td>{g.stake} ETB</td>
+                      <td>{g.size}</td>
+                      <td>{g.pot} ETB</td>
+                      <td style={{ color: 'var(--emerald)' }}>{g.commission} ETB</td>
+                      <td>{g.winner}</td>
+                      <td>{g.prize} ETB</td>
+                      <td>{g.endReason === 'tokens' ? '2 tokens home' : g.endReason === 'last-player' ? 'Others left' : g.endReason}</td>
+                    </tr>
+                  ))}
+                  {ludoData.recent.length === 0 && (
+                    <tr><td colSpan="8" style={{ textAlign: 'center', padding: '20px', color: 'var(--text-muted)' }}>No Ludo games yet.</td></tr>
                   )}
                 </tbody>
               </table>
