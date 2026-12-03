@@ -49,6 +49,16 @@ function Die({ value, rolling, color, canRoll, onRoll }) {
   return <span className="ludo-die-btn" aria-label={value ? `ዳይስ ${value}` : 'ዳይስ'}>{face}</span>;
 }
 
+// Clockwise turn (degrees) that puts `seat`'s base at the bottom-left of the
+// screen. Bases on the unturned board: red top-left, green top-right,
+// yellow bottom-right, blue bottom-left. Each player sees their own corner
+// nearest them and the opponents across the board; the game itself is the
+// same for everyone.
+const BOARD_TURN = [270, 180, 90, 0];
+function boardTurn(seat) {
+  return BOARD_TURN[seat] ?? 0;
+}
+
 function Board({ table, mySeat, canMove, onToken }) {
   const legal = new Set(table.phase === 'move' && table.turnSeat === mySeat ? table.legal : []);
   // Tokens sharing a square are spread a little so all stay visible
@@ -67,6 +77,8 @@ function Board({ table, mySeat, canMove, onToken }) {
   }
   return (
     <svg className="ludo-board" viewBox="0 0 15 15">
+      {/* Turned so the player's own base is at the bottom-left, nearest them */}
+      <g transform={`rotate(${boardTurn(mySeat)} 7.5 7.5)`}>
       <rect x="0" y="0" width="15" height="15" className="ludo-board-bg" />
       {BASE_ORIGIN.map(([r, c], seat) => (
         <g key={`base${seat}`}>
@@ -109,6 +121,7 @@ function Board({ table, mySeat, canMove, onToken }) {
           </g>
         );
       })}
+      </g>
     </svg>
   );
 }
