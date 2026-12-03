@@ -4,7 +4,7 @@
  *
  * Board: a 52-square track shared by everyone. Seat s (0 red, 1 green,
  * 2 yellow, 3 blue) enters the track at START[s] = 13 * s. 2-player tables
- * use seats 0 and 2 (opposite corners).
+ * use seats 1 and 3 (green and blue, opposite corners).
  *
  * A token's position is its own progress:
  *   -1      in base
@@ -30,8 +30,10 @@ const START = [0, 13, 26, 39];
 const SAFE = new Set([0, 13, 26, 39, 8, 21, 34, 47]);
 const COLORS = ['red', 'green', 'yellow', 'blue'];
 
+// 2-player tables play green and blue (opposite corners, so neither player
+// starts nearer the other); 4-player tables use every colour
 function seatsFor(size) {
-    return size === 2 ? [0, 2] : [0, 1, 2, 3];
+    return size === 2 ? [1, 3] : [0, 1, 2, 3];
 }
 
 // The square on the shared track, or null when not on it

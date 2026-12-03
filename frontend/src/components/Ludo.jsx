@@ -260,7 +260,7 @@ export default function Ludo({ socket, onExit, onBalance }) {
         </div>
         {!info.enabled ? <p className="ludo-note">ሉዶ አሁን ዝግ ነው። በቅርቡ ይከፈታል!</p> : (
           <>
-            <p className="ludo-note">ፈጣን ሉዶ: መጀመሪያ 2 ጠጠር ቤት ያስገባ ያሸንፋል። ዳይሱን ሰርቨሩ ይጥላል።</p>
+            <p className="ludo-note">ፈጣን ሉዶ: መጀመሪያ 2 ጠጠር ቤት ያስገባ ያሸንፋል።</p>
             <div className="ludo-size">
               {[2, 4].map(s => (
                 <button key={s} type="button" className={`ludo-size-btn ${size === s ? 'is-on' : ''}`} onClick={() => setSize(s)}>

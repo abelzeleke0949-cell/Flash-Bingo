@@ -5,8 +5,8 @@ const r = require('../ludo/rules');
 
 const board = (over = {}) => ({ 0: [-1, -1, -1, -1], 2: [-1, -1, -1, -1], ...over });
 
-test('2-player tables sit opposite (red and yellow); 4-player use all seats', () => {
-    assert.deepEqual(r.seatsFor(2), [0, 2]);
+test('2-player tables play green and blue (opposite corners); 4-player use all seats', () => {
+    assert.deepEqual(r.seatsFor(2), [1, 3]);
     assert.deepEqual(r.seatsFor(4), [0, 1, 2, 3]);
 });
 

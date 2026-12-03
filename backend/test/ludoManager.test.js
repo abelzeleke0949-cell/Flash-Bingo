@@ -51,7 +51,7 @@ test('two players with the same stake and size are matched; the game starts and 
     const second = await ludo.join('b', 20, 2);
     assert.equal(second.table.id, first.table.id);
     assert.equal(second.table.status, 'playing');
-    assert.deepEqual(second.table.players.map(p => p.seat).sort(), [0, 2]);
+    assert.deepEqual(second.table.players.map(p => p.seat).sort(), [1, 3]);
     assert.equal(second.table.pot, 40);
     assert.equal(second.table.phase, 'roll');
 });
@@ -94,19 +94,19 @@ async function startTwoPlayer() {
     await ludo.join('a', 50, 2);
     const r = await ludo.join('b', 50, 2);
     const t = ludo._table(r.table.id);
-    t.turnSeat = 0;                 // make 'a' (seat 0) go first
+    t.turnSeat = 1;                 // make 'a' (seat 1, green) go first
     t.phase = 'roll';
     return t;
 }
 
 test('a full game: winner gets 80% of the pot, the house keeps 20%', async () => {
     const t = await startTwoPlayer();
-    // Put red two steps from winning: one token home, one on the last square
-    t.tokens[0] = [56, 55, -1, -1];
+    // Put green two steps from winning: one token home, one on the last square
+    t.tokens[1] = [56, 55, -1, -1];
     diceQueue.push(1);
     const r = await ludo.roll('a');
     assert.equal(r.table.status, 'finished');
-    assert.equal(r.table.winnerSeat, 0);
+    assert.equal(r.table.winnerSeat, 1);
     assert.equal(r.table.prize, 80);              // pot 100 - 20%
     assert.equal(wallets.get('a'), 50 + 80);
     assert.equal(wallets.get('b'), 50);
@@ -119,19 +119,19 @@ test('turns: no move passes the turn; a 6 gives another roll; you can only act o
     diceQueue.push(3);                            // all in base: no move
     let r = await ludo.roll('a');
     assert.equal(r.table.lastEvent.type, 'no-move');
-    assert.equal(r.table.turnSeat, 2);
+    assert.equal(r.table.turnSeat, 3);
     // The roll stays on show after the turn moved on (the die isn't blanked)
     assert.equal(r.table.dice, null);
-    assert.deepEqual(r.table.lastRoll, { seat: 0, value: 3 });
+    assert.deepEqual(r.table.lastRoll, { seat: 1, value: 3 });
     diceQueue.push(6);                            // out of base (one real choice: automatic), roll again
     r = await ludo.roll('b');
-    assert.equal(r.table.tokens[2][0], 0);
-    assert.equal(r.table.turnSeat, 2);
+    assert.equal(r.table.tokens[3][0], 0);
+    assert.equal(r.table.turnSeat, 3);
     assert.equal(r.table.phase, 'roll');
     diceQueue.push(6);                            // now two choices: token on the track or another out of base
     r = await ludo.roll('b');
     assert.equal(r.table.phase, 'move');
-    assert.equal((await ludo.move('b', 3)).table.tokens[2][3], 0);
+    assert.equal((await ludo.move('b', 3)).table.tokens[3][3], 0);
     assert.equal((await ludo.move('a', 0)).error, 'NOT_YOUR_TURN');
 });
 
@@ -140,7 +140,7 @@ test('a player who leaves a started game loses; the last player wins the pot', a
     await ludo.leave('b');
     const after = ludo._table(t.id);
     assert.equal(after.status, 'finished');
-    assert.equal(after.winnerSeat, 0);
+    assert.equal(after.winnerSeat, 1);
     assert.equal(wallets.get('a'), 50 + 80);
     assert.equal(wallets.get('b'), 50);            // stake lost
 });
@@ -149,13 +149,13 @@ test('missing 3 turns in a row forfeits', async () => {
     const t = await startTwoPlayer();
     // 'a' never acts: each of their turns times out (roll 1, no move)
     for (let i = 0; i < 3; i++) {
-        t.turnSeat = 0;
+        t.turnSeat = 1;
         t.phase = 'roll';
         t.acted = false;
         await ludo.onTimeout(t);
     }
     assert.equal(t.status, 'finished');
-    assert.equal(t.winnerSeat, 2);
+    assert.equal(t.winnerSeat, 3);
     assert.equal(wallets.get('b'), 50 + 80);
 });
 
