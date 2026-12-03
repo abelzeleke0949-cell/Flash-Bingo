@@ -1020,7 +1020,8 @@ export default function App() {
           </div>
           <div className={`nav-item ${activeTab === 'rewards' ? 'active' : ''}`} onClick={() => handleNavClick('rewards')}>
             <span className="nav-icon">🔥</span> Rewards
-          </div>        </nav>
+          </div>
+        </nav>
 
         <div className="sidebar-footer">
           <button className="btn-ghost" style={{ width: '100%', marginBottom: '12px' }} onClick={handleLogout}>
@@ -1048,7 +1049,8 @@ export default function App() {
               {activeTab === 'agents' && 'Agents & Affiliates — Revenue Share'}
               {activeTab === 'broadcast' && 'Community Telegram Broadcaster'}
               {activeTab === 'promotion' && 'Deposit Bonus Promotion & Banner'}
-              {activeTab === 'rewards' && 'Spin the Wheel, Daily Streak & Weekly Cashback'}            </h1>
+              {activeTab === 'rewards' && 'Spin the Wheel, Daily Streak & Weekly Cashback'}
+            </h1>
             <span style={{ color: socketConnected ? 'var(--emerald)' : 'var(--text-secondary)', fontSize: '0.9rem' }}>
               <span className="pulse-indicator" style={{ background: socketConnected ? 'var(--emerald)' : 'var(--text-muted)' }}></span> 
               {socketConnected ? 'Live Updates Active' : 'Connecting...'}
