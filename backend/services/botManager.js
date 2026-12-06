@@ -46,13 +46,17 @@ const FORCE_FILL_CONCURRENCY = 10;
 //    Groups: 11-20 robots -> 1, 21-30 -> 2, 31-40 -> 3, 41-50 -> 4, ...
 //    On top of the groups, TWO_CARD_ROBOTS_PER_10 robots per 10 in the room
 //    (rounded down) take 2 cards: 20 robots -> 6, 30 -> 9, 40 -> 12.
-//  - A robot never takes more cards than a player may hold in that room, so
-//    the 5-card robot takes 4 in the 30 birr room.
+//  - A robot never takes more cards than a player may hold in that room.
+//  - Rooms in ROOM_CARD_PLANS (the 30 birr room) use their own rule instead.
 // Every other robot takes exactly 1 card.
 const SMALL_ROOM_MAX_ROBOTS = 10;
-// stake -> robot count: with fewer robots than this in that room, every robot
-// takes exactly 1 card (no robot holds more than one). 30 birr: under 10 robots.
-const SINGLE_CARD_ROBOTS_BELOW = { 30: 10 };
+// Rooms with their own robot card rule, replacing everything above.
+// 30 birr: no robot takes more than 3 cards. Under 15 robots everyone takes
+// 1; for every full 15 robots, 2 take 2 cards and 1 takes 3 (15 robots ->
+// 12 x 1, 2 x 2, 1 x 3; 30 -> 24 x 1, 4 x 2, 2 x 3), the rest 1.
+const ROOM_CARD_PLANS = {
+    30: { perRobots: 15, extraCards: [2, 2, 3] }
+};
 const SMALL_ROOM_MULTI_CARD_ROBOTS = 3;
 const SMALL_MIN_MULTI_CARDS = 2;
 const SMALL_MAX_MULTI_CARDS = 4;
@@ -67,9 +71,14 @@ function multiCardGroupCount(targetCount) {
 
 // Card counts for the round's multi-card robots, one entry per robot
 function multiCardPlan(stake, targetCount) {
-    // Rooms where, below a robot count, every robot takes exactly 1 card
-    const singleBelow = SINGLE_CARD_ROBOTS_BELOW[stake];
-    if (singleBelow && targetCount < singleBelow) return [];
+    // Rooms with their own rule (ROOM_CARD_PLANS)
+    const own = ROOM_CARD_PLANS[stake];
+    if (own) {
+        const blocks = Math.floor(targetCount / own.perRobots);
+        const plan = [];
+        for (let b = 0; b < blocks; b++) plan.push(...own.extraCards);
+        return plan.map(cards => Math.min(cards, maxCardsPerPlayer(stake)));
+    }
 
     const groups = multiCardGroupCount(targetCount);
     const cap = maxCardsPerPlayer(stake);

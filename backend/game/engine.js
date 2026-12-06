@@ -35,6 +35,10 @@ function commissionRateFor(stake) {
 // disagree the auto-play button fires on a pattern the server rejects, or the
 // watch-mode rule shows the wrong count.
 //   5 / 10 birr: 1 line, 30 birr: 2 lines, 50 birr: 3 lines, 100 birr: 4 lines
+// Rooms where a real player and a robot who complete on the same number share
+// the pot (both are paid). In other rooms the first type to claim keeps it.
+const SHARED_WIN_STAKES = new Set([5, 30]);
+
 function linesRequiredFor(stake) {
     if (stake === 5 || stake === 10) return 1;
     return stake === 30 ? 2 : stake === 50 ? 3 : 4;
@@ -769,7 +773,9 @@ class GameEngine extends EventEmitter {
         // whether the existing winners are of the opposite type. When a robot has
         // already claimed, real players may NOT join the pot (and vice-versa).
         // This prevents a real player and a robot from splitting the same prize.
-        if (game.status === 'settling' && (game.winners || []).length > 0) {
+        // Not in SHARED_WIN_STAKES rooms (5 and 30 birr): there real players and
+        // robots who complete on the same number share the pot.
+        if (!SHARED_WIN_STAKES.has(this.stake) && game.status === 'settling' && (game.winners || []).length > 0) {
             const existingWinnerIsBot = String(game.winners[0].userId).startsWith('bot_');
             if (existingWinnerIsBot && !isBot) {
                 // A robot already holds this win; real players are excluded.
@@ -874,7 +880,10 @@ class GameEngine extends EventEmitter {
         // Safety net: if any robot is in the winners list, skip crediting real players.
         // The gate in claimBingoCorrect() already prevents mixed winners, but this
         // double-checks in case a race slipped through.
-        const hasRobotWinner = game.winners.some(w => String(w.userId).startsWith('bot_'));
+        // In SHARED_WIN_STAKES rooms (5 and 30 birr) mixed winners are allowed
+        // and everyone is paid their share
+        const sharedWinRoom = SHARED_WIN_STAKES.has(this.stake);
+        const hasRobotWinner = !sharedWinRoom && game.winners.some(w => String(w.userId).startsWith('bot_'));
         const hasRealWinner  = game.winners.some(w => !String(w.userId).startsWith('bot_'));
         if (hasRobotWinner && hasRealWinner) {
             console.warn(`[CREDIT-GUARD] Mixed winners detected in game ${game._id} — skipping real player payouts.`);
