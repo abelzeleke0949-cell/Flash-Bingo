@@ -51,11 +51,12 @@ const FORCE_FILL_CONCURRENCY = 10;
 // Every other robot takes exactly 1 card.
 const SMALL_ROOM_MAX_ROBOTS = 10;
 // Rooms with their own robot card rule, replacing everything above.
-// 30 birr: no robot takes more than 3 cards. Under 15 robots everyone takes
-// 1; for every full 15 robots, 2 take 2 cards and 1 takes 3 (15 robots ->
-// 12 x 1, 2 x 2, 1 x 3; 30 -> 24 x 1, 4 x 2, 2 x 3), the rest 1.
+// extraCards: the cards of the robots that take more than 1, for every full
+// perRobots robots; everyone else takes 1.
+// 30 birr: every robot takes exactly 1 card, however many robots there are
+// (no robot ever takes 2 or more).
 const ROOM_CARD_PLANS = {
-    30: { perRobots: 15, extraCards: [2, 2, 3] }
+    30: { perRobots: 15, extraCards: [] }
 };
 const SMALL_ROOM_MULTI_CARD_ROBOTS = 3;
 const SMALL_MIN_MULTI_CARDS = 2;
