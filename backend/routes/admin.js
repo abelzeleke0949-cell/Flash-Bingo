@@ -128,9 +128,10 @@ router.get('/users', async (req, res) => {
         if (deposit === 'none') query.totalDeposited = { $not: { $gt: 0 } };
         if (search) {
             const safeSearch = search.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+            // Name and phone only — a phone number search must not also match
+            // players whose Telegram ID happens to contain the same digits
             query.$or = [
                 { username: { $regex: safeSearch, $options: 'i' } },
-                { telegramId: { $regex: safeSearch, $options: 'i' } },
                 { phoneNumber: { $regex: safeSearch, $options: 'i' } }
             ];
         }
@@ -672,6 +673,8 @@ router.get('/games', async (req, res) => {
         const winnerQuery = { status: 'finished', winners: { $exists: true, $ne: [] } };
         if (req.query.winners === 'real') winnerQuery.winners = { $elemMatch: { userId: { $not: ROBOT_ID } } };
         if (req.query.winners === 'robot') winnerQuery['winners.userId'] = ROBOT_ID;
+        // Rounds where a real player won together with a robot but wasn't paid
+        if (req.query.winners === 'notpaid') winnerQuery.winners = { $elemMatch: { notPaid: true } };
         // Only the newest HISTORY_MAX rounds are listed; older rounds stay in
         // the database (robot card selection and the audit scripts read them).
         const HISTORY_MAX = 50;

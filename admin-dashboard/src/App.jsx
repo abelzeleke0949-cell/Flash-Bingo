@@ -1219,7 +1219,7 @@ export default function App() {
             <div style={{ display: 'flex', gap: '16px', marginBottom: '24px', maxWidth: '450px' }}>
               <input
                 type="text"
-                placeholder="Search by Username, Phone, or Telegram ID..."
+                placeholder="Search by Username or Phone..."
                 className="input-field"
                 value={searchQuery}
                 onChange={(e) => setSearchQuery(e.target.value)}
@@ -1567,7 +1567,7 @@ export default function App() {
             <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '12px', flexWrap: 'wrap', marginBottom: '16px' }}>
               <h2 style={{ margin: 0 }}>🏆 Winner History</h2>
               <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap' }}>
-                {[['all', 'All'], ['real', '👤 Real players'], ['robot', '🤖 Robots']].map(([value, label]) => (
+                {[['all', 'All'], ['real', '👤 Real players'], ['robot', '🤖 Robots'], ['notpaid', '⚠️ Won with robot, not paid']].map(([value, label]) => (
                   <button
                     key={value}
                     className={winnerFilter === value ? 'btn-primary' : 'btn-ghost'}
@@ -1617,13 +1617,22 @@ export default function App() {
                                   <span style={{ fontWeight: 700 }}>{w.name || 'Unknown'}</span>
                                   <span style={{ color: 'var(--text-muted)', fontSize: '0.8rem' }}>Card #{w.cardId}</span>
                                   {winners.length > 1 && <span style={{ color: 'var(--text-muted)', fontSize: '0.8rem' }}>({idx + 1}/{winners.length})</span>}
+                                  {w.notPaid && (
+                                    <span className="badge" style={{ background: 'rgba(244, 63, 94, 0.15)', color: 'var(--rose)' }} title="Won together with a robot; this share was not paid">
+                                      ⚠️ Not paid
+                                    </span>
+                                  )}
                                 </div>
                               ))}
                             </div>
                           </td>
                           <td>
                             {winners.map((w, idx) => (
-                              <div key={idx}><span className="badge badge-success">+{w.amount || 0} ETB</span></div>
+                              <div key={idx}>
+                                {w.notPaid
+                                  ? <span className="badge" style={{ background: 'rgba(244, 63, 94, 0.15)', color: 'var(--rose)' }}>{w.amount || 0} ETB share — not paid</span>
+                                  : <span className="badge badge-success">+{w.amount || 0} ETB</span>}
+                              </div>
                             ))}
                           </td>
                           <td style={{ fontSize: '0.85rem', color: 'var(--text-secondary)' }}>{new Date(g.startTime).toLocaleString()}</td>
@@ -1632,7 +1641,7 @@ export default function App() {
                   })}
                   {(!gamesData.recentFinished || gamesData.recentFinished.length === 0) && (
                     <tr><td colSpan="5" style={{ textAlign: 'center', padding: '32px', color: 'var(--text-muted)' }}>
-                      {winnerFilter === 'real' ? 'No real player has won a round yet.' : winnerFilter === 'robot' ? 'No robot has won a round yet.' : 'No game winner history available yet.'}
+                      {winnerFilter === 'real' ? 'No real player has won a round yet.' : winnerFilter === 'robot' ? 'No robot has won a round yet.' : winnerFilter === 'notpaid' ? 'No real player has won together with a robot without being paid.' : 'No game winner history available yet.'}
                     </td></tr>
                   )}
                 </tbody>

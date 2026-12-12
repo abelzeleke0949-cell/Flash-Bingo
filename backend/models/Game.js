@@ -11,10 +11,13 @@ const gameSchema = new mongoose.Schema({
     // was created). 0 = the original grids.
     cardSalt: { type: Number, default: 0 },
     winners: [{
-        userId: String, 
-        cardId: String, 
-        amount: Number, 
-        name: String 
+        userId: String,
+        cardId: String,
+        amount: Number,
+        name: String,
+        // Set when a real player's share was not paid because a robot also
+        // won the round (engine.creditWinners) — shown in the admin dashboard
+        notPaid: Boolean
     }],
     cards: [{
         cardId: { type: String },

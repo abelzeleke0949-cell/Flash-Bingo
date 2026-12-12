@@ -897,6 +897,12 @@ class GameEngine extends EventEmitter {
             // If there are any robot winners, skip crediting real players entirely.
             if (hasRobotWinner && !String(w.userId).startsWith('bot_')) {
                 console.warn(`[CREDIT-GUARD] Skipped real player payout: userId=${w.userId} game=${game._id}`);
+                // Record it, so the admin dashboard can show this winner wasn't paid
+                await Game.updateOne(
+                    { _id: game._id },
+                    { $set: { 'winners.$[w].notPaid': true } },
+                    { arrayFilters: [{ 'w.userId': w.userId }] }
+                ).catch(err => console.error(`[CREDIT-GUARD] Could not record unpaid winner ${w.userId}:`, err.message));
                 continue;
             }
 
