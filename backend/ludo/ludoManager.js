@@ -30,6 +30,12 @@ const WAIT_MS = 3 * 60 * 1000;
 const MAX_MISSED_TURNS = 3;
 const FINISHED_KEEP_MS = 60 * 1000;   // a finished table stays visible this long
 
+// Used when no commission has been saved from the dashboard. 0 = the winner
+// gets the whole pot (commission removed for now).
+const DEFAULT_COMMISSION_PERCENT = 0;
+// The commission last read or saved (see getSettings), so finish() can use
+// the current rate without waiting on the database
+let latestCommissionPercent = null;
 const round2 = (n) => Math.round(n * 100) / 100;
 
 let io = null;
@@ -47,11 +53,13 @@ function run(fn) {
 // ---------- settings ----------
 async function getSettings() {
     const doc = await LudoSettings.findOne({ key: 'current' }).lean();
-    return {
+    const settings = {
         enabled: !!doc?.enabled,
         stakes: Array.isArray(doc?.stakes) && doc.stakes.length ? doc.stakes : [10, 20, 50, 100],
-        commissionPercent: doc?.commissionPercent ?? 20
+        commissionPercent: doc?.commissionPercent ?? DEFAULT_COMMISSION_PERCENT
     };
+    latestCommissionPercent = settings.commissionPercent;
+    return settings;
 }
 
 async function saveSettings({ enabled, stakes, commissionPercent }) {
@@ -116,6 +124,7 @@ async function save(t) {
             turnSeat: t.turnSeat,
             moves: t.moves,
             pot: t.stake * t.players.length,
+            commissionPercent: t.commissionPercent ?? DEFAULT_COMMISSION_PERCENT,
             commission: t.commission || 0,
             prize: t.prize || 0,
             winner: t.winner || null,
@@ -342,7 +351,15 @@ async function finish(t, winnerSeat, reason) {
     clearTimer(t);
     const winner = playerAt(t, winnerSeat);
     const pot = t.stake * t.players.length;
-    t.commission = round2(pot * (t.commissionPercent ?? 20) / 100);
+    // A table keeps the rate it opened with, but a commission lowered since
+    // (e.g. to 0) applies straight away — the lobby already shows players the
+    // current rate. A raised commission never applies to a table already open.
+    // Read from memory, not the database: an await here would let another
+    // event act on the table before it is marked finished below.
+    let rate = t.commissionPercent ?? DEFAULT_COMMISSION_PERCENT;
+    if (latestCommissionPercent !== null) rate = Math.min(rate, latestCommissionPercent);
+    t.commissionPercent = rate;
+    t.commission = round2(pot * rate / 100);
     t.prize = round2(pot - t.commission);
     t.status = 'finished';
     t.phase = null;
@@ -471,6 +488,7 @@ async function adminData() {
 function _reset({ dice } = {}) {
     for (const t of tables.values()) clearTimer(t);
     tables.clear();
+    latestCommissionPercent = null;
     rollDie = dice || (() => crypto.randomInt(1, 7));
 }
 function _table(id) { return tables.get(String(id)); }

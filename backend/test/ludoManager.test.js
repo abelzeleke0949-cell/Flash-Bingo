@@ -173,3 +173,41 @@ test('a restart cancels unfinished tables and refunds everyone still in them', a
     await ludo.refundUnfinishedTables();           // already closed: nothing twice
     assert.equal(wallets.get('a'), 120);
 });
+
+test('commission 0%: the winner gets the whole pot', async () => {
+    settings.commissionPercent = 0;
+    const t = await startTwoPlayer();
+    t.tokens[1] = [56, 55, -1, -1];
+    diceQueue.push(1);
+    const r = await ludo.roll('a');
+    assert.equal(r.table.prize, 100);
+    assert.equal(wallets.get('a'), 50 + 100);
+    assert.equal(saved.get(t.id).commission, 0);
+});
+
+test('commission lowered while a table is open: the lower rate applies when it finishes', async () => {
+    const t = await startTwoPlayer();            // opened at 20%
+    settings.commissionPercent = 0;
+    await ludo.getSettings();                    // admin saves 0% (saveSettings reads it back)
+    t.tokens[1] = [56, 55, -1, -1];
+    diceQueue.push(1);
+    const r = await ludo.roll('a');
+    assert.equal(r.table.prize, 100);
+    assert.equal(saved.get(t.id).commissionPercent, 0);
+});
+
+test('commission raised while a table is open: the table keeps its lower rate', async () => {
+    settings.commissionPercent = 10;
+    const t = await startTwoPlayer();            // opened at 10%
+    settings.commissionPercent = 30;
+    await ludo.getSettings();
+    t.tokens[1] = [56, 55, -1, -1];
+    diceQueue.push(1);
+    const r = await ludo.roll('a');
+    assert.equal(r.table.prize, 90);
+});
+
+test('no commission saved yet: none is taken', async () => {
+    settings = null;
+    assert.equal((await ludo.getSettings()).commissionPercent, 0);
+});

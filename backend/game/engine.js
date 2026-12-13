@@ -3,6 +3,10 @@ const crypto = require('crypto');
 const Game = require('../models/Game');
 const User = require('../models/User');
 const RoomState = require('../models/RoomState');
+
+// Card-selection countdown before each round, in seconds (all rooms).
+// The robot fill timing in services/botManager.js is derived from this.
+const COUNTDOWN_SECONDS = 30;
 const CardLock = require('../models/CardLock');
 const CardShuffle = require('../models/CardShuffle');
 const { addBalance, creditWin } = require('../services/walletService');
@@ -355,7 +359,7 @@ class GameEngine extends EventEmitter {
 
     startCountdown() {
         this.state = 'COUNTDOWN';
-        this.countdown = 45; // 45 seconds to buy cards (standardized for all rooms)
+        this.countdown = COUNTDOWN_SECONDS; // seconds to buy cards (same for all rooms)
 
         console.log(`Starting countdown for game ${this.currentGameId}`);
         this.emit('countdownStarted', { gameId: this.currentGameId });
@@ -1224,4 +1228,4 @@ class GameEngine extends EventEmitter {
     }
 }
 
-module.exports = { GameEngine, cardCooldownEnabled, generateCard, ensureWaitingGame, normalizeCardId, computeCommission, commissionRateFor, linesRequiredFor, maxCardsPerPlayer, scatteredCallOrder, TOTAL_CARDS, CARD_COOLDOWN_ROUNDS, REPEAT_WINS_TO_LOCK, REPEAT_WIN_WINDOW_ROUNDS, SETTLEMENT_WINDOW_MS };
+module.exports = { GameEngine, COUNTDOWN_SECONDS, cardCooldownEnabled, generateCard, ensureWaitingGame, normalizeCardId, computeCommission, commissionRateFor, linesRequiredFor, maxCardsPerPlayer, scatteredCallOrder, TOTAL_CARDS, CARD_COOLDOWN_ROUNDS, REPEAT_WINS_TO_LOCK, REPEAT_WIN_WINDOW_ROUNDS, SETTLEMENT_WINDOW_MS };
