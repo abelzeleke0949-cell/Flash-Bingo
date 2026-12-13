@@ -20,6 +20,43 @@ const { generateCard, TOTAL_CARDS, linesRequiredFor, maxCardsPerPlayer } = requi
 const FORCE_FILL_AT_SECONDS = 40; // countdown is 45s — guarantee the room is full by here
 const MIN_BOTS_PER_ROUND = 2; // floor so a misconfigured botCount can never strand the countdown
 
+// Pick the number of robots to use this round.
+// When botCountMin and botCountMax are both set, a random integer in that
+// range (inclusive) is returned — different every round so the pot size
+// varies without manual intervention. Falls back to botCount when no range
+// is configured, keeping existing rooms unchanged.
+//
+// Defensive against bad stored values (strings, decimals, negatives,
+// min > max, max above the pool, only one end set): anything unusable falls
+// back to the fixed pool count instead of producing NaN or a fractional
+// robot count. Uses crypto.randomInt so the count can't be predicted from
+// earlier rounds.
+function toWholeCount(value) {
+    if (value === null || value === undefined || value === '') return null;
+    const n = Number(value);
+    return Number.isFinite(n) && n >= 0 ? Math.floor(n) : null;
+}
+
+function hasBotCountRange(config) {
+    return toWholeCount(config.botCountMin) !== null && toWholeCount(config.botCountMax) !== null;
+}
+
+function resolveRoundBotCount(config) {
+    const pool = toWholeCount(config.botCount) || 0;
+    if (!hasBotCountRange(config)) return pool;
+
+    let lo = toWholeCount(config.botCountMin);
+    let hi = toWholeCount(config.botCountMax);
+    if (lo > hi) [lo, hi] = [hi, lo];
+    // Never ask for more robots than the pool holds
+    if (pool > 0) {
+        hi = Math.min(hi, pool);
+        lo = Math.min(lo, hi);
+    }
+    if (lo === hi) return lo;
+    return crypto.randomInt(lo, hi + 1); // upper bound is exclusive
+}
+
 // Game statuses in which marking and claiming still count — the same ones
 // the engine and the human mark endpoint accept
 const PLAYABLE_STATUSES = ['active', 'settling'];
@@ -521,6 +558,13 @@ class BotManager {
         // numbers + winner cards), read once per round and shared by every
         // robot buying in that round
         this.selectionProfileByStake = new Map();
+        // stake -> { gameId, settingsKey, count }: the robot count drawn for
+        // the round. A countdown restarted for lack of players re-runs
+        // handleCountdownStarted with the same gameId; without this the
+        // count was re-drawn every restart, so the pot jumped mid-countdown
+        // and a smaller re-draw than the robots already in made the pick
+        // slice(0, negative) — which buys in nearly the whole pool.
+        this.roundCountByStake = new Map();
         for (const stakeKey of Object.keys(engines)) {
             const stake = Number(stakeKey);
             this.seededByStake.set(stake, new Map());
@@ -557,6 +601,7 @@ class BotManager {
             this.clearLockHolders(stake);
             this.robotRoundByStake.delete(stake);
             this.selectionProfileByStake.delete(String(stake));
+            this.roundCountByStake.delete(stake);
             this.seededByStake.get(stake)?.delete(String(gameId));
             this.multiCardByStake.get(stake)?.delete(String(gameId));
         });
@@ -572,6 +617,21 @@ class BotManager {
     // per-round copy it waited for a "next round" that could never start).
     async countdownConfig(stake) {
         return BotRoomConfig.findOne({ stake }).lean();
+    }
+
+    // This round's robot count. Drawn once per game and reused when the
+    // countdown restarts, unless the admin changed the count settings in
+    // between (then a fresh draw applies). Never below the robots already
+    // bought in — those can't be taken back out of the round.
+    roundTargetCount(stake, gameId, config, alreadySeeded) {
+        const key = String(gameId);
+        const settingsKey = `${config.botCount}|${config.botCountMin}|${config.botCountMax}`;
+        const cached = this.roundCountByStake.get(stake);
+        const count = (cached && cached.gameId === key && cached.settingsKey === settingsKey)
+            ? cached.count
+            : Math.max(resolveRoundBotCount(config), MIN_BOTS_PER_ROUND);
+        this.roundCountByStake.set(stake, { gameId: key, settingsKey, count });
+        return Math.max(count, alreadySeeded);
     }
 
     // The room's card-selection profile (hot numbers, winning numbers, winner
@@ -621,7 +681,9 @@ class BotManager {
             return;
         }
 
-        const targetCount = Math.max(config.botCount, MIN_BOTS_PER_ROUND);
+        // Pick this round's robot count — random within [botCountMin, botCountMax]
+        // when a range is configured, otherwise the fixed botCount value.
+        // This makes the pot size vary naturally game after game.
         const gameMap = this.seededByStake.get(stake);
         let seededSet = gameMap.get(String(gameId));
         if (!seededSet) {
@@ -629,12 +691,16 @@ class BotManager {
             gameMap.set(String(gameId), seededSet);
         }
 
+        const targetCount = this.roundTargetCount(stake, gameId, config, seededSet.size);
+        const rangeNote = hasBotCountRange(config) ? `, range ${config.botCountMin}–${config.botCountMax}` : '';
+        console.log(`[BotManager] ${stake} birr: this round using ${targetCount} robots (pool: ${config.botCount}${rangeNote}, already in: ${seededSet.size})`);
+
         const bots = await ensureBotPool(stake, targetCount);
         // Warm the round-history cache while robots are still being picked, so
         // card selection never waits on the query.
         this.cardSelectionProfile(stake, gameId).catch(() => {});
         const picked = shuffled(bots.filter(b => !seededSet.has(b.telegramId)))
-            .slice(0, targetCount - seededSet.size);
+            .slice(0, Math.max(0, targetCount - seededSet.size));
 
         // Recent winning cards (the cooldown) are each played by one of these
         // robots, bought straight away with a real stake — see holdLockedCards.
@@ -711,7 +777,7 @@ class BotManager {
         if (seededSet.size < targetCount) {
             const bots = await ensureBotPool(stake, targetCount);
             const queue = shuffled(bots.filter(b => !seededSet.has(b.telegramId)))
-                .slice(0, targetCount - seededSet.size);
+                .slice(0, Math.max(0, targetCount - seededSet.size));
             const worker = async () => {
                 while (queue.length > 0) {
                     const bot = queue.shift();
@@ -1204,4 +1270,4 @@ function initBotManager(io, engines) {
     return manager;
 }
 
-module.exports = { initBotManager, syncBotPool, dedupeBotNames, BotManager, multiCardPlan, LOST_RACE, HOT_WAVE_SHARE, HOT_WAVE_MAX_MS, buildCardSelectionProfile, buildRecentNumberWeights, scoreCardNumbers, cardBaseScores, pickHumanLikeCardIds };
+module.exports = { initBotManager, syncBotPool, dedupeBotNames, BotManager, multiCardPlan, resolveRoundBotCount, hasBotCountRange, MIN_BOTS_PER_ROUND, LOST_RACE, HOT_WAVE_SHARE, HOT_WAVE_MAX_MS, buildCardSelectionProfile, buildRecentNumberWeights, scoreCardNumbers, cardBaseScores, pickHumanLikeCardIds };
