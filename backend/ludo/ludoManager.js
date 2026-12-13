@@ -30,9 +30,9 @@ const WAIT_MS = 3 * 60 * 1000;
 const MAX_MISSED_TURNS = 3;
 const FINISHED_KEEP_MS = 60 * 1000;   // a finished table stays visible this long
 
-// Used when no commission has been saved from the dashboard. 0 = the winner
-// gets the whole pot (commission removed for now).
-const DEFAULT_COMMISSION_PERCENT = 0;
+// Used when no commission has been saved from the dashboard: 10% of the pot
+// to the house, the other 90% to the winner.
+const DEFAULT_COMMISSION_PERCENT = 10;
 // The commission last read or saved (see getSettings), so finish() can use
 // the current rate without waiting on the database
 let latestCommissionPercent = null;
@@ -352,7 +352,7 @@ async function finish(t, winnerSeat, reason) {
     const winner = playerAt(t, winnerSeat);
     const pot = t.stake * t.players.length;
     // A table keeps the rate it opened with, but a commission lowered since
-    // (e.g. to 0) applies straight away — the lobby already shows players the
+    // (e.g. 20% to 10%) applies straight away — the lobby already shows players the
     // current rate. A raised commission never applies to a table already open.
     // Read from memory, not the database: an await here would let another
     // event act on the table before it is marked finished below.

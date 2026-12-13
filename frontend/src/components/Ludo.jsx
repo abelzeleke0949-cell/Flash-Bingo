@@ -263,7 +263,7 @@ export default function Ludo({ socket, onExit, onBalance }) {
 
   // ---------- lobby ----------
   if (!table || (table.status !== 'waiting' && table.status !== 'playing' && !mySeatIsIn(table, mySeat))) {
-    const keep = 1 - (info.commissionPercent ?? 0) / 100;
+    const keep = 1 - (info.commissionPercent ?? 10) / 100;
     return (
       <div className="ludo-screen">
         <div className="ludo-top">
@@ -321,7 +321,7 @@ export default function Ludo({ socket, onExit, onBalance }) {
             );
           })}
         </div>
-        <p className="ludo-note">ደራሽ: {table.pot * (1 - (info.commissionPercent ?? 0) / 100)} ብር ሙሉ ሲሆን · {seconds > 0 ? `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, '0')} ውስጥ ካልሞላ ገንዘብዎ ይመለሳል` : ''}</p>
+        <p className="ludo-note">ደራሽ: {table.pot * (1 - (info.commissionPercent ?? 10) / 100)} ብር ሙሉ ሲሆን · {seconds > 0 ? `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, '0')} ውስጥ ካልሞላ ገንዘብዎ ይመለሳል` : ''}</p>
         <button type="button" className="ludo-leave" onClick={leave} disabled={busy}>ውጣ (ገንዘቤ ይመለስ)</button>
         {error && <p className="ludo-error">{error}</p>}
       </div>
@@ -336,7 +336,7 @@ export default function Ludo({ socket, onExit, onBalance }) {
         {table.status === 'playing'
           ? <button type="button" className="ludo-back" onClick={leave} disabled={busy}>ውጣ</button>
           : <span />}
-        <h2 className="ludo-title">🎲 {table.stake} ብር · ደራሽ {table.status === 'finished' ? table.prize : Math.round(table.pot * (1 - (info.commissionPercent ?? 0) / 100) * 100) / 100} ብር</h2>
+        <h2 className="ludo-title">🎲 {table.stake} ብር · ደራሽ {table.status === 'finished' ? table.prize : Math.round(table.pot * (1 - (info.commissionPercent ?? 10) / 100) * 100) / 100} ብር</h2>
         <span />
       </div>
 

@@ -207,7 +207,18 @@ test('commission raised while a table is open: the table keeps its lower rate', 
     assert.equal(r.table.prize, 90);
 });
 
-test('no commission saved yet: none is taken', async () => {
+test('no commission saved yet: 10% is taken', async () => {
     settings = null;
-    assert.equal((await ludo.getSettings()).commissionPercent, 0);
+    assert.equal((await ludo.getSettings()).commissionPercent, 10);
+});
+
+test('commission 10%: the winner gets 90% of the pot', async () => {
+    settings.commissionPercent = 10;
+    const t = await startTwoPlayer();
+    t.tokens[1] = [56, 55, -1, -1];
+    diceQueue.push(1);
+    const r = await ludo.roll('a');
+    assert.equal(r.table.prize, 90);             // pot 100 - 10%
+    assert.equal(wallets.get('a'), 50 + 90);
+    assert.equal(saved.get(t.id).commission, 10);
 });

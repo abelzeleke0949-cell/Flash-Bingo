@@ -6,7 +6,7 @@ const ludoSettingsSchema = new mongoose.Schema({
     key: { type: String, default: 'current', unique: true },
     enabled: { type: Boolean, default: false },
     stakes: { type: [Number], default: [10, 20, 50, 100] },
-    commissionPercent: { type: Number, default: 0 } // no commission for now; set it in the dashboard
+    commissionPercent: { type: Number, default: 10 } // % of each pot; set it in the dashboard
 });
 
 // One table: its seats, the money, and (while playing) the board. Saved as
