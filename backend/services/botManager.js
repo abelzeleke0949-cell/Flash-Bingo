@@ -17,7 +17,7 @@ const BotName = require('../models/BotName');
 const walletService = require('../services/walletService');
 const { generateCard, TOTAL_CARDS, linesRequiredFor, maxCardsPerPlayer, COUNTDOWN_SECONDS } = require('../game/engine');
 
-// Guarantee the room is full 5 seconds before the countdown ends (30s countdown -> 25s)
+// Guarantee the room is full 5 seconds before the countdown ends (40s countdown -> 35s)
 const FORCE_FILL_AT_SECONDS = COUNTDOWN_SECONDS - 5;
 const MIN_BOTS_PER_ROUND = 2; // floor so a misconfigured botCount can never strand the countdown
 
