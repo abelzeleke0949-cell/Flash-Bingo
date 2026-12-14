@@ -6,7 +6,9 @@
   "scripts": {
     "start": "node index.js",
     "dev": "nodemon index.js",
-    "test": "node --test \"test/**/*.test.js\""
+    "test": "node --test \"test/**/*.test.js\"",
+    "health": "node scripts/health-check.js",
+    "health:logs": "bash scripts/log-health.sh"
   },
   "keywords": [
     "bingo",
