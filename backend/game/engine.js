@@ -6,7 +6,7 @@ const RoomState = require('../models/RoomState');
 
 // Card-selection countdown before each round, in seconds (all rooms).
 // The robot fill timing in services/botManager.js is derived from this.
-const COUNTDOWN_SECONDS = 40;
+const COUNTDOWN_SECONDS = 45;
 const CardLock = require('../models/CardLock');
 const CardShuffle = require('../models/CardShuffle');
 const { addBalance, creditWin } = require('../services/walletService');

@@ -17,8 +17,8 @@ const BotName = require('../models/BotName');
 const walletService = require('../services/walletService');
 const { generateCard, TOTAL_CARDS, linesRequiredFor, maxCardsPerPlayer, COUNTDOWN_SECONDS } = require('../game/engine');
 
-// Guarantee the room is full 5 seconds before the countdown ends (40s countdown -> 35s)
-const FORCE_FILL_AT_SECONDS = COUNTDOWN_SECONDS - 5;
+// Guarantee the room is full 10 seconds before the countdown ends (45s countdown -> 35s)
+const FORCE_FILL_AT_SECONDS = COUNTDOWN_SECONDS - 10;
 const MIN_BOTS_PER_ROUND = 2; // floor so a misconfigured botCount can never strand the countdown
 
 // Pick the number of robots to use this round.
@@ -165,7 +165,7 @@ const SCORE_WEIGHT_WINNER_CARD = 0.30;
 // (HOT_WAVE_MIN_MS..HOT_WAVE_MAX_MS), in every room. Robots take the best free
 // card at the moment they buy, so this wave gets the hottest cards before
 // players can. The rest keep the normal staggered timing.
-const HOT_WAVE_SHARE = 0.3;
+const HOT_WAVE_SHARE = 0.45;
 const HOT_WAVE_MIN_MS = 300;
 const HOT_WAVE_MAX_MS = 3000;
 // A robot whose picked card was bought by someone else in the same instant
@@ -493,11 +493,32 @@ function ensureBotPool(stake, targetCount) {
     });
 }
 
+// stake -> { gameId, ids: Set<botTelegramId> }: robots picked for the
+// current countdown that may not have bought their card yet. syncBotPool
+// must not delete them: a robot deleted between being picked and its
+// scheduled buy-in is lost to the round ("account no longer exists").
+const pendingRobotsByStake = new Map();
+// Rooms where syncBotPool kept extra accounts because they were in the
+// round; trimmed again when that round ends.
+const deferredTrimStakes = new Set();
+
+function markRobotsPending(stake, gameId, botIds) {
+    const key = String(gameId);
+    let entry = pendingRobotsByStake.get(stake);
+    if (!entry || entry.gameId !== key) {
+        entry = { gameId: key, ids: new Set() };
+        pendingRobotsByStake.set(stake, entry);
+    }
+    for (const id of botIds) entry.ids.add(id);
+}
+
 // Makes a room's robot accounts match its saved settings: exactly the
 // configured count (same floor as the round logic), all uniquely named.
-// Extra accounts are removed, but never one holding a card in the current
-// round. The current round itself is never changed — new settings (including
-// 0 or off) apply from the next countdown (see BotManager.countdownConfig).
+// Extra accounts are removed, but never one in the current round — holding a
+// card, or picked for the countdown and still waiting to buy. Those are
+// removed when the round ends. The current round itself is never changed —
+// new settings (including 0 or off) apply from the next countdown (see
+// BotManager.countdownConfig).
 function syncBotPool(stake, engine) {
     return withPoolLock(async () => {
         await dedupeBotNamesUnlocked();
@@ -520,6 +541,10 @@ function syncBotPool(stake, engine) {
                 ? await Game.findById(engine.currentGameId).select('cards.ownerId')
                 : null;
             const busy = new Set(game ? game.cards.map(c => c.ownerId) : []);
+            const pending = pendingRobotsByStake.get(stake);
+            if (pending && engine && pending.gameId === String(engine.currentGameId)) {
+                for (const id of pending.ids) busy.add(id);
+            }
 
             for (const b of [...bots].reverse()) {
                 if (excess <= 0) break;
@@ -528,6 +553,10 @@ function syncBotPool(stake, engine) {
                 excess--;
                 removed++;
             }
+            // Robots still in the round kept the room above its count —
+            // finish the trim once the round is over
+            if (excess > 0) deferredTrimStakes.add(stake);
+            else deferredTrimStakes.delete(stake);
         }
 
         return { created, removed };
@@ -603,6 +632,13 @@ class BotManager {
             this.robotRoundByStake.delete(stake);
             this.selectionProfileByStake.delete(String(stake));
             this.roundCountByStake.delete(stake);
+            if (pendingRobotsByStake.get(stake)?.gameId === String(gameId)) pendingRobotsByStake.delete(stake);
+            // A settings save during the round kept robots it couldn't remove — remove them now
+            if (deferredTrimStakes.has(stake)) {
+                syncBotPool(stake, engine).catch(err =>
+                    console.error(`[BotManager] ${stake} birr: robot pool trim after round failed:`, err.message)
+                );
+            }
             this.seededByStake.get(stake)?.delete(String(gameId));
             this.multiCardByStake.get(stake)?.delete(String(gameId));
         });
@@ -702,6 +738,8 @@ class BotManager {
         this.cardSelectionProfile(stake, gameId).catch(() => {});
         const picked = shuffled(bots.filter(b => !seededSet.has(b.telegramId)))
             .slice(0, Math.max(0, targetCount - seededSet.size));
+        // Protect them from a settings save until the round ends (syncBotPool)
+        markRobotsPending(stake, gameId, picked.map(b => b.telegramId));
 
         // Recent winning cards (the cooldown) are each played by one of these
         // robots, bought straight away with a real stake — see holdLockedCards.
@@ -777,17 +815,31 @@ class BotManager {
 
         if (seededSet.size < targetCount) {
             const bots = await ensureBotPool(stake, targetCount);
-            const queue = shuffled(bots.filter(b => !seededSet.has(b.telegramId)))
-                .slice(0, Math.max(0, targetCount - seededSet.size));
+            // Every robot of the room not yet in the round, not just as many as
+            // are missing: one that fails (account deleted by a settings save,
+            // lost card race, DB error) is replaced by the next one, until the
+            // room is full, the robots run out, or the countdown ends.
+            const queue = shuffled(bots.filter(b => !seededSet.has(b.telegramId)));
+            let inFlight = 0;
+            const stillCounting = () =>
+                String(engine.currentGameId) === String(gameId) && engine.state === 'COUNTDOWN';
             const worker = async () => {
-                while (queue.length > 0) {
+                while (queue.length > 0 && seededSet.size + inFlight < targetCount && stillCounting()) {
                     const bot = queue.shift();
+                    if (seededSet.has(bot.telegramId)) continue;
                     const cardCount = multiCards.get(bot.telegramId) || 1;
-                    await this.buyCardsForBot(stake, engine, gameId, bot.telegramId, config, seededSet, cardCount)
-                        .catch(err => console.error(`[BotManager] force-fill buy failed for ${bot.telegramId}:`, err.message));
+                    inFlight++;
+                    try {
+                        await this.buyCardsForBot(stake, engine, gameId, bot.telegramId, config, seededSet, cardCount);
+                    } catch (err) {
+                        console.error(`[BotManager] force-fill buy failed for ${bot.telegramId}:`, err.message);
+                    } finally {
+                        inFlight--;
+                    }
                 }
             };
-            await Promise.all(Array.from({ length: Math.min(FORCE_FILL_CONCURRENCY, queue.length) }, worker));
+            const workers = Math.min(FORCE_FILL_CONCURRENCY, targetCount - seededSet.size, queue.length);
+            await Promise.all(Array.from({ length: workers }, worker));
         }
 
         const log = seededSet.size < targetCount ? console.warn : console.log;
@@ -1271,4 +1323,4 @@ function initBotManager(io, engines) {
     return manager;
 }
 
-module.exports = { initBotManager, syncBotPool, dedupeBotNames, BotManager, multiCardPlan, resolveRoundBotCount, hasBotCountRange, MIN_BOTS_PER_ROUND, LOST_RACE, HOT_WAVE_SHARE, HOT_WAVE_MAX_MS, buildCardSelectionProfile, buildRecentNumberWeights, scoreCardNumbers, cardBaseScores, pickHumanLikeCardIds };
+module.exports = { initBotManager, syncBotPool, markRobotsPending, dedupeBotNames, BotManager, multiCardPlan, resolveRoundBotCount, hasBotCountRange, MIN_BOTS_PER_ROUND, LOST_RACE, HOT_WAVE_SHARE, HOT_WAVE_MAX_MS, buildCardSelectionProfile, buildRecentNumberWeights, scoreCardNumbers, cardBaseScores, pickHumanLikeCardIds };
