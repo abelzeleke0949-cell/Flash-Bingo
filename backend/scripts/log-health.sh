@@ -22,7 +22,8 @@ if ! command -v pm2 >/dev/null 2>&1; then
     echo "pm2 not found — run this on the server" >&2
     exit 2
 fi
-pm2 logs "$APP" --lines "$LINES" --nostream --raw > "$LOG" 2>/dev/null
+# pm2 prints a "<file> last N lines:" header per log file — not a log line
+pm2 logs "$APP" --lines "$LINES" --nostream --raw 2>/dev/null | grep -vE '\.pm2/logs/.* last [0-9]+ lines:?$' > "$LOG"
 TOTAL=$(wc -l < "$LOG")
 if [ "$TOTAL" -eq 0 ]; then
     echo "No log lines for '$APP'. Check the name with: pm2 list" >&2
@@ -110,7 +111,7 @@ fi
 ROUNDS=$(grep -c '\[SETTLEMENT\]' "$LOG")
 RESTARTS=$(grep -c 'Not enough players to start' "$LOG")
 echo "  ℹ️  rounds finished: $ROUNDS, countdowns restarted for lack of players: $RESTARTS"
-check problem "Round step failed"                         '\[Countdown\] Failed|\[CardLock\] Failed|\[ClosedRooms\]|\[active-game\] error|countdownStarted error|claimOpened error'
+check problem "Round step failed"                         '\[Countdown\] Failed|\[CardLock\] Failed|\[ClosedRooms\] .*NOT refunded|\[RoundRefund\]|\[AbandonedRounds\] .*(FAILED|NOT refunded)|\[active-game\] error|countdownStarted error|claimOpened error'
 check warning "Round history trim failed"                 '\[RoundHistory\] .*trim failed'
 
 # ------------------------------------------------------------------- robots
@@ -149,6 +150,8 @@ check problem "Ludo table error"                          '\[Ludo\] (Timer on|Sa
 section "Other services"
 check warning "Reward, promotion or agent job failed"     '\[Rewards\] .*failed|\[Promotion\] recordBonusPlay|\[Agent\] (payRoundCommissions|Earnings insert)|\[Wheel\] (Spin|Save) failed|\[Cashback\] (Check|Messages) failed|\[GiftBonus\] (error|Expiry)'
 check warning "Deposit link lookup failed"                '\[DepositLink\]'
+check warning "Deposit not credited automatically"       'Auto-claim failed for|not auto-credited' \
+      "0 or 2+ players share the sender's last 4 digits — the money waits as unclaimed. Run: npm run health (section 5 lists deposits still unclaimed), then claim each one in the dashboard's deposit log"
 check warning "Telegram bot error"                        'Bot Error for|\[AgentBot\] Error|bot launch failed|Failed to set (bot )?commands'
 check warning "Telegram message not delivered"            'Could not send Telegram|Failed notifying|Could not notify|Message to .* failed|\[Broadcast\]' \
       "usually players who blocked the bot — fine in small numbers"
@@ -157,7 +160,7 @@ check warning "Chat assistant error"                      '\[Chat\] Assistant er
 # ---------------------------------------------------------- anything else
 section "Other errors not listed above"
 OTHER=$(grep -iE 'error|failed|exception' "$LOG" \
-    | grep -vE 'CREDIT-GUARD|\[Ludo\]|\[Agent\]|\[Transfer\]|deductBalance|could not afford|\[Promotion\]|\[GiftBonus\]|\[Cashback\]|\[Streak\]|\[Withdrawal\]|\[Cancel WD\]|\[Engine\] Refund|Uncaught|Unhandled|FATAL|Mongo|ECONNREFUSED|ETIMEDOUT|attempt [0-9]+/|SKIP_AUTH|HMAC|webhook|\[Countdown\]|\[CardLock\]|\[ClosedRooms\]|\[active-game\]|\[RoundHistory\]|\[BotManager\]|\[Rewards\]|\[Wheel\]|\[DepositLink\]|Bot Error|\[AgentBot\]|launch failed|set (bot )?commands|Could not send|Failed notifying|Could not notify|Message to|\[Broadcast\]|\[Chat\]')
+    | grep -vE 'RoundRefund|AbandonedRounds|Broadcast complete|Auto-claim failed|not auto-credited|CREDIT-GUARD|\[Ludo\]|\[Agent\]|\[Transfer\]|deductBalance|could not afford|\[Promotion\]|\[GiftBonus\]|\[Cashback\]|\[Streak\]|\[Withdrawal\]|\[Cancel WD\]|\[Engine\] Refund|Uncaught|Unhandled|FATAL|Mongo|ECONNREFUSED|ETIMEDOUT|attempt [0-9]+/|SKIP_AUTH|HMAC|webhook|\[Countdown\]|\[CardLock\]|\[ClosedRooms\]|\[active-game\]|\[RoundHistory\]|\[BotManager\]|\[Rewards\]|\[Wheel\]|\[DepositLink\]|Bot Error|\[AgentBot\]|launch failed|set (bot )?commands|Could not send|Failed notifying|Could not notify|Message to|\[Broadcast\]|\[Chat\]')
 if [ -n "$OTHER" ]; then
     N=$(printf '%s\n' "$OTHER" | wc -l)
     WARNINGS=$((WARNINGS + 1))

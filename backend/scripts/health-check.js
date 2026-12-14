@@ -13,7 +13,8 @@
  *                  duplicate names, robots in closed rooms, robots per round
  *   4. Wallets   — negative balances, bonus above balance, frozen money with
  *                  no withdrawal request behind it
- *   5. Money     — withdrawals waiting too long, transfers stuck half-way
+ *   5. Money     — withdrawals waiting too long, transfers stuck half-way,
+ *                  deposits no player was credited with
  *   6. Ludo      — tables stuck open, payouts that don't add up to the pot
  *
  * Every line is marked:
@@ -30,6 +31,7 @@ const User = require('../models/User');
 const BotRoomConfig = require('../models/BotRoomConfig');
 const Withdrawal = require('../models/Withdrawal');
 const Transfer = require('../models/Transfer');
+const Transaction = require('../models/Transaction');
 const { LudoTable } = require('../models/Ludo');
 const { STAKES } = require('../game/rooms');
 const { computeCommission, commissionRateFor } = require('../game/engine');
@@ -67,27 +69,46 @@ async function checkRooms() {
         .select('status stakePerCard startTime drawnNumbers cards.ownerId')
         .lean();
 
+    // A round is played in a few minutes. One still 'active'/'settling' after
+    // 20 minutes was abandoned by a server restart (a deploy): the game never
+    // resumes it, so its players' stakes are stuck in it.
+    const abandoned = (g) => g.status !== 'waiting' && Date.now() - (g.startTime ? new Date(g.startTime) : createdAt(g)) > 20 * MIN;
+    let abandonedRounds = 0;
+    let abandonedMoney = 0;
+    const abandonedPlayers = new Set();
+
     for (const stake of STAKES) {
         const rounds = open.filter(g => g.stakePerCard === stake);
-        if (rounds.length === 0) {
-            warn(`${stake} birr: no round open — fine while the server is stopped, otherwise the room is stalled`);
-            continue;
+        const stuck = rounds.filter(abandoned);
+        const live = rounds.filter(g => !abandoned(g));
+        const label = `${stake} birr`;
+
+        if (stuck.length > 0) {
+            const playerCards = stuck.flatMap(g => (g.cards || []).filter(c => !isBot(c.ownerId)).map(c => ({ ...c, stake: g.stakePerCard })));
+            const money = round2(playerCards.reduce((s, c) => s + c.stake, 0));
+            playerCards.forEach(c => abandonedPlayers.add(c.ownerId));
+            abandonedRounds += stuck.length;
+            abandonedMoney += money;
+            const oldest = stuck.reduce((a, g) => (createdAt(g) < createdAt(a) ? g : a));
+            bad(`${label}: ${stuck.length} round(s) abandoned by a restart — ${playerCards.length} real-player card(s), ${money} birr never refunded (oldest ${ago(createdAt(oldest))})`);
         }
-        if (rounds.length > 1) {
-            bad(`${stake} birr: ${rounds.length} rounds open at once (expected 1) — players and robots may be split across them`);
-            examples(rounds.map(g => `${g._id} ${g.status}, created ${ago(createdAt(g))}`));
-            continue;
-        }
-        const g = rounds[0];
-        const cards = (g.cards || []).length;
-        const players = new Set((g.cards || []).filter(c => !isBot(c.ownerId)).map(c => c.ownerId)).size;
-        if (g.status === 'active' && g.startTime && Date.now() - new Date(g.startTime) > 20 * MIN) {
-            bad(`${stake} birr: round ${g._id} has been playing since ${ago(g.startTime)} (${(g.drawnNumbers || []).length} numbers called) — looks stuck`);
-        } else if (g.status === 'settling' && g.startTime && Date.now() - new Date(g.startTime) > 30 * MIN) {
-            bad(`${stake} birr: round ${g._id} stuck in 'settling' since it started ${ago(g.startTime)}`);
+
+        const waiting = live.filter(g => g.status === 'waiting');
+        if (live.length === 0) {
+            warn(`${label}: no round open — fine while the server is stopped, otherwise the room is stalled`);
+        } else if (waiting.length > 1) {
+            bad(`${label}: ${waiting.length} rounds waiting at once (expected 1) — players and robots may be split across them`);
+            examples(waiting.map(g => `${g._id}, created ${ago(createdAt(g))}, ${(g.cards || []).length} card(s)`));
         } else {
-            ok(`${stake} birr: 1 round ${g.status} — ${cards} card(s), ${players} real player(s)`);
+            const g = live[live.length - 1];
+            const players = new Set((g.cards || []).filter(c => !isBot(c.ownerId)).map(c => c.ownerId)).size;
+            ok(`${label}: current round ${g.status} — ${(g.cards || []).length} card(s), ${players} real player(s)`);
         }
+    }
+    if (abandonedRounds > 0) {
+        detail(`In total: ${abandonedRounds} abandoned round(s), ${round2(abandonedMoney)} birr of ${abandonedPlayers.size} real player(s).`);
+        detail('See and refund them: node scripts/refund-abandoned-rounds.js   (add --apply to pay)');
+        detail('New ones are refunded automatically at startup since the abandoned-rounds fix.');
     }
 
     const closed = open.filter(g => !STAKES.includes(g.stakePerCard));
@@ -285,7 +306,7 @@ async function checkWallets() {
     if (stuck.length) {
         bad(`${stuck.length} player(s) with frozen money that no pending withdrawal accounts for`);
         examples(stuck.map(x => `${x.u.telegramId} ${x.u.username || ''}: frozen ${x.u.frozenBalance}, stuck ${x.stuck} birr`));
-        detail('Details and how to fix: node scripts/find-stuck-frozen-balances.js');
+        detail('History per player, and how to return it: node scripts/find-stuck-frozen-balances.js');
     }
 
     if (problems === problemsBefore) {
@@ -295,7 +316,7 @@ async function checkWallets() {
 
 // ---------------------------------------------------------------- 5. Money
 async function checkMoneyQueues() {
-    section('5. Withdrawals and transfers');
+    section('5. Withdrawals, transfers and deposits');
     const oldWithdrawals = await Withdrawal.find({ status: 'pending', createdAt: { $lt: new Date(Date.now() - 24 * HOUR) } })
         .select('telegramId amount method createdAt source').sort({ createdAt: 1 }).lean();
     const allPending = await Withdrawal.countDocuments({ status: 'pending' });
@@ -316,6 +337,21 @@ async function checkMoneyQueues() {
     }
     const failedTransfers = await Transfer.countDocuments({ status: 'failed', createdAt: { $gt: new Date(Date.now() - 7 * 24 * HOUR) } });
     if (failedTransfers > 0) warn(`${failedTransfers} transfer(s) failed in the last 7 days — check they were refunded`);
+
+    // Deposits the SMS auto-claim couldn't match to exactly one player
+    // ("Auto-claim failed … found 0/2 matching users" in the logs). The money
+    // arrived but no player has it until an admin claims it.
+    const unclaimed = await Transaction.find({ status: 'unclaimed', receivedAt: { $lt: new Date(Date.now() - 30 * MIN) } })
+        .select('txnId amount senderInfo receivedAt').sort({ receivedAt: -1 }).limit(200).lean();
+    if (unclaimed.length) {
+        const total = round2(unclaimed.reduce((s, t) => s + (t.amount || 0), 0));
+        const recent = unclaimed.filter(t => Date.now() - new Date(t.receivedAt) < 7 * 24 * HOUR);
+        warn(`${unclaimed.length}${unclaimed.length === 200 ? '+' : ''} deposit(s) received but credited to no player (${total} birr) — ${recent.length} in the last 7 days`);
+        examples(unclaimed.map(t => `${t.txnId}: ${t.amount} birr from ${t.senderInfo || 'unknown sender'}, received ${ago(t.receivedAt)}`), 8);
+        detail('Claim each one in the dashboard\'s deposit log (enter the player\'s Telegram ID or phone). Not ours / duplicates can be deleted there.');
+    } else {
+        ok('every deposit older than 30 minutes is credited to a player');
+    }
 }
 
 // ----------------------------------------------------------------- 6. Ludo

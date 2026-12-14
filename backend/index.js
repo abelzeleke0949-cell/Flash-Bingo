@@ -1,5 +1,9 @@
 require('dotenv').config();
 
+// When this server started: rounds created before it were left by the previous
+// run (see refundAbandonedRounds below)
+const SERVER_STARTED_AT = new Date();
+
 // ============================================
 // ENVIRONMENT VALIDATION
 // ============================================
@@ -24,7 +28,7 @@ const { agentBot } = require('./bot/agentBot');
 const agentService = require('./services/agentService');
 const { GameEngine, generateCard, normalizeCardId, maxCardsPerPlayer } = require('./game/engine');
 const { STAKES } = require('./game/rooms');
-const { refundClosedRoomRounds } = require('./services/roomRetirement');
+const { refundClosedRoomRounds, refundAbandonedRounds } = require('./services/roomRetirement');
 const { startGiftExpiryChecks } = require('./services/giftBonusService');
 const rewardsService = require('./services/rewardsService');
 const depositLinks = require('./services/depositLinks');
@@ -129,6 +133,19 @@ mongoose.connect(process.env.MONGO_URI)
         // are refunded to their players
         refundClosedRoomRounds().catch(err =>
             console.error('[ClosedRooms] Refunding closed rooms failed:', err.message)
+        );
+        // Rounds being played when the previous run stopped (e.g. a deploy)
+        // are never resumed — refund their players. Only the last 24 hours:
+        // older ones are handled by scripts/refund-abandoned-rounds.js
+        refundAbandonedRounds({
+            createdBefore: SERVER_STARTED_AT,
+            createdAfter: new Date(SERVER_STARTED_AT.getTime() - 24 * 60 * 60 * 1000)
+        }).then(r => {
+            if (r.rounds > 0 || r.skippedWithWinners.length > 0) {
+                console.log(`[AbandonedRounds] ${r.rounds} round(s) left by the last restart refunded: ${r.refunded} birr to ${r.players} player(s)${r.skippedWithWinners.length ? `, ${r.skippedWithWinners.length} with winners left for a manual check` : ''}`);
+            }
+        }).catch(err =>
+            console.error('[AbandonedRounds] Refunding rounds left by the last restart FAILED:', err.message)
         );
         // Gift bonuses whose hour is up: kept if played, otherwise taken back
         startGiftExpiryChecks();
