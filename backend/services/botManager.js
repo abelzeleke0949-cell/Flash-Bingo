@@ -120,26 +120,29 @@ function multiCardPlan(stake, targetCount) {
 //  4. Winner cards — card numbers that keep winning in this room. Only wins
 //     on the same deck shuffle count: after a shuffle a number is a new grid.
 // Rounds studied for hot numbers; the newest counts 1, each older x DECAY
-const RECENT_DRAW_ROUNDS = 20;
+const RECENT_DRAW_ROUNDS = 35;
 const RECENT_DRAW_DECAY = 0.85;
 // The first call of a round weighs (1 + EARLY_CALL_BONUS)x, the last call 1x
-const EARLY_CALL_BONUS = 0.5;
+const EARLY_CALL_BONUS = 0.7;
 // A called number that was on a winning card weighs (1 + this)x
-const WINNING_NUMBER_BONUS = 0.5;
+const WINNING_NUMBER_BONUS = 0.8;
 // Rounds studied for winner cards (a longer memory than hot numbers)
 const WINNER_CARD_ROUNDS = 200;
 const WINNER_CARD_DECAY = 0.98;
 // Mix of the signals in a card's score (each signal is 0..1; these sum to 1)
-const SCORE_WEIGHT_NUMBERS = 0.35;
-const SCORE_WEIGHT_LINES = 0.35;
+// Lines weight is highest: a completed line is the win condition, so cards
+// with hot numbers packed into the same row/col/diagonal are worth more than
+// cards with the same numbers scattered across different lines.
+const SCORE_WEIGHT_NUMBERS = 0.25;
+const SCORE_WEIGHT_LINES = 0.45;
 const SCORE_WEIGHT_WINNER_CARD = 0.30;
 // Share of a room's robots that buy in the first few seconds of the countdown
 // (HOT_WAVE_MIN_MS..HOT_WAVE_MAX_MS), in every room. Robots take the best free
 // card at the moment they buy, so this wave gets the hottest cards before
 // players can. The rest keep the normal staggered timing.
-const HOT_WAVE_SHARE = 0.3;
+const HOT_WAVE_SHARE = 0.55;
 const HOT_WAVE_MIN_MS = 300;
-const HOT_WAVE_MAX_MS = 3000;
+const HOT_WAVE_MAX_MS = 1800;
 // A robot whose picked card was bought by someone else in the same instant
 // picks again (the next best free card) up to this many times in total,
 // instead of sitting the round out
@@ -147,10 +150,9 @@ const BOT_PICK_ATTEMPTS = 3;
 // purchaseBotCards result when another buyer got one of the cards first (the
 // robot was refunded). Never leaves buyCardsForBot, which retries on it.
 const LOST_RACE = 'lost-race';
-// How much a robot trusts its own ranking: 0 = always the single
-// best-scoring card (every robot would pick the same one), 1 = fully random.
-// A little noise keeps robot choices varied the way human choices are.
-const HUMAN_CARD_CHOICE_JITTER = 0.15;
+// How much a robot trusts its own ranking: lower = more decisive card picks,
+// robots converge on the genuinely best cards rather than spreading randomly.
+const HUMAN_CARD_CHOICE_JITTER = 0.08;
 
 // The 12 lines of a 5x5 card (flat row-major indexes): 5 rows, 5 columns,
 // 2 diagonals
