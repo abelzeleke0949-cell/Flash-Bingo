@@ -1598,7 +1598,8 @@ export default function App() {
                 <tbody>
                   {gamesData.recentFinished && gamesData.recentFinished.map((g) => {
                     const winners = g.winners || [];
-                    if (winners.length === 0) {
+                    const blocked = g.blockedPlayers || [];
+                    if (winners.length === 0 && blocked.length === 0) {
                       return (
                         <tr key={g._id}>
                           <td><code style={{ fontSize: '0.85rem' }}>{String(g._id).slice(-8)}</code></td>
@@ -1630,6 +1631,16 @@ export default function App() {
                                   )}
                                 </div>
                               ))}
+                              {blocked.map((b, idx) => (
+                                <div key={`b-${idx}`} style={{ display: 'flex', alignItems: 'center', gap: '6px', flexWrap: 'wrap' }}>
+                                  <span className="badge badge-success">👤 Real</span>
+                                  <span style={{ fontWeight: 700 }}>{b.name || 'Unknown'}</span>
+                                  <span style={{ color: 'var(--text-muted)', fontSize: '0.8rem' }}>Card #{b.cardId}</span>
+                                  <span className="badge" style={{ background: 'rgba(244, 63, 94, 0.15)', color: 'var(--rose)' }} title="Had a valid bingo but robot won first — not paid">
+                                    🚫 Blocked by robot
+                                  </span>
+                                </div>
+                              ))}
                             </div>
                           </td>
                           <td>
@@ -1638,6 +1649,11 @@ export default function App() {
                                 {w.notPaid
                                   ? <span className="badge" style={{ background: 'rgba(244, 63, 94, 0.15)', color: 'var(--rose)' }}>{w.amount || 0} ETB share — not paid</span>
                                   : <span className="badge badge-success">+{w.amount || 0} ETB</span>}
+                              </div>
+                            ))}
+                            {blocked.map((b, idx) => (
+                              <div key={`bp-${idx}`}>
+                                <span className="badge" style={{ background: 'rgba(244, 63, 94, 0.15)', color: 'var(--rose)' }}>0 ETB — not paid</span>
                               </div>
                             ))}
                           </td>

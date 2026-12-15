@@ -673,8 +673,8 @@ router.get('/games', async (req, res) => {
         const winnerQuery = { status: 'finished', winners: { $exists: true, $ne: [] } };
         if (req.query.winners === 'real') winnerQuery.winners = { $elemMatch: { userId: { $not: ROBOT_ID } } };
         if (req.query.winners === 'robot') winnerQuery['winners.userId'] = ROBOT_ID;
-        // Rounds where a real player won together with a robot but wasn't paid
-        if (req.query.winners === 'notpaid') winnerQuery.winners = { $elemMatch: { notPaid: true } };
+        // Rounds where a real player was blocked by a robot win (had a valid bingo but wasn't paid)
+        if (req.query.winners === 'notpaid') winnerQuery['blockedPlayers.0'] = { $exists: true };
         // Only the newest HISTORY_MAX rounds are listed; older rounds stay in
         // the database (robot card selection and the audit scripts read them).
         const HISTORY_MAX = 50;
@@ -688,7 +688,7 @@ router.get('/games', async (req, res) => {
                     .sort({ startTime: -1 })
                     .skip(histSkip)
                     .limit(histTake)
-                    .select('stakePerCard startTime winners')
+                    .select('stakePerCard startTime winners blockedPlayers')
                     .lean()
                 : [],
             Game.countDocuments(winnerQuery),

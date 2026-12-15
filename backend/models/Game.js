@@ -19,6 +19,15 @@ const gameSchema = new mongoose.Schema({
         // won the round (engine.creditWinners) — shown in the admin dashboard
         notPaid: Boolean
     }],
+    // Real players who had a valid bingo but were blocked because a robot
+    // claimed first (WIN-GUARD in engine.claimBingoCorrect). Recorded so
+    // the admin dashboard can show these rounds under "⚠️ Won with robot, not paid".
+    blockedPlayers: [{
+        userId:  String,
+        name:    String,
+        cardId:  String,
+        blockedAt: Date,
+    }],
     cards: [{
         cardId: { type: String },
         ownerId: { type: String, required: true },

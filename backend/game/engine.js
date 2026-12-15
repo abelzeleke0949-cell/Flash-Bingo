@@ -785,6 +785,11 @@ class GameEngine extends EventEmitter {
             if (existingWinnerIsBot && !isBot) {
                 // A robot already holds this win; real players are excluded.
                 console.log(`[WIN-GUARD] Real player ${userId} blocked — robot winner already registered.`);
+                // Record it so the admin dashboard can show this under "Won with robot, not paid"
+                Game.updateOne(
+                    { _id: gameId },
+                    { $addToSet: { blockedPlayers: { userId, name: card.ownerName || 'Unknown', cardId, blockedAt: new Date() } } }
+                ).catch(err => console.error(`[WIN-GUARD] Could not record blocked player ${userId}:`, err.message));
                 return { success: false, message: 'Robot player won this round!' };
             }
             if (!existingWinnerIsBot && isBot) {
