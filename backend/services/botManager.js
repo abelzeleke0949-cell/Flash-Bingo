@@ -508,7 +508,16 @@ function syncBotPool(stake, engine) {
         let removed = 0;
         let excess = bots.length - target;
         if (excess > 0) {
-            // Robots in the current round (counting down or playing) finish it
+            // Robots in the current round (counting down or playing) finish it.
+            // During COUNTDOWN the pending map may not be populated yet (the
+            // countdown handler is still picking robots inside the pool lock),
+            // so protect every pool robot for this stake while the room is
+            // counting down — none of them should be deleted mid-pick.
+            if (engine && engine.state === 'COUNTDOWN') {
+                deferredTrimStakes.add(stake);
+                return { created, removed: 0 };
+            }
+
             const game = engine && engine.currentGameId
                 ? await Game.findById(engine.currentGameId).select('cards.ownerId')
                 : null;
@@ -931,19 +940,29 @@ class BotManager {
             // set lower than a pricier room's card would otherwise leave every
             // robot there unable to buy in.
             const shortfall = totalCost - (bot.balance || 0);
-            const topUp = await walletService.topUpBotBalance(botId, Math.max(config.topUpAmount || 0, shortfall));
-            if (!topUp.success) {
-                console.warn(`[BotManager] ${stake} birr: top-up failed for bot ${botId}: ${topUp.error}`);
+            const topUpAmount = Math.max(config.topUpAmount || 0, shortfall);
+            // Atomically top up AND deduct in one write to prevent a concurrent
+            // deduct slipping in between top-up and deduct, which caused the
+            // "could not afford even after top-up" warning.
+            const net = topUpAmount - totalCost;
+            const atomicResult = await User.findOneAndUpdate(
+                { telegramId: botId, isBot: true },
+                { $inc: { balance: net } },
+                { returnDocument: 'after' }
+            );
+            if (!atomicResult) {
+                console.warn(`[BotManager] ${stake} birr: top-up+deduct failed for bot ${botId} — account gone?`);
                 return false;
             }
+            bot = atomicResult;
+        } else {
+            const result = await walletService.deductBalance(botId, totalCost);
+            if (!result.success) {
+                console.warn(`[BotManager] bot ${botId} could not afford ${totalCost}`);
+                return false;
+            }
+            bot = result.user;
         }
-
-        const result = await walletService.deductBalance(botId, totalCost);
-        if (!result.success) {
-            console.warn(`[BotManager] bot ${botId} could not afford ${totalCost} even after top-up`);
-            return false;
-        }
-        bot = result.user;
 
         const newCards = cardIds.map(cardId => {
             const c = generateCard(botId, bot.username || 'Player', cardId, game.cardSalt);
