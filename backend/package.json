@@ -8,7 +8,8 @@
     "dev": "nodemon index.js",
     "test": "node --test \"test/**/*.test.js\"",
     "health": "node scripts/health-check.js",
-    "health:logs": "bash scripts/log-health.sh"
+    "health:logs": "bash scripts/log-health.sh",
+    "robots": "node scripts/robot-check.js"
   },
   "keywords": [
     "bingo",
