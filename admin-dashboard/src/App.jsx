@@ -2794,6 +2794,16 @@ export default function App() {
           </div>
         </div>
       )}
+      <footer className="app-credit">
+        <a
+          className="app-credit-link"
+          href="https://t.me/Abel751"
+          target="_blank"
+          rel="noopener noreferrer"
+        >
+          &copy; Made by <span className="app-credit-name">AbelZ</span>
+        </a>
+      </footer>
     </div>
   );
 }

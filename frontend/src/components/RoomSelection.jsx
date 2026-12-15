@@ -295,6 +295,23 @@ export default function RoomSelection({ onSelectRoom, roomStatuses }) {
           ))}
         </svg>
       )}
+      <footer className="app-credit">
+        <a
+          className="app-credit-link"
+          href="https://t.me/Abel751"
+          target="_blank"
+          rel="noopener noreferrer"
+          onClick={(e) => {
+            const tg = window.Telegram?.WebApp;
+            if (tg?.openTelegramLink) {
+              e.preventDefault();
+              tg.openTelegramLink('https://t.me/Abel751');
+            }
+          }}
+        >
+          &copy; Made by <span className="app-credit-name">AbelZ</span>
+        </a>
+      </footer>
     </div>
   );
 }

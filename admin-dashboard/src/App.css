@@ -561,3 +561,24 @@
     width: 85vw;
   }
 }
+
+/* ── App credit footer ── */
+.app-credit {
+  text-align: center;
+  padding: 18px 0 10px;
+  font-size: 0.78rem;
+}
+.app-credit-link {
+  color: var(--text-secondary);
+  text-decoration: none;
+  opacity: 0.55;
+  transition: opacity 0.2s;
+}
+.app-credit-link:hover,
+.app-credit-link:active {
+  opacity: 1;
+}
+.app-credit-name {
+  font-weight: 700;
+  color: var(--text-primary);
+}

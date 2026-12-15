@@ -2335,3 +2335,24 @@ body {
   min-width: 48px;
   text-align: center;
 }
+
+/* ── App credit footer ── */
+.app-credit {
+  text-align: center;
+  padding: 18px 0 10px;
+  font-size: 0.78rem;
+}
+.app-credit-link {
+  color: var(--text-muted);
+  text-decoration: none;
+  opacity: 0.6;
+  transition: opacity 0.2s;
+}
+.app-credit-link:hover,
+.app-credit-link:active {
+  opacity: 1;
+}
+.app-credit-name {
+  font-weight: 700;
+  color: var(--text-color);
+}
