@@ -1164,8 +1164,6 @@ router.get('/bot-config', async (req, res) => {
                 stake,
                 enabled:       c ? c.enabled       : false,
                 botCount:      c ? c.botCount       : 0,
-                botCountMin:   c?.botCountMin  ?? null,
-                botCountMax:   c?.botCountMax  ?? null,
                 topUpAmount:   c ? c.topUpAmount    : 1000,
                 markDelayMin:  c?.markDelayMin  ?? 0,
                 markDelayMax:  c?.markDelayMax  ?? 20,
@@ -1186,47 +1184,15 @@ router.put('/bot-config/:stake', async (req, res) => {
             return res.status(400).json({ error: 'Invalid stake room' });
         }
 
-        const { enabled, botCount, botCountMin, botCountMax, topUpAmount, markDelayMin, markDelayMax, claimDelayMin, claimDelayMax } = req.body;
-        // Robot counts must be whole numbers >= 0. isNaN() alone let through
+        const { enabled, botCount, topUpAmount, markDelayMin, markDelayMax, claimDelayMin, claimDelayMax } = req.body;
+        // The robot count must be a whole number >= 0. isNaN() alone let through
         // '' / true / [] (all coerce to a number) and decimals like 12.5,
         // which would have produced a fractional robot count.
         const isWholeCount = v =>
             (typeof v === 'number' || (typeof v === 'string' && v.trim() !== '')) &&
             Number.isInteger(Number(v)) && Number(v) >= 0;
         if (botCount !== undefined && !isWholeCount(botCount)) {
-            return res.status(400).json({ error: 'Robot count (pool) must be a whole number, 0 or more' });
-        }
-        // Range ends: undefined = leave as stored, null or '' = clear
-        const rangeIn = v => (v === undefined ? undefined : (v === null || v === '' ? null : v));
-        const minIn = rangeIn(botCountMin);
-        const maxIn = rangeIn(botCountMax);
-        if (minIn != null && !isWholeCount(minIn)) {
-            return res.status(400).json({ error: 'Range Min must be a whole number, 0 or more' });
-        }
-        if (maxIn != null && !isWholeCount(maxIn)) {
-            return res.status(400).json({ error: 'Range Max must be a whole number, 0 or more' });
-        }
-        // Check the settings as they will be after this save — fields not
-        // sent keep their stored value — so a partial save (e.g. lowering
-        // only the pool) can't leave Max above the pool, or one end set
-        // without the other.
-        const existing = await BotRoomConfig.findOne({ stake }).lean();
-        const finalPool = botCount !== undefined ? Number(botCount) : (existing?.botCount ?? 0);
-        const finalMin = minIn !== undefined ? (minIn === null ? null : Number(minIn)) : (existing?.botCountMin ?? null);
-        const finalMax = maxIn !== undefined ? (maxIn === null ? null : Number(maxIn)) : (existing?.botCountMax ?? null);
-        if ((finalMin === null) !== (finalMax === null)) {
-            return res.status(400).json({ error: 'Set both range Min and Max, or leave both blank for a fixed count' });
-        }
-        if (finalMin !== null) {
-            if (finalMin > finalMax) {
-                return res.status(400).json({ error: 'Range Min cannot be more than Max' });
-            }
-            if (finalMax < 1) {
-                return res.status(400).json({ error: 'Range Max must be at least 1' });
-            }
-            if (finalMax > finalPool) {
-                return res.status(400).json({ error: `Robot count (pool) must be at least the range Max (${finalMax})` });
-            }
+            return res.status(400).json({ error: 'Robot count must be a whole number, 0 or more' });
         }
         if (topUpAmount !== undefined && (isNaN(topUpAmount) || topUpAmount <= 0)) {
             return res.status(400).json({ error: 'Invalid top-up amount' });
@@ -1256,8 +1222,6 @@ router.put('/bot-config/:stake', async (req, res) => {
         const update = {};
         if (enabled !== undefined) update.enabled = !!enabled;
         if (botCount !== undefined) update.botCount = Number(botCount);
-        if (minIn !== undefined) update.botCountMin = minIn === null ? null : Number(minIn);
-        if (maxIn !== undefined) update.botCountMax = maxIn === null ? null : Number(maxIn);
         if (topUpAmount !== undefined) update.topUpAmount = Number(topUpAmount);
         if (markDelayMin  !== undefined) update.markDelayMin  = Number(markDelayMin);
         if (markDelayMax  !== undefined) update.markDelayMax  = Number(markDelayMax);

@@ -410,7 +410,7 @@ export default function App() {
         setBotConfigs(configData.configs || []);
         const drafts = {};
         (configData.configs || []).forEach(c => {
-        drafts[c.stake] = { enabled: c.enabled, botCount: c.botCount, botCountMin: c.botCountMin, botCountMax: c.botCountMax, topUpAmount: c.topUpAmount, markDelayMin: c.markDelayMin, markDelayMax: c.markDelayMax, claimDelayMin: c.claimDelayMin, claimDelayMax: c.claimDelayMax };
+        drafts[c.stake] = { enabled: c.enabled, botCount: c.botCount, topUpAmount: c.topUpAmount, markDelayMin: c.markDelayMin, markDelayMax: c.markDelayMax, claimDelayMin: c.claimDelayMin, claimDelayMax: c.claimDelayMax };
         });
         setBotConfigDrafts(drafts);
         setBotNames(namesData.names || []);
@@ -878,35 +878,10 @@ export default function App() {
       return;
     }
 
-    // Validate the per-round range (same rules the server enforces)
-    const isWhole = (v) => Number.isInteger(Number(v)) && Number(v) >= 0;
-    if (!isWhole(draft.botCount)) {
-      alert('❌ Robot count (pool) must be a whole number, 0 or more.');
+    // Same rule the server enforces
+    if (!Number.isInteger(Number(draft.botCount)) || Number(draft.botCount) < 0) {
+      alert('❌ Robot count must be a whole number, 0 or more.');
       return;
-    }
-    const hasMin = draft.botCountMin !== '' && draft.botCountMin !== null && draft.botCountMin !== undefined;
-    const hasMax = draft.botCountMax !== '' && draft.botCountMax !== null && draft.botCountMax !== undefined;
-    if (hasMin !== hasMax) {
-      alert('❌ Fill in both Min and Max, or leave both blank for a fixed count.');
-      return;
-    }
-    if (hasMin && hasMax) {
-      if (!isWhole(draft.botCountMin) || !isWhole(draft.botCountMax)) {
-        alert('❌ Min and Max must be whole numbers, 0 or more.');
-        return;
-      }
-      if (Number(draft.botCountMin) > Number(draft.botCountMax)) {
-        alert('❌ Min cannot be more than Max.');
-        return;
-      }
-      if (Number(draft.botCountMax) < 1) {
-        alert('❌ Max must be at least 1.');
-        return;
-      }
-      if (Number(draft.botCountMax) > Number(draft.botCount)) {
-        alert(`❌ Robot count (pool) must be at least the Max (${draft.botCountMax}).`);
-        return;
-      }
     }
 
     try {
@@ -915,8 +890,6 @@ export default function App() {
         body: JSON.stringify({
           enabled: !!draft.enabled,
           botCount: Number(draft.botCount),
-          botCountMin: hasMin ? Number(draft.botCountMin) : null,
-          botCountMax: hasMax ? Number(draft.botCountMax) : null,
           topUpAmount: Number(draft.topUpAmount),
           markDelayMin:  Number(draft.markDelayMin  ?? 0),
           markDelayMax:  Number(draft.markDelayMax  ?? 20),
@@ -1869,8 +1842,7 @@ export default function App() {
                   <tr>
                     <th>Room</th>
                     <th>Enabled</th>
-                    <th>Bot Count (Pool)</th>
-                    <th>Count Range / Round</th>
+                    <th>Robots per Round</th>
                     <th>Auto Top-Up Amount</th>
                     <th>Reaction Speed (ms)</th>
                     <th>Action</th>
@@ -1898,36 +1870,6 @@ export default function App() {
                             value={draft.botCount}
                             onChange={(e) => handleBotDraftChange(c.stake, 'botCount', e.target.value)}
                           />
-                        </td>
-                        <td>
-                          <div style={{ display: 'flex', flexDirection: 'column', gap: '6px' }}>
-                            <div style={{ display: 'flex', alignItems: 'center', gap: '6px', fontSize: '0.8rem' }}>
-                              <span style={{ color: 'var(--text-secondary)', minWidth: '30px' }}>Min:</span>
-                              <input
-                                type="number" min="0" placeholder="—" className="input-field"
-                                style={{ width: '65px' }}
-                                value={draft.botCountMin ?? ''}
-                                onChange={(e) => handleBotDraftChange(c.stake, 'botCountMin', e.target.value === '' ? null : e.target.value)}
-                              />
-                              <span style={{ color: 'var(--text-secondary)' }}>–</span>
-                              <input
-                                type="number" min="1" placeholder="—" className="input-field"
-                                style={{ width: '65px' }}
-                                value={draft.botCountMax ?? ''}
-                                onChange={(e) => handleBotDraftChange(c.stake, 'botCountMax', e.target.value === '' ? null : e.target.value)}
-                              />
-                              <span style={{ color: 'var(--text-secondary)', minWidth: '30px' }}>Max</span>
-                            </div>
-                            <span style={{ color: 'var(--text-secondary)', fontSize: '0.72rem' }}>
-                              {(draft.botCountMin != null && draft.botCountMax != null)
-                                ? (Number(draft.botCountMin) === Number(draft.botCountMax)
-                                    ? `📌 Always ${draft.botCountMin} robots per round`
-                                    : `🎲 ${draft.botCountMin}–${draft.botCountMax} robots per round`)
-                                : (draft.botCountMin != null || draft.botCountMax != null)
-                                  ? '⚠️ Fill in both Min and Max'
-                                  : '📌 Fixed count (clear both to disable range)'}
-                            </span>
-                          </div>
                         </td>
                         <td>
                           <input

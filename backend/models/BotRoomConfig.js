@@ -6,13 +6,8 @@ const mongoose = require('mongoose');
 const botRoomConfigSchema = new mongoose.Schema({
     stake: { type: Number, required: true, unique: true },
     enabled: { type: Boolean, default: false },
+    // Robots in every round of this room — the same count each round
     botCount: { type: Number, default: 0 },
-    // Optional range: when both are set the round picks a random count
-    // between botCountMin and botCountMax (inclusive) so the pot size
-    // varies naturally game after game without manual changes.
-    // botCount stays as the pool ceiling — it must be >= botCountMax.
-    botCountMin: { type: Number, default: null },
-    botCountMax: { type: Number, default: null },
     topUpAmount: { type: Number, default: 1000 },
     // Per-room bot reaction speed (ms). Lower = faster bots.
     // Defaults match the BOT_MARK_DELAY_MS / BOT_CLAIM_DELAY_MS constants.

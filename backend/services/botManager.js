@@ -21,41 +21,13 @@ const { generateCard, TOTAL_CARDS, linesRequiredFor, maxCardsPerPlayer, COUNTDOW
 const FORCE_FILL_AT_SECONDS = COUNTDOWN_SECONDS - 5;
 const MIN_BOTS_PER_ROUND = 2; // floor so a misconfigured botCount can never strand the countdown
 
-// Pick the number of robots to use this round.
-// When botCountMin and botCountMax are both set, a random integer in that
-// range (inclusive) is returned — different every round so the pot size
-// varies without manual intervention. Falls back to botCount when no range
-// is configured, keeping existing rooms unchanged.
-//
-// Defensive against bad stored values (strings, decimals, negatives,
-// min > max, max above the pool, only one end set): anything unusable falls
-// back to the fixed pool count instead of producing NaN or a fractional
-// robot count. Uses crypto.randomInt so the count can't be predicted from
-// earlier rounds.
-function toWholeCount(value) {
-    if (value === null || value === undefined || value === '') return null;
-    const n = Number(value);
-    return Number.isFinite(n) && n >= 0 ? Math.floor(n) : null;
-}
-
-function hasBotCountRange(config) {
-    return toWholeCount(config.botCountMin) !== null && toWholeCount(config.botCountMax) !== null;
-}
-
+// The number of robots in a round: the room's saved robot count, the same
+// every round. (A per-round Min–Max range existed briefly and was removed;
+// any botCountMin/botCountMax still stored in the database is ignored.)
+// A bad stored value gives 0 rather than NaN or a fractional count.
 function resolveRoundBotCount(config) {
-    const pool = toWholeCount(config.botCount) || 0;
-    if (!hasBotCountRange(config)) return pool;
-
-    let lo = toWholeCount(config.botCountMin);
-    let hi = toWholeCount(config.botCountMax);
-    if (lo > hi) [lo, hi] = [hi, lo];
-    // Never ask for more robots than the pool holds
-    if (pool > 0) {
-        hi = Math.min(hi, pool);
-        lo = Math.min(lo, hi);
-    }
-    if (lo === hi) return lo;
-    return crypto.randomInt(lo, hi + 1); // upper bound is exclusive
+    const n = Number(config.botCount);
+    return Number.isFinite(n) && n > 0 ? Math.floor(n) : 0;
 }
 
 // Game statuses in which marking and claiming still count — the same ones
@@ -656,13 +628,13 @@ class BotManager {
         return BotRoomConfig.findOne({ stake }).lean();
     }
 
-    // This round's robot count. Drawn once per game and reused when the
-    // countdown restarts, unless the admin changed the count settings in
-    // between (then a fresh draw applies). Never below the robots already
+    // This round's robot count, fixed when the round's first countdown starts and
+    // kept if the countdown restarts, unless the admin changed the robot count
+    // in between. Never below the robots already
     // bought in — those can't be taken back out of the round.
     roundTargetCount(stake, gameId, config, alreadySeeded) {
         const key = String(gameId);
-        const settingsKey = `${config.botCount}|${config.botCountMin}|${config.botCountMax}`;
+        const settingsKey = String(config.botCount);
         const cached = this.roundCountByStake.get(stake);
         const count = (cached && cached.gameId === key && cached.settingsKey === settingsKey)
             ? cached.count
@@ -718,9 +690,6 @@ class BotManager {
             return;
         }
 
-        // Pick this round's robot count — random within [botCountMin, botCountMax]
-        // when a range is configured, otherwise the fixed botCount value.
-        // This makes the pot size vary naturally game after game.
         const gameMap = this.seededByStake.get(stake);
         let seededSet = gameMap.get(String(gameId));
         if (!seededSet) {
@@ -729,8 +698,7 @@ class BotManager {
         }
 
         const targetCount = this.roundTargetCount(stake, gameId, config, seededSet.size);
-        const rangeNote = hasBotCountRange(config) ? `, range ${config.botCountMin}–${config.botCountMax}` : '';
-        console.log(`[BotManager] ${stake} birr: this round using ${targetCount} robots (pool: ${config.botCount}${rangeNote}, already in: ${seededSet.size})`);
+        console.log(`[BotManager] ${stake} birr: this round using ${targetCount} robots (robot count: ${config.botCount}, already in: ${seededSet.size})`);
 
         const bots = await ensureBotPool(stake, targetCount);
         // Warm the round-history cache while robots are still being picked, so
@@ -1323,4 +1291,4 @@ function initBotManager(io, engines) {
     return manager;
 }
 
-module.exports = { initBotManager, syncBotPool, markRobotsPending, dedupeBotNames, BotManager, multiCardPlan, resolveRoundBotCount, hasBotCountRange, MIN_BOTS_PER_ROUND, LOST_RACE, HOT_WAVE_SHARE, HOT_WAVE_MAX_MS, buildCardSelectionProfile, buildRecentNumberWeights, scoreCardNumbers, cardBaseScores, pickHumanLikeCardIds };
+module.exports = { initBotManager, syncBotPool, markRobotsPending, dedupeBotNames, BotManager, multiCardPlan, resolveRoundBotCount, MIN_BOTS_PER_ROUND, LOST_RACE, HOT_WAVE_SHARE, HOT_WAVE_MAX_MS, buildCardSelectionProfile, buildRecentNumberWeights, scoreCardNumbers, cardBaseScores, pickHumanLikeCardIds };
