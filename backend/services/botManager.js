@@ -17,8 +17,8 @@ const BotName = require('../models/BotName');
 const walletService = require('../services/walletService');
 const { generateCard, TOTAL_CARDS, linesRequiredFor, maxCardsPerPlayer, COUNTDOWN_SECONDS } = require('../game/engine');
 
-// Guarantee the room is full 10 seconds before the countdown ends (45s countdown -> 35s)
-const FORCE_FILL_AT_SECONDS = COUNTDOWN_SECONDS - 10;
+// Guarantee the room is full 5 seconds before the countdown ends (45s countdown -> 40s)
+const FORCE_FILL_AT_SECONDS = COUNTDOWN_SECONDS - 5;
 const MIN_BOTS_PER_ROUND = 2; // floor so a misconfigured botCount can never strand the countdown
 
 // Pick the number of robots to use this round.
@@ -165,7 +165,7 @@ const SCORE_WEIGHT_WINNER_CARD = 0.30;
 // (HOT_WAVE_MIN_MS..HOT_WAVE_MAX_MS), in every room. Robots take the best free
 // card at the moment they buy, so this wave gets the hottest cards before
 // players can. The rest keep the normal staggered timing.
-const HOT_WAVE_SHARE = 0.45;
+const HOT_WAVE_SHARE = 0.3;
 const HOT_WAVE_MIN_MS = 300;
 const HOT_WAVE_MAX_MS = 3000;
 // A robot whose picked card was bought by someone else in the same instant
