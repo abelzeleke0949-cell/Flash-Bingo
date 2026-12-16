@@ -419,7 +419,9 @@ io.on('connection', (socket) => {
         const userId = socket.user?.telegramId;
         if (!userId || !engines[stake]) return reply({ success: false });
         console.log(`[Socket] reserve-card request: cardNum=${cardNum}, stake=${stake}, userId=${userId}`);
-        const vipLimit = cardLimitFor(socket.user) ?? null;
+        // Look up the full user doc to check VIP phone number
+        const dbUser = await User.findOne({ telegramId: userId }).select('phoneNumber').lean();
+        const vipLimit = cardLimitFor(dbUser) ?? null;
         const success = await engines[stake].reserveCard(cardNum, userId, vipLimit); // engine validates the card number
         console.log(`[Socket] reserve-card result: ${success}`);
         reply({ success });
@@ -851,7 +853,18 @@ app.post('/api/buy-cards', requireTelegramAuth, financialLimiter, async (req, re
     }
 
     const totalCost = game.stakePerCard * cardIds.length;
-    
+
+    // Look up the full user to check VIP card limit before spending money
+    const userDoc = await User.findOne({ telegramId }).select('phoneNumber').lean();
+    const maxCards = cardLimitFor(userDoc) ?? maxCardsPerPlayer(game.stakePerCard);
+
+    // Fast pre-check on card limit before the deduct — avoids a deduct+refund
+    // round-trip in the common case where the player is already at their limit
+    const userExistingCardsFast = game.cards.filter(c => c.ownerId === telegramId).length;
+    if (userExistingCardsFast + cardIds.length > maxCards) {
+        return res.status(400).json({ error: `Maximum ${maxCards} cards per player per game` });
+    }
+
     // ATOMIC balance deduction - prevents race conditions
     const result = await walletService.deductBalance(telegramId, totalCost);
     
@@ -877,9 +890,8 @@ app.post('/api/buy-cards', requireTelegramAuth, financialLimiter, async (req, re
         return res.status(400).json({ error: 'Some cards are already taken by another player' });
     }
 
-    // Check max card limit per user per game
+    // Check max card limit per user per game (re-check after deduct using atomic $expr below)
     const userExistingCards = game.cards.filter(c => c.ownerId === telegramId).length;
-    const maxCards = cardLimitFor(user) ?? maxCardsPerPlayer(game.stakePerCard);
     if (userExistingCards + cardIds.length > maxCards) {
         await walletService.addBalance(telegramId, totalCost);
         return res.status(400).json({ error: `Maximum ${maxCards} cards per player per game` });
