@@ -505,7 +505,7 @@ app.post('/api/user', requireTelegramAuth, async (req, res) => {
         return res.status(404).json({ error: 'User not found. Please register via bot.' });
     }
     
-    res.json(user);
+    res.json({ ...user.toObject(), cardLimit: cardLimitFor(user) });
 });
 
 // The running deposit-bonus promotion for the mini app's header banner, or

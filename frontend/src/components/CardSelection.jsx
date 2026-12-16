@@ -77,13 +77,14 @@ export default function CardSelection({ gameState, user, roomStake, socket, onBu
         socket.emit('release-card', { cardNum: num, stake: roomStake, userId: user.telegramId });
       }
     } else {
-      const limit = maxCardsPerPlayer(roomStake);
+      const limit = user?.cardLimit ?? maxCardsPerPlayer(roomStake);
       if (selectedCards.length < limit) {
         setSelectedCards([...selectedCards, num]);
         reserveCard(num);
       } else {
-        setError(`ቢበዛ እስከ ${limit} ካርዶችን ብቻ መምረጥ ይችላሉ!`);
+        setError(`�%��%��<> �S��^�S" ${limit} �S��^-�<�%��S �%��%� �^~�^?�^"�O� �<-�%��^<�^%!`);
       }
+    }
     }
   };
 
@@ -111,7 +112,7 @@ export default function CardSelection({ gameState, user, roomStake, socket, onBu
 
   const handleBuy = async () => {
     if (selectedCards.length === 0) {
-      setError("እባክዎ ቢያንስ አንድ ካርድ ይምረጡ!");
+      setError("�S��%��S-�<Z �%��<��S�^� �S��S�<� �S��^-�<� �<-�^?�^"�O�!");
       return;
     }
     
@@ -127,10 +128,10 @@ export default function CardSelection({ gameState, user, roomStake, socket, onBu
       if (data.success) {
         onBuy(data.cards, data.balance);
       } else {
-        setError(data.error || "ግዢ አልተሳካም");
+        setError(data.error || "�O?�<� �S��^?�%��^3�S��^?");
       }
     } catch (e) {
-      setError("ካርዶችን በመግዛት ላይ ስህተት ተፈጥሯል");
+      setError("�S��^-�<�%��S �%��^~�O?�<>�%� �^<�<- �^�^.�%��%� �%��?^�O��^_�^?");
       console.error('Buy cards error:', e);
     }
     
@@ -140,7 +141,7 @@ export default function CardSelection({ gameState, user, roomStake, socket, onBu
   const totalCost = selectedCards.length * (gameState?.stakePerCard || roomStake || 10);
   const canAfford = user.balance >= totalCost;
   const countdownActive = gameState?.countdown > 0;
-  const maxCards = maxCardsPerPlayer(roomStake);
+  const maxCards = user?.cardLimit ?? maxCardsPerPlayer(roomStake);
   const totalCards = 500;
   // One preview at a time — the most recently picked card. Derived from
   // selectedCards rather than held in its own state, so it can never disagree
