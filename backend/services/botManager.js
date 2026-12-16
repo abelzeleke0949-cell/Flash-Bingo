@@ -52,37 +52,42 @@ const STATE_EMIT_COALESCE_MS = 250;
 const FORCE_FILL_CONCURRENCY = 20;
 
 // Robots that buy more than one card in a round (5 and 10 birr rooms only):
-//   Per every 10 robots in the room:
-//     1 robot takes 3 cards
-//     2 robots take 2 cards
-//     7 robots take 1 card
-//   This scales linearly: 20 robots → 2×3-card, 4×2-card, 14×1-card, etc.
-//   30 birr and above: every robot takes exactly 1 card (no multi-card robots).
+//   Base rule per 10 robots: 1 takes 3 cards, 2 take 2 cards, 7 take 1 card
+//   Average = 14/10 = 1.4 cards per robot.
+//   For any robot count we scale that ratio:
+//     total extra card slots = round(targetCount × 0.4)
+//     3-card robots = floor(extraSlots / 3)   (1 out of every 3 extra slots)
+//     2-card robots = extraSlots - 3-card robots (remaining extra slots)
+//   30 birr and above: every robot takes exactly 1 card.
 //   A robot never takes more cards than the room's per-player cap.
 const ROOM_CARD_PLANS = {
     30: { perRobots: 10, extraCards: [] }
 };
 
 // Card counts for the round's multi-card robots, one entry per robot.
-// Returns an array of card counts for the robots that take >1 card;
+// Returns an array of card counts for robots that take >1 card;
 // every robot NOT in this list takes exactly 1 card.
 function multiCardPlan(stake, targetCount) {
     // 30 birr and above: no multi-card robots
-    const own = ROOM_CARD_PLANS[stake];
-    if (own) {
-        return []; // everyone takes 1 card
-    }
+    if (ROOM_CARD_PLANS[stake]) return [];
 
-    // 5 and 10 birr: per every full 10 robots, 1 takes 3 cards and 2 take 2 cards
     const cap = maxCardsPerPlayer(stake);
-    const groups = Math.floor(targetCount / 10);
+
+    // Total extra card slots beyond 1-per-robot, scaled from the 1.4 average
+    const extraSlots = Math.round(targetCount * 0.4);
+    if (extraSlots === 0) return [];
+
+    // 1 out of every 3 extra slots goes to a 3-card robot (costs 2 extra slots)
+    // the rest go to 2-card robots (costs 1 extra slot each)
+    const threeCardRobots = Math.floor(extraSlots / 3);
+    const twoCardRobots   = extraSlots - threeCardRobots;
+
     const plan = [];
-    for (let g = 0; g < groups; g++) {
-        plan.push(Math.min(3, cap)); // 1 robot takes 3 cards
-        plan.push(Math.min(2, cap)); // 2 robots take 2 cards
-        plan.push(Math.min(2, cap));
-    }
-    return plan;
+    for (let i = 0; i < threeCardRobots; i++) plan.push(Math.min(3, cap));
+    for (let i = 0; i < twoCardRobots;   i++) plan.push(Math.min(2, cap));
+
+    // Never more multi-card robots than the room actually has
+    return plan.slice(0, targetCount);
 }
 
 // Card selection. Robots pick cards the way a sharp regular does, from this
