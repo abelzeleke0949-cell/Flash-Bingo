@@ -60,7 +60,7 @@ const BotRoomConfig = mongoose.model('BotRoomConfig', new mongoose.Schema({
     markDelayMax:  Number,
     claimDelayMin: Number,
     claimDelayMax: Number,
-}, { collection: 'botRoomConfigs', strict: false }));
+}, { collection: 'botroomconfigs', strict: false }));
 
 const User = mongoose.model('User', new mongoose.Schema({
     telegramId: String,
