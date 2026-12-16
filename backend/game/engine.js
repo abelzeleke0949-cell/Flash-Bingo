@@ -17,7 +17,7 @@ const { stripOldRoundCards } = require('../services/roundHistory');
 // Short window after the first valid bingo during which simultaneous
 // claims can still join; afterwards the pot is split equally among them
 // and every winner is paid out immediately.
-const SETTLEMENT_WINDOW_MS = 1200;
+const SETTLEMENT_WINDOW_MS = 600;
 // Gap between called numbers. Each voice is about 1.3s of speech (2.5s at
 // most), so 2.7 seconds gives it enough time to finish before the next call.
 const NUMBER_CALL_INTERVAL_MS = 2700;

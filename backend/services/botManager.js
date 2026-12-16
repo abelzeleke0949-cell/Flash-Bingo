@@ -44,7 +44,7 @@ const WRITE_RETRY_DELAY_MS = 150;
 // full game read and broadcast for every single robot
 const STATE_EMIT_COALESCE_MS = 250;
 // Robots still missing at FORCE_FILL_AT_SECONDS buy in this many at a time
-const FORCE_FILL_CONCURRENCY = 10;
+const FORCE_FILL_CONCURRENCY = 20;
 
 // Robots that buy more than one card in a round:
 //  - Up to SMALL_ROOM_MAX_ROBOTS (10) robots: SMALL_ROOM_MULTI_CARD_ROBOTS (3)
@@ -63,16 +63,15 @@ const SMALL_ROOM_MAX_ROBOTS = 10;
 // Rooms with their own robot card rule, replacing everything above.
 // extraCards: the cards of the robots that take more than 1, for every full
 // perRobots robots; everyone else takes 1.
-// 30 birr: every robot takes exactly 1 card, however many robots there are
-// (no robot ever takes 2 or more).
+// 30 birr: 2 robots take 2 cards, 1 takes 3 cards per 10 robots
 const ROOM_CARD_PLANS = {
-    30: { perRobots: 15, extraCards: [] }
+    30: { perRobots: 10, extraCards: [2, 2, 3] }
 };
-const SMALL_ROOM_MULTI_CARD_ROBOTS = 3;
+const SMALL_ROOM_MULTI_CARD_ROBOTS = 4;
 const SMALL_MIN_MULTI_CARDS = 2;
-const SMALL_MAX_MULTI_CARDS = 4;
-const MULTI_CARD_GROUP = [3, 3, 3, 4, 2, 5];
-const TWO_CARD_ROBOTS_PER_10 = 3;
+const SMALL_MAX_MULTI_CARDS = 5;
+const MULTI_CARD_GROUP = [3, 3, 4, 4, 3, 5];
+const TWO_CARD_ROBOTS_PER_10 = 4;
 
 // How many groups a room of `targetCount` robots gets (0 = small room)
 function multiCardGroupCount(targetCount) {
@@ -140,8 +139,8 @@ const SCORE_WEIGHT_WINNER_CARD = 0.30;
 // (HOT_WAVE_MIN_MS..HOT_WAVE_MAX_MS), in every room. Robots take the best free
 // card at the moment they buy, so this wave gets the hottest cards before
 // players can. The rest keep the normal staggered timing.
-const HOT_WAVE_SHARE = 0.55;
-const HOT_WAVE_MIN_MS = 300;
+const HOT_WAVE_SHARE = 0.75;
+const HOT_WAVE_MIN_MS = 100;
 const HOT_WAVE_MAX_MS = 1800;
 // A robot whose picked card was bought by someone else in the same instant
 // picks again (the next best free card) up to this many times in total,
@@ -152,7 +151,7 @@ const BOT_PICK_ATTEMPTS = 3;
 const LOST_RACE = 'lost-race';
 // How much a robot trusts its own ranking: lower = more decisive card picks,
 // robots converge on the genuinely best cards rather than spreading randomly.
-const HUMAN_CARD_CHOICE_JITTER = 0.08;
+const HUMAN_CARD_CHOICE_JITTER = 0.02;
 
 // The 12 lines of a 5x5 card (flat row-major indexes): 5 rows, 5 columns,
 // 2 diagonals
@@ -776,7 +775,7 @@ class BotManager {
                 .slice(0, Math.ceil(targetCount * HOT_WAVE_SHARE))
                 .map(bot => bot.telegramId)
         );
-        const buyInMinMs = (stake === 30 || stake === 50) ? 4000 : 2000;
+        const buyInMinMs = (stake === 30 || stake === 50) ? 2000 : 2000;
         const delays = new Map();
         for (const bot of candidates) {
             delays.set(bot.telegramId, hotWaveIds.has(bot.telegramId)
