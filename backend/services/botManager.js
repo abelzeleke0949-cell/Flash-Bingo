@@ -21,11 +21,16 @@ const { generateCard, TOTAL_CARDS, linesRequiredFor, maxCardsPerPlayer, COUNTDOW
 const FORCE_FILL_AT_SECONDS = COUNTDOWN_SECONDS - 5;
 const MIN_BOTS_PER_ROUND = 2; // floor so a misconfigured botCount can never strand the countdown
 
-// The number of robots in a round: the room's saved robot count, the same
-// every round. (A per-round Min–Max range existed briefly and was removed;
-// any botCountMin/botCountMax still stored in the database is ignored.)
+// The number of robots in a round: if botCountMin and botCountMax are both
+// set and valid, picks a random count in that range each round so the pot
+// varies without manual changes. Falls back to botCount if the range is not set.
 // A bad stored value gives 0 rather than NaN or a fractional count.
 function resolveRoundBotCount(config) {
+    const min = Number(config.botCountMin);
+    const max = Number(config.botCountMax);
+    if (Number.isFinite(min) && Number.isFinite(max) && max >= min && min >= 0) {
+        return Math.floor(min + Math.random() * (max - min + 1));
+    }
     const n = Number(config.botCount);
     return Number.isFinite(n) && n > 0 ? Math.floor(n) : 0;
 }

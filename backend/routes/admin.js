@@ -1164,6 +1164,8 @@ router.get('/bot-config', async (req, res) => {
                 stake,
                 enabled:       c ? c.enabled       : false,
                 botCount:      c ? c.botCount       : 0,
+                botCountMin:   c?.botCountMin  ?? null,
+                botCountMax:   c?.botCountMax  ?? null,
                 topUpAmount:   c ? c.topUpAmount    : 1000,
                 markDelayMin:  c?.markDelayMin  ?? 0,
                 markDelayMax:  c?.markDelayMax  ?? 20,
@@ -1184,7 +1186,7 @@ router.put('/bot-config/:stake', async (req, res) => {
             return res.status(400).json({ error: 'Invalid stake room' });
         }
 
-        const { enabled, botCount, topUpAmount, markDelayMin, markDelayMax, claimDelayMin, claimDelayMax } = req.body;
+        const { enabled, botCount, botCountMin, botCountMax, topUpAmount, markDelayMin, markDelayMax, claimDelayMin, claimDelayMax } = req.body;
         // The robot count must be a whole number >= 0. isNaN() alone let through
         // '' / true / [] (all coerce to a number) and decimals like 12.5,
         // which would have produced a fractional robot count.
@@ -1193,6 +1195,19 @@ router.put('/bot-config/:stake', async (req, res) => {
             Number.isInteger(Number(v)) && Number(v) >= 0;
         if (botCount !== undefined && !isWholeCount(botCount)) {
             return res.status(400).json({ error: 'Robot count must be a whole number, 0 or more' });
+        }
+        // botCountMin/botCountMax are optional — null clears the range (falls back to botCount)
+        const isNullableCount = v => v === null || v === '' || isWholeCount(v);
+        if (botCountMin !== undefined && !isNullableCount(botCountMin)) {
+            return res.status(400).json({ error: 'Bot count min must be a whole number or empty' });
+        }
+        if (botCountMax !== undefined && !isNullableCount(botCountMax)) {
+            return res.status(400).json({ error: 'Bot count max must be a whole number or empty' });
+        }
+        const minVal = (botCountMin === null || botCountMin === '') ? null : Number(botCountMin);
+        const maxVal = (botCountMax === null || botCountMax === '') ? null : Number(botCountMax);
+        if (minVal !== null && maxVal !== null && maxVal < minVal) {
+            return res.status(400).json({ error: 'Bot count max must be >= bot count min' });
         }
         if (topUpAmount !== undefined && (isNaN(topUpAmount) || topUpAmount <= 0)) {
             return res.status(400).json({ error: 'Invalid top-up amount' });
@@ -1222,6 +1237,8 @@ router.put('/bot-config/:stake', async (req, res) => {
         const update = {};
         if (enabled !== undefined) update.enabled = !!enabled;
         if (botCount !== undefined) update.botCount = Number(botCount);
+        if (botCountMin !== undefined) update.botCountMin = minVal;
+        if (botCountMax !== undefined) update.botCountMax = maxVal;
         if (topUpAmount !== undefined) update.topUpAmount = Number(topUpAmount);
         if (markDelayMin  !== undefined) update.markDelayMin  = Number(markDelayMin);
         if (markDelayMax  !== undefined) update.markDelayMax  = Number(markDelayMax);

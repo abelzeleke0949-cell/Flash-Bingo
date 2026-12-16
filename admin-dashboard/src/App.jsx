@@ -410,7 +410,7 @@ export default function App() {
         setBotConfigs(configData.configs || []);
         const drafts = {};
         (configData.configs || []).forEach(c => {
-        drafts[c.stake] = { enabled: c.enabled, botCount: c.botCount, topUpAmount: c.topUpAmount, markDelayMin: c.markDelayMin, markDelayMax: c.markDelayMax, claimDelayMin: c.claimDelayMin, claimDelayMax: c.claimDelayMax };
+        drafts[c.stake] = { enabled: c.enabled, botCount: c.botCount, botCountMin: c.botCountMin ?? '', botCountMax: c.botCountMax ?? '', topUpAmount: c.topUpAmount, markDelayMin: c.markDelayMin, markDelayMax: c.markDelayMax, claimDelayMin: c.claimDelayMin, claimDelayMax: c.claimDelayMax };
         });
         setBotConfigDrafts(drafts);
         setBotNames(namesData.names || []);
@@ -890,6 +890,8 @@ export default function App() {
         body: JSON.stringify({
           enabled: !!draft.enabled,
           botCount: Number(draft.botCount),
+          botCountMin: draft.botCountMin === '' || draft.botCountMin === null ? null : Number(draft.botCountMin),
+          botCountMax: draft.botCountMax === '' || draft.botCountMax === null ? null : Number(draft.botCountMax),
           topUpAmount: Number(draft.topUpAmount),
           markDelayMin:  Number(draft.markDelayMin  ?? 0),
           markDelayMax:  Number(draft.markDelayMax  ?? 20),
@@ -1886,6 +1888,30 @@ export default function App() {
                             value={draft.botCount}
                             onChange={(e) => handleBotDraftChange(c.stake, 'botCount', e.target.value)}
                           />
+                          <div style={{ display: 'flex', gap: '4px', marginTop: '4px', alignItems: 'center' }}>
+                            <input
+                              type="number"
+                              min="0"
+                              placeholder="Min"
+                              className="input-field"
+                              style={{ width: '58px', fontSize: '0.78rem' }}
+                              value={draft.botCountMin ?? ''}
+                              onChange={(e) => handleBotDraftChange(c.stake, 'botCountMin', e.target.value)}
+                            />
+                            <span style={{ color: 'var(--text-secondary)', fontSize: '0.8rem' }}>–</span>
+                            <input
+                              type="number"
+                              min="0"
+                              placeholder="Max"
+                              className="input-field"
+                              style={{ width: '58px', fontSize: '0.78rem' }}
+                              value={draft.botCountMax ?? ''}
+                              onChange={(e) => handleBotDraftChange(c.stake, 'botCountMax', e.target.value)}
+                            />
+                          </div>
+                          <div style={{ fontSize: '0.72rem', color: 'var(--text-muted)', marginTop: '2px' }}>
+                            Range overrides fixed count
+                          </div>
                         </td>
                         <td>
                           <input
