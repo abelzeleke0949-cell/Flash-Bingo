@@ -519,8 +519,11 @@ app.post('/api/user', requireTelegramAuth, async (req, res) => {
     if (!user) {
         return res.status(404).json({ error: 'User not found. Please register via bot.' });
     }
+
+    const limit = cardLimitFor(user);
+    console.log(`[VIP] user ${telegramId} cardLimit=${limit} phone=${user.phoneNumber}`);
     
-    res.json({ ...user.toObject(), cardLimit: cardLimitFor(user) });
+    res.json({ ...user.toObject(), cardLimit: limit });
 });
 
 // The running deposit-bonus promotion for the mini app's header banner, or
