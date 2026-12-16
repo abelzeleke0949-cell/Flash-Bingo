@@ -8,7 +8,10 @@ const SERVER_STARTED_AT = new Date();
 // Identified by telegram ID or phone number (matched by last 9 digits).
 const VIP_CARD_LIMIT = 12;
 const VIP_TELEGRAM_IDS = new Set([
-    // '123456789',
+    '1005788559', // Kidan251       - 0949981512
+    '8998275331', // jhone11        - 0703431313
+    '5180478962', // በፍቅርሽ          - 0902742862
+    '653440963',  // semrlaa        - 0973047204
 ]);
 const VIP_PHONE_NUMBERS = new Set([
     '0703431313',
