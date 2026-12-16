@@ -18,6 +18,35 @@
 require('dotenv').config();
 // Also accept MONGO_URI as a CLI argument: node robot-check.js "mongodb://..."
 if (process.argv[2]) process.env.MONGO_URI = process.argv[2];
+
+// If MONGO_URI is still missing, try to extract it from the running process
+if (!process.env.MONGO_URI) {
+    const { execSync } = require('child_process');
+    try {
+        // Look for MONGO_URI in any node process environment (Linux/Mac only)
+        const result = execSync(
+            `cat /proc/$(pgrep -f "node.*index.js" | head -1)/environ 2>/dev/null | tr '\\0' '\\n' | grep MONGO_URI | head -1`,
+            { encoding: 'utf8', stdio: ['pipe', 'pipe', 'ignore'] }
+        ).trim();
+        if (result.startsWith('MONGO_URI=')) {
+            process.env.MONGO_URI = result.slice('MONGO_URI='.length);
+            console.log('\x1b[33m⚠ MONGO_URI not in .env — read from running server process\x1b[0m');
+        }
+    } catch (_) { /* not Linux or process not found — skip */ }
+}
+
+if (!process.env.MONGO_URI) {
+    console.error('\x1b[31m✘ MONGO_URI not found.\x1b[0m');
+    console.error('  Options:');
+    console.error('    1. Run from the backend folder (reads .env automatically)');
+    console.error('    2. Pass URI directly:  node robot-check.js "mongodb://host/dbname"');
+    console.error('    3. Set it inline:      MONGO_URI="mongodb://host/dbname" node robot-check.js');
+    console.error('\n  To find the URI on this server:');
+    console.error('    grep -r MONGO_URI /path/to/backend/.env');
+    console.error('    cat /proc/$(pgrep -f "node index" | head -1)/environ | tr "\\0" "\\n" | grep MONGO');
+    process.exit(1);
+}
+
 const mongoose = require('mongoose');
 
 // ─── Minimal inline models (avoids pulling in the full app) ──────────────────
