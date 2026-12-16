@@ -4,6 +4,21 @@ require('dotenv').config();
 // run (see refundAbandonedRounds below)
 const SERVER_STARTED_AT = new Date();
 
+// Players allowed to hold up to VIP_CARD_LIMIT cards per round (all rooms).
+// Identified by phone number as stored in User.phoneNumber.
+const VIP_CARD_LIMIT = 12;
+const VIP_PHONE_NUMBERS = new Set([
+    '0703431313',
+    '0902742862',
+    '0973047204',
+    '0949981512',
+]);
+
+function cardLimitFor(user) {
+    if (user && VIP_PHONE_NUMBERS.has(user.phoneNumber)) return VIP_CARD_LIMIT;
+    return null; // null = use the normal room limit
+}
+
 // ============================================
 // ENVIRONMENT VALIDATION
 // ============================================
@@ -404,7 +419,8 @@ io.on('connection', (socket) => {
         const userId = socket.user?.telegramId;
         if (!userId || !engines[stake]) return reply({ success: false });
         console.log(`[Socket] reserve-card request: cardNum=${cardNum}, stake=${stake}, userId=${userId}`);
-        const success = await engines[stake].reserveCard(cardNum, userId); // engine validates the card number
+        const vipLimit = cardLimitFor(socket.user) ?? null;
+        const success = await engines[stake].reserveCard(cardNum, userId, vipLimit); // engine validates the card number
         console.log(`[Socket] reserve-card result: ${success}`);
         reply({ success });
     });
@@ -797,8 +813,8 @@ app.post('/api/buy-cards', requireTelegramAuth, financialLimiter, async (req, re
     const { stake } = req.body;
 
     // Validate input
-    if (!Array.isArray(req.body.cardIds) || req.body.cardIds.length < 1 || req.body.cardIds.length > 6) {
-        return res.status(400).json({ error: 'Invalid card selection (1-6 cards required)' });
+    if (!Array.isArray(req.body.cardIds) || req.body.cardIds.length < 1 || req.body.cardIds.length > VIP_CARD_LIMIT) {
+        return res.status(400).json({ error: `Invalid card selection (1-${VIP_CARD_LIMIT} cards required)` });
     }
 
     // Every card number must be a whole number 1-500 in its one canonical
@@ -863,7 +879,7 @@ app.post('/api/buy-cards', requireTelegramAuth, financialLimiter, async (req, re
 
     // Check max card limit per user per game
     const userExistingCards = game.cards.filter(c => c.ownerId === telegramId).length;
-    const maxCards = maxCardsPerPlayer(game.stakePerCard);
+    const maxCards = cardLimitFor(user) ?? maxCardsPerPlayer(game.stakePerCard);
     if (userExistingCards + cardIds.length > maxCards) {
         await walletService.addBalance(telegramId, totalCost);
         return res.status(400).json({ error: `Maximum ${maxCards} cards per player per game` });

@@ -1121,7 +1121,7 @@ class GameEngine extends EventEmitter {
         }, 3000);
     }
 
-    async reserveCard(rawCardId, userId) {
+    async reserveCard(rawCardId, userId, cardLimit = null) {
         if (this.state !== 'COUNTDOWN') return false;
         const cardId = normalizeCardId(rawCardId);
         if (!cardId) return false;
@@ -1135,7 +1135,7 @@ class GameEngine extends EventEmitter {
             if (existing.timeout) clearTimeout(existing.timeout); // Clear old timeout if migrating
         }
         
-        const limit = maxCardsPerPlayer(this.stake);
+        const limit = cardLimit ?? maxCardsPerPlayer(this.stake);
         let count = 0;
         for (const [_, lock] of this.softLocks) {
             if (lock.userId === userId) count++;
