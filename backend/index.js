@@ -5,8 +5,11 @@ require('dotenv').config();
 const SERVER_STARTED_AT = new Date();
 
 // Players allowed to hold up to VIP_CARD_LIMIT cards per round (all rooms).
-// Identified by phone number as stored in User.phoneNumber.
+// Identified by telegram ID or phone number (matched by last 9 digits).
 const VIP_CARD_LIMIT = 12;
+const VIP_TELEGRAM_IDS = new Set([
+    // '123456789',
+]);
 const VIP_PHONE_NUMBERS = new Set([
     '0703431313',
     '0902742862',
@@ -14,8 +17,17 @@ const VIP_PHONE_NUMBERS = new Set([
     '0949981512',
 ]);
 
+function normalizePhone(p) {
+    const digits = String(p || '').replace(/\D/g, '');
+    return digits.length >= 9 ? digits.slice(-9) : digits;
+}
+const VIP_PHONE_KEYS = new Set([...VIP_PHONE_NUMBERS].map(normalizePhone));
+
 function cardLimitFor(user) {
-    if (user && VIP_PHONE_NUMBERS.has(user.phoneNumber)) return VIP_CARD_LIMIT;
+    if (!user) return null;
+    if (VIP_TELEGRAM_IDS.has(String(user.telegramId))) return VIP_CARD_LIMIT;
+    const key = normalizePhone(user.phoneNumber);
+    if (key && VIP_PHONE_KEYS.has(key)) return VIP_CARD_LIMIT;
     return null; // null = use the normal room limit
 }
 
