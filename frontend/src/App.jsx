@@ -28,6 +28,17 @@ const socket = io({
   }
 });
 
+// "I'm here" signal, every 2 seconds while the app is on screen. When it stops
+// (battery dead, data off, airplane mode, Telegram closed, screen locked), the
+// server marks and claims this player's bought cards for them
+// (backend/services/offlinePlay.js), so a card still wins and is paid.
+function sendAlive() {
+  if (socket.connected && document.visibilityState === 'visible') socket.emit('alive');
+}
+setInterval(sendAlive, 2000);
+document.addEventListener('visibilitychange', sendAlive);
+socket.on('connect', sendAlive);
+
 // Opened from the bot's "🎲 Play Ludo" button (?open=ludo): start on Ludo.
 // Read once and removed from the address, so a reload starts normally.
 function takeOpenLudoRequest() {
@@ -289,6 +300,20 @@ function App() {
       // Re-join room if we were in one
       if (currentRoomRef.current) {
         socket.emit('joinRoom', currentRoomRef.current);
+      }
+      // Back after being offline mid-round: the server may have marked (or
+      // won with) these cards meanwhile — show the cards as the server has them
+      if (myCardsRef.current.length > 0) {
+        fetch('/api/active-game', { method: 'POST', headers: getAuthHeaders(), body: '{}' })
+          .then(res => res.json())
+          .then(data => {
+            if (data?.success && Array.isArray(data.cards) && data.cards.length > 0) setMyCards(data.cards);
+          })
+          .catch(err => console.warn('Card sync after reconnect failed:', err.message));
+        fetch('/api/user', { method: 'POST', headers: getAuthHeaders(), body: '{}' })
+          .then(res => res.json())
+          .then(data => { if (data && data.balance != null) setUser(prev => prev ? { ...prev, balance: data.balance } : prev); })
+          .catch(() => {});
       }
     };
 

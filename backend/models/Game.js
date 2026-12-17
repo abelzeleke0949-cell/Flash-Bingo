@@ -19,13 +19,18 @@ const gameSchema = new mongoose.Schema({
         // won the round (engine.creditWinners) — shown in the admin dashboard
         notPaid: Boolean
     }],
-    // Real players who had a valid bingo but were blocked because a robot
-    // claimed first (WIN-GUARD in engine.claimBingoCorrect). Recorded so
-    // the admin dashboard can show these rounds under "⚠️ Won with robot, not paid".
+    // Real players who had a valid bingo when a robot won the round, but were
+    // not paid. Recorded so the admin dashboard can show these rounds under
+    // "⚠️ Won with robot, not paid". reason:
+    //   'blocked' pressed BINGO, stopped by the WIN-GUARD (claimBingoCorrect)
+    //   'late'    card complete, BINGO not pressed before the round closed
+    //             (engine.recordMissedRealWins)
+    // Older entries have no reason; they are 'blocked'.
     blockedPlayers: [{
         userId:  String,
         name:    String,
         cardId:  String,
+        reason:  String,
         blockedAt: Date,
     }],
     cards: [{

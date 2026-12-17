@@ -1664,9 +1664,13 @@ export default function App() {
                                   <span className="badge badge-success">👤 Real</span>
                                   <span style={{ fontWeight: 700 }}>{b.name || 'Unknown'}</span>
                                   <span style={{ color: 'var(--text-muted)', fontSize: '0.8rem' }}>Card #{b.cardId}</span>
-                                  <span className="badge" style={{ background: 'rgba(244, 63, 94, 0.15)', color: 'var(--rose)' }} title="Had a valid bingo but robot won first — not paid">
-                                    🚫 Blocked by robot
-                                  </span>
+                                  {b.reason === 'late'
+                                    ? <span className="badge" style={{ background: 'rgba(244, 63, 94, 0.15)', color: 'var(--rose)' }} title="The card was complete on the called numbers when a robot won, but the player didn't press BINGO before the round closed — not paid">
+                                        ⏱ Card complete, robot claimed first
+                                      </span>
+                                    : <span className="badge" style={{ background: 'rgba(244, 63, 94, 0.15)', color: 'var(--rose)' }} title="Pressed BINGO with a valid card, but a robot had already won the round — not paid">
+                                        🚫 Pressed BINGO, blocked by robot
+                                      </span>}
                                 </div>
                               ))}
                             </div>

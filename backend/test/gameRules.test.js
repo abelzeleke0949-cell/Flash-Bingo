@@ -820,7 +820,7 @@ test('the first claim tells the robots a settlement window opened; later claims 
 });
 
 // ---------- robots get into big rooms ----------
-test('missing robots are bought 10 at a time at the force-fill, not one by one', async () => {
+test('missing robots are bought 20 at a time at the force-fill, not one by one', async () => {
     const engine = bareEngine(10);
     const manager = new BotManager({}, {});
     const pool = Array.from({ length: 30 }, (_, i) => ({ telegramId: `bot_${i}`, username: `Robot ${i}` }));
@@ -843,7 +843,7 @@ test('missing robots are bought 10 at a time at the force-fill, not one by one',
         User.find = realFind;
     }
     assert.equal(seeded.size, 25);
-    assert.equal(maxInFlight, 10);
+    assert.equal(maxInFlight, 20);   // FORCE_FILL_CONCURRENCY
 });
 
 test('robot purchases share one room broadcast', async () => {
@@ -966,58 +966,50 @@ test("a robot holds its card while paying, and players see the hold right away",
     assert.equal(s.broadcasts, 1);
 });
 
-test('multi-card robots: one group of 3x3, 1x4, 1x2, 1x5 cards per 11-20, 21-30, 31-40 ... robots, plus 3 two-card robots per 10', () => {
-    const sorted = (plan) => [...plan].sort((a, b) => a - b);
-    const group5 = [2, 3, 3, 3, 4, 5];   // 5 and 10 birr rooms (30 birr has its own rule)
-    const expected = (g, one, twos) => sorted([...Array.from({ length: g }, () => one).flat(), ...Array(twos).fill(2)]);
-
-    // [robots, groups, extra two-card robots]
-    for (const [robots, g, twos] of [[11, 1, 3], [15, 1, 4], [20, 1, 6], [21, 2, 6], [30, 2, 9], [31, 3, 9], [40, 3, 12], [41, 4, 12], [100, 9, 30]]) {
-        assert.deepEqual(sorted(multiCardPlan(5, robots)), expected(g, group5, twos), `5 birr, ${robots} robots`);
-        assert.deepEqual(sorted(multiCardPlan(10, robots)), expected(g, group5, twos), `10 birr, ${robots} robots`);
-        assert.ok(multiCardPlan(10, robots).length < robots, `${robots} robots: some robots still take 1 card`);
+test('5 and 10 birr robots average 1.4 cards: per 10 robots 1 takes 3 cards, 2 take 2, 7 take 1', () => {
+    const count = (plan, n) => plan.filter(c => c === n).length;
+    for (const stake of [5, 10]) {
+        // [robots, three-card robots, two-card robots]
+        for (const [robots, threes, twos] of [[10, 1, 2], [20, 2, 4], [30, 3, 6], [40, 4, 8], [50, 5, 10], [100, 10, 20]]) {
+            const plan = multiCardPlan(stake, robots);
+            assert.equal(count(plan, 3), threes, `${stake} birr, ${robots} robots: 3-card robots`);
+            assert.equal(count(plan, 2), twos, `${stake} birr, ${robots} robots: 2-card robots`);
+            assert.equal(plan.length, threes + twos, `${stake} birr, ${robots} robots: nobody else takes more than 1`);
+        }
+        // Every room size stays close to the 1.4 average, and some robots
+        // always take 1 card
+        for (let robots = 1; robots <= 150; robots++) {
+            const plan = multiCardPlan(stake, robots);
+            const cards = plan.reduce((a, b) => a + b, 0) + (robots - plan.length);
+            assert.ok(plan.length < robots || robots === 1, `${robots} robots: some robots take 1 card`);
+            assert.ok(Math.abs(cards - robots * 1.4) <= 1, `${stake} birr, ${robots} robots: ${cards} cards, about 1.4 each`);
+            assert.ok(plan.every(c => c === 2 || c === 3), `${robots} robots: extra robots take 2 or 3 cards`);
+        }
     }
-    // The example asked for: 20 robots -> 6 group robots + 6 more on 2 cards, 8 on 1 card
-    const twenty = multiCardPlan(10, 20);
-    assert.equal(twenty.length, 12);
-    assert.equal(twenty.filter(n => n === 2).length, 7); // 6 extra + the group's own 2-card robot
+});
+
+test('5 and 10 birr: small rooms scale the same 1.4 average down', () => {
+    for (const stake of [5, 10]) {
+        assert.deepEqual(multiCardPlan(stake, 1), []);          // 1 robot: 1 card
+        assert.deepEqual(multiCardPlan(stake, 2), [2]);         // 0.8 extra -> one 2-card robot
+        assert.deepEqual(multiCardPlan(stake, 3), [2]);
+        assert.deepEqual(multiCardPlan(stake, 5), [2, 2]);      // 7 cards for 5 robots
+        assert.deepEqual(multiCardPlan(stake, 9), [3, 2, 2]);   // 13 cards for 9 robots
+    }
 });
 
 test('30 birr room: every robot takes exactly 1 card, never 2 or more, at any robot count', async () => {
     // No robot is planned more than 1 card, however many robots the room has
     for (const robots of [1, 2, 5, 9, 10, 14, 15, 20, 29, 30, 45, 100, 150]) {
-        for (let i = 0; i < 20; i++) assert.deepEqual(multiCardPlan(30, robots), [], `${robots} robots`);
+        assert.deepEqual(multiCardPlan(30, robots), [], `${robots} robots`);
     }
-    // The other rooms are unchanged
-    assert.equal(multiCardPlan(5, 5).length, 3);
-    assert.equal(multiCardPlan(10, 15).length, 10);
+    // The other rooms still have multi-card robots
+    assert.equal(multiCardPlan(5, 5).length, 2);
+    assert.equal(multiCardPlan(10, 15).length, 5);
     // A robot with no extra-card plan buys exactly 1 card
     const s = robotBuySetup();
     await s.manager.buyCardsForBot(30, s.engine, 'g1', 'bot_a', {}, new Set(), 1);
     assert.equal(s.purchased.cardIds.length, 1);
-});
-
-test('with 1-10 robots, 3 robots take a random 2-4 cards each, so the pot changes between games', () => {
-    for (const stake of [5, 10]) {   // (the 30 birr room has its own rule)
-        for (const robots of [3, 5, 9, 10]) {
-            const seen = new Set();
-            const totals = new Set();
-            for (let i = 0; i < 300; i++) {
-                const plan = multiCardPlan(stake, robots);
-                assert.equal(plan.length, 3, `${stake} birr, ${robots} robots`);
-                for (const n of plan) { assert.ok(n >= 2 && n <= 4); seen.add(n); }
-                totals.add(plan.reduce((a, b) => a + b, 0) + (robots - 3)); // all robot cards
-            }
-            assert.deepEqual([...seen].sort(), [2, 3, 4], `${stake} birr, ${robots} robots: every count happens`);
-            assert.ok(totals.size >= 5, `${stake} birr, ${robots} robots: card total varies (${[...totals]})`);
-        }
-        // With fewer than 3 robots, only one of them takes 2-4
-        for (const robots of [1, 2]) {
-            const plan = multiCardPlan(stake, robots);
-            assert.equal(plan.length, 1);
-            assert.ok(plan[0] >= 2 && plan[0] <= 4);
-        }
-    }
 });
 
 test('a robot buys the number of cards it was planned for, never over the room limit', async () => {

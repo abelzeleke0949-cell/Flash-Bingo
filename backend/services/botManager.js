@@ -101,10 +101,11 @@ function multiCardPlan(stake, targetCount) {
     const extraSlots = Math.round(targetCount * 0.4);
     if (extraSlots === 0) return [];
 
-    // 1 out of every 3 extra slots goes to a 3-card robot (costs 2 extra slots)
-    // the rest go to 2-card robots (costs 1 extra slot each)
-    const threeCardRobots = Math.floor(extraSlots / 3);
-    const twoCardRobots   = extraSlots - threeCardRobots;
+    // Per 10 robots the 4 extra slots are 1 three-card robot (2 extra slots)
+    // plus 2 two-card robots (1 extra slot each): so 1 three-card robot per
+    // 4 extra slots, and every slot left over goes to a two-card robot.
+    const threeCardRobots = Math.floor(extraSlots / 4);
+    const twoCardRobots   = extraSlots - 2 * threeCardRobots;
 
     const plan = [];
     for (let i = 0; i < threeCardRobots; i++) plan.push(Math.min(3, cap));

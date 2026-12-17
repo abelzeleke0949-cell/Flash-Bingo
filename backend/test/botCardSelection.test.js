@@ -34,7 +34,7 @@ test('a number called early in a round weighs more than one called late', () => 
     assert.ok(heat.get('B1') > heat.get('N31'));
     assert.ok(heat.get('N31') > heat.get('O61'));
     assert.equal(heat.get('O61'), 1);
-    assert.equal(heat.get('B1'), 1.5);
+    assert.equal(heat.get('B1'), 1.7);   // first call: 1 + EARLY_CALL_BONUS (0.7)
 });
 
 test('numbers on the winning card weigh more', () => {

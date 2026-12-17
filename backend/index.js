@@ -239,6 +239,13 @@ for (const stake of STAKES) {
     engines[stake] = new GameEngine(io, stake);
 }
 
+// A player whose phone goes offline mid-round (battery, data off, airplane
+// mode) keeps playing: the server marks and claims for them (services/offlinePlay.js)
+const { PlayerPresence, OfflinePlay } = require('./services/offlinePlay');
+const playerPresence = new PlayerPresence();
+const offlinePlay = new OfflinePlay(playerPresence);
+for (const stake of STAKES) offlinePlay.attach(engines[stake]);
+
 // Robot players — listens to each engine's countdown/number/settlement
 // events and plays through the same wallet/game-engine functions real
 // players use. No-ops per room until an admin enables it.
@@ -295,7 +302,7 @@ setInterval(() => {
 }, 1000);
 
 
-// Track disconnects for auto-refunding
+// Pending card-release timers for disconnected players (see the disconnect handler)
 const disconnectTimeouts = new Map();
 
 // Timing-safe ADMIN_KEY check, mirroring the one in routes/admin.js
@@ -351,14 +358,18 @@ io.on('connection', (socket) => {
     // Room-list badges need a status snapshot before any room is joined
     socket.emit('roomsStatus', buildRoomsStatus());
     
-    // If they reconnected, clear any pending auto-refund timeout
+    // If they reconnected, clear any pending card-release timeout
     if (socket.user && socket.user.telegramId) {
         const userId = socket.user.telegramId;
+        playerPresence.connected(userId, socket.id);
         if (disconnectTimeouts.has(userId)) {
             clearTimeout(disconnectTimeouts.get(userId));
             disconnectTimeouts.delete(userId);
-            console.log(`[Socket] Cleared auto-refund timeout for reconnected user ${userId}`);
+            console.log(`[Socket] Cleared card-release timeout for reconnected user ${userId}`);
         }
+        // The app's "I'm here" signal, every 2 seconds while it is on screen.
+        // When it stops, the server plays the player's cards (offlinePlay).
+        socket.on('alive', () => playerPresence.seen(userId));
     }
     
     // Ludo: a player's socket follows the table they play at
@@ -436,24 +447,23 @@ io.on('connection', (socket) => {
         console.log('🔌 User disconnected:', socket.id);
         if (socket.user && socket.user.telegramId) {
             const userId = socket.user.telegramId;
+            playerPresence.disconnected(userId, socket.id);
 
             // After 10 seconds without reconnecting: release the cards the player
-            // selected but hadn't paid for yet, and auto-refund purchased cards.
-            // Phones in Telegram drop the connection for a moment all the time
-            // (app switch, screen off), so a reconnect within the grace period
-            // (see 'connection' above) keeps the player's selection.
-            // The refund only succeeds if the game hasn't started and no other players have joined.
+            // selected but hadn't paid for yet. Phones in Telegram drop the
+            // connection for a moment all the time (app switch, screen off), so
+            // a reconnect within the grace period (see 'connection' above) keeps
+            // the player's selection.
+            // Cards the player already BOUGHT stay in the round and play on
+            // without them: the server marks and claims for offline players
+            // (services/offlinePlay.js). They used to be refunded here, which
+            // took a player's cards out of the round whenever their phone died
+            // during the countdown. A player can still cancel by hand.
             const timeout = setTimeout(async () => {
                 disconnectTimeouts.delete(userId);
                 for (const stake of STAKES) {
                     if (engines[stake]) {
                         await engines[stake].releaseAllCards(userId);
-                    }
-                }
-                console.log(`[Socket] Auto-refunding disconnected user ${userId}`);
-                for (const stake of STAKES) {
-                    if (engines[stake] && engines[stake].currentGameId) {
-                        await engines[stake].cancelAndRefund(engines[stake].currentGameId, userId, stake);
                     }
                 }
             }, 10000); // 10 seconds grace period

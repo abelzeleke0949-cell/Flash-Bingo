@@ -785,10 +785,12 @@ class GameEngine extends EventEmitter {
             if (existingWinnerIsBot && !isBot) {
                 // A robot already holds this win; real players are excluded.
                 console.log(`[WIN-GUARD] Real player ${userId} blocked — robot winner already registered.`);
-                // Record it so the admin dashboard can show this under "Won with robot, not paid"
+                // Record it so the admin dashboard can show this under "Won with robot, not paid".
+                // Once per card: a player tapping BINGO again must not add another row
+                // (with blockedAt in it, $addToSet saw every tap as a new entry).
                 Game.updateOne(
-                    { _id: gameId },
-                    { $addToSet: { blockedPlayers: { userId, name: card.ownerName || 'Unknown', cardId, blockedAt: new Date() } } }
+                    { _id: gameId, 'blockedPlayers.cardId': { $ne: cardId } },
+                    { $push: { blockedPlayers: { userId, name: card.ownerName || 'Unknown', cardId, reason: 'blocked', blockedAt: new Date() } } }
                 ).catch(err => console.error(`[WIN-GUARD] Could not record blocked player ${userId}:`, err.message));
                 return { success: false, message: 'Robot player won this round!' };
             }
@@ -934,6 +936,40 @@ class GameEngine extends EventEmitter {
         }
     }
 
+    // A round a robot won: record every real player whose card was also complete
+    // on the called numbers but who isn't among the winners, for the admin
+    // dashboard's "Won with robot, not paid" tab. Robots claim within
+    // milliseconds, so a player usually presses BINGO after the settlement
+    // window has closed: that claim gets "Game not active" and left no record.
+    // The board froze at the first claim, so these cards were complete on the
+    // same call the robot won on (or earlier). Works the same in every room.
+    //   reason 'blocked': pressed BINGO in the window, stopped by the win guard
+    //   reason 'late':    card complete, BINGO not pressed before the round closed
+    async recordMissedRealWins(game) {
+        const winners = game.winners || [];
+        if (!winners.some(w => String(w.userId).startsWith('bot_'))) return 0;
+        const winnerIds = new Set(winners.map(w => String(w.userId)));
+        const called = ['FREE', ...(game.drawnNumbers || [])];
+        const seen = new Set();
+        const missed = (game.cards || []).filter(c => {
+            if (String(c.ownerId).startsWith('bot_') || winnerIds.has(String(c.ownerId))) return false;
+            if (seen.has(c.cardId) || !Array.isArray(c.numbers) || !this.fullCheckWin(c.numbers, called)) return false;
+            seen.add(c.cardId);
+            return true;
+        });
+        if (missed.length === 0) return 0;
+        // Each card at most once: a card the win guard already recorded keeps
+        // its 'blocked' entry
+        await Game.bulkWrite(missed.map(c => ({
+            updateOne: {
+                filter: { _id: game._id, 'blockedPlayers.cardId': { $ne: c.cardId } },
+                update: { $push: { blockedPlayers: { userId: c.ownerId, name: c.ownerName || 'Unknown', cardId: c.cardId, reason: 'late', blockedAt: new Date() } } }
+            }
+        })), { ordered: false });
+        console.log(`[WIN-GUARD] ${this.stake} birr game ${game._id}: ${missed.length} real player card(s) were complete when a robot won — not paid`);
+        return missed.length;
+    }
+
     // Close the settlement window: split the pot equally among all winners
     async finalizeSettlement() {
         clearTimeout(this.settleTimer);
@@ -977,6 +1013,9 @@ class GameEngine extends EventEmitter {
         await this.creditWinners();
         await this.emitResults();
         this.emit('gameEnded', { gameId: game._id });
+        // After the payouts, so it never delays them
+        await this.recordMissedRealWins(game).catch(err =>
+            console.error(`[WIN-GUARD] Could not record missed real-player wins for game ${game._id}:`, err.message));
         await this.recordCardWins(game.winners);
         this.trimRoundHistory();
 
