@@ -82,9 +82,8 @@ export default function CardSelection({ gameState, user, roomStake, socket, onBu
         setSelectedCards([...selectedCards, num]);
         reserveCard(num);
       } else {
-        setError(`�%��%��<> �S��^�S" ${limit} �S��^-�<�%��S �%��%� �^~�^?�^"�O� �<-�%��^<�^%!`);
+        setError(`ቢበዛ እስከ ${limit} ካርዶችን ብቻ መምረጥ ይችላሉ!`);
       }
-    }
     }
   };
 
@@ -112,7 +111,7 @@ export default function CardSelection({ gameState, user, roomStake, socket, onBu
 
   const handleBuy = async () => {
     if (selectedCards.length === 0) {
-      setError("�S��%��S-�<Z �%��<��S�^� �S��S�<� �S��^-�<� �<-�^?�^"�O�!");
+      setError("እባክዎ ቢያንስ አንድ ካርድ ይምረጡ!");
       return;
     }
     
@@ -128,10 +127,10 @@ export default function CardSelection({ gameState, user, roomStake, socket, onBu
       if (data.success) {
         onBuy(data.cards, data.balance);
       } else {
-        setError(data.error || "�O?�<� �S��^?�%��^3�S��^?");
+        setError(data.error || "ግዢ አልተሳካም");
       }
     } catch (e) {
-      setError("�S��^-�<�%��S �%��^~�O?�<>�%� �^<�<- �^�^.�%��%� �%��?^�O��^_�^?");
+      setError("ካርዶችን በመግዛት ላይ ስህተት ተፈጥሯል");
       console.error('Buy cards error:', e);
     }
     
