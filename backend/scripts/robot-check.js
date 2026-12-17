@@ -34,7 +34,17 @@ const User = require('../models/User');
 const BotRoomConfig = require('../models/BotRoomConfig');
 const { STAKES } = require('../game/rooms');
 const { GameEngine, linesRequiredFor, maxCardsPerPlayer } = require('../game/engine');
-const { multiCardPlan, MIN_BOTS_PER_ROUND } = require('../services/botManager');
+const { multiCardPlan, MIN_BOTS_PER_ROUND, botCountRange, botPoolSize } = require('../services/botManager');
+
+// Robots a round should have: { lo, hi, label } — a range, or lo = hi for a
+// fixed count; null when robots are off
+function expectedRobots(c) {
+    if (!c || !c.enabled || !(c.botCount > 0)) return null;
+    const r = botCountRange(c);
+    const lo = Math.max(r ? r.min : Math.floor(c.botCount), MIN_BOTS_PER_ROUND);
+    const hi = Math.max(r ? r.max : Math.floor(c.botCount), MIN_BOTS_PER_ROUND);
+    return { lo, hi, label: lo === hi ? String(lo) : `${lo}–${hi}` };
+}
 
 // ---------------------------------------------------------------- options
 // Flags: --room N, --watch [N], --app NAME; a bare number = rounds per room
@@ -108,13 +118,14 @@ async function checkSettings() {
             warn(`${label}: robots are OFF (${mine.length} account(s) kept) — no robots will join this room`);
             continue;
         }
-        const target = Math.max(Math.floor(c.botCount), MIN_BOTS_PER_ROUND);
+        const target = botPoolSize(c);
+        const exp = expectedRobots(c);
         const negative = mine.filter(b => (b.balance || 0) < 0);
         const low = mine.filter(b => (b.balance || 0) < stake);
-        ok(`${label}: robots ON — ${c.botCount} per round, ${mine.length} account(s), top-up ${c.topUpAmount ?? 1000} birr`);
+        ok(`${label}: robots ON — ${exp.label} per round${exp.lo === exp.hi ? '' : ' (random each round)'}, ${mine.length} account(s), top-up ${c.topUpAmount ?? 1000} birr`);
         if (!Number.isInteger(Number(c.botCount))) bad(`${label}: robot count ${c.botCount} is not a whole number`);
-        if (mine.length < target) warn(`${label}: only ${mine.length} account(s) for ${target} robots — the rest are created at the next countdown`);
-        if (mine.length > target) warn(`${label}: ${mine.length} accounts for ${target} robots — the extras are removed at the next settings save`);
+        if (mine.length < target) warn(`${label}: only ${mine.length} account(s), up to ${target} robots needed — the rest are created at the next countdown`);
+        if (mine.length > target) warn(`${label}: ${mine.length} accounts, at most ${target} needed — the extras are removed at the next settings save`);
         if (negative.length) { bad(`${label}: ${negative.length} robot(s) with a negative balance`); examples(negative.map(b => `${b.telegramId} ${b.username}: ${b.balance}`)); }
         if (low.length) info(`${low.length} robot(s) below one card's price — normal, they top up automatically when they buy`);
     }
@@ -148,16 +159,17 @@ async function checkHistory(configs) {
         if (games.length === 0) { warn(`${label}: no finished rounds with card lists yet`); continue; }
         const counts = games.map(g => robotsIn(g.cards).size);
         const none = counts.filter(n => n === 0).length;
-        const target = config && config.enabled && config.botCount > 0 ? Math.max(Math.floor(config.botCount), MIN_BOTS_PER_ROUND) : 0;
-        const exact = counts.filter(n => n === target).length;
-        const short = games.filter((g, i) => target && counts[i] > 0 && counts[i] < target);
-        const over = games.filter((g, i) => target && counts[i] > target);
+        const exp = expectedRobots(config);
+        const target = exp ? exp.label : 0;
+        const exact = exp ? counts.filter(n => n >= exp.lo && n <= exp.hi).length : 0;
+        const short = games.filter((g, i) => exp && counts[i] > 0 && counts[i] < exp.lo);
+        const over = games.filter((g, i) => exp && counts[i] > exp.hi);
         const avg = round2(counts.reduce((a, b) => a + b, 0) / counts.length);
         info(`${label}: ${games.length} round(s) — robots per round min ${Math.min(...counts)}, max ${Math.max(...counts)}, average ${avg}; setting now ${target || 'off'}`);
         if (target && none > 0) warn(`${label}: ${none} round(s) had NO robots (robots off at the time, or they failed to join)`);
         if (target) {
-            if (exact === counts.length) ok(`${label}: every round had exactly ${target} robots`);
-            else info(`${label}: ${exact} of ${counts.length} round(s) had exactly ${target} (${pct(exact, counts.length)})`);
+            if (exact === counts.length) ok(`${label}: every round had ${target} robots, as set`);
+            else info(`${label}: ${exact} of ${counts.length} round(s) had ${target} robots, as set (${pct(exact, counts.length)})`);
             if (short.length) {
                 warn(`${label}: ${short.length} round(s) with fewer robots than the setting — newest:`);
                 examples(short.map(g => `${when(g.startTime)}  ${robotsIn(g.cards).size}/${target} robots  round ${g._id}`), 4);
@@ -364,10 +376,12 @@ async function watch(minutes, configs) {
             seen.add(id);
             const stake = g.stakePerCard;
             const config = configs.get(stake);
-            const target = config && config.enabled && config.botCount > 0 ? Math.max(Math.floor(config.botCount), MIN_BOTS_PER_ROUND) : 0;
+            const exp = expectedRobots(config);
+            const target = exp ? exp.lo : 0;               // fewest robots a round may start with
+            const targetLabel = exp ? exp.label : '';
             let st = rounds.get(id);
             if (!st) {
-                st = { stake, target, status: g.status, firstSeen: Date.now(), samples: [], lastRobots: -1, maxLag: 0, completeSince: null, reportedComplete: false };
+                st = { stake, target, targetLabel, status: g.status, firstSeen: Date.now(), samples: [], lastRobots: -1, maxLag: 0, completeSince: null, reportedComplete: false };
                 rounds.set(id, st);
                 say(`🆕 ${stake} birr: round ${id.slice(-6)} seen (${g.status})${g.status === 'waiting' ? '' : ' — already playing, watching from here'}`);
             }
@@ -385,7 +399,7 @@ async function watch(minutes, configs) {
                 const n = robots.size;
                 const mark = !st.target ? 'ℹ️ ' : n >= st.target ? '✅' : '⚠️ ';
                 if (st.target && n >= st.target) summary.full++; else if (st.target) summary.short++;
-                say(`${mark} ${stake} birr: round ${id.slice(-6)} STARTED — ${n} robot(s)${st.target ? ` of ${st.target}` : ''}, ${[...robots.values()].reduce((a, b) => a + b, 0)} robot card(s), ${players} real player(s)`);
+                say(`${mark} ${stake} birr: round ${id.slice(-6)} STARTED — ${n} robot(s)${st.target ? ` (setting ${st.targetLabel})` : ''}, ${[...robots.values()].reduce((a, b) => a + b, 0)} robot card(s), ${players} real player(s)`);
                 info(`        robots in over the countdown (seconds since first seen:robots): ${st.samples.join(' → ') || 'n/a'}`);
                 if (st.target && n < st.target) { warnings++; info('        ⚠️ robots missing — check: node scripts/robot-check.js (section 7) for the reason'); }
             }

@@ -1206,8 +1206,23 @@ router.put('/bot-config/:stake', async (req, res) => {
         }
         const minVal = (botCountMin === null || botCountMin === '') ? null : Number(botCountMin);
         const maxVal = (botCountMax === null || botCountMax === '') ? null : Number(botCountMax);
-        if (minVal !== null && maxVal !== null && maxVal < minVal) {
-            return res.status(400).json({ error: 'Bot count max must be >= bot count min' });
+        // Check the range as it will be stored after this save (a field not
+        // sent keeps its stored value): both ends or neither, Min <= Max,
+        // Max at least 1. A half-set range is ignored by the robots, so the
+        // admin would think a range is running when it isn't.
+        if (botCountMin !== undefined || botCountMax !== undefined) {
+            const stored = await BotRoomConfig.findOne({ stake }).select('botCountMin botCountMax').lean();
+            const finalMin = botCountMin !== undefined ? minVal : (stored?.botCountMin ?? null);
+            const finalMax = botCountMax !== undefined ? maxVal : (stored?.botCountMax ?? null);
+            if ((finalMin === null) !== (finalMax === null)) {
+                return res.status(400).json({ error: 'Fill in both range Min and Max, or leave both empty for a fixed count' });
+            }
+            if (finalMin !== null && finalMax < finalMin) {
+                return res.status(400).json({ error: 'Bot count max must be >= bot count min' });
+            }
+            if (finalMax !== null && finalMax < 1) {
+                return res.status(400).json({ error: 'Bot count max must be at least 1' });
+            }
         }
         if (topUpAmount !== undefined && (isNaN(topUpAmount) || topUpAmount <= 0)) {
             return res.status(400).json({ error: 'Invalid top-up amount' });

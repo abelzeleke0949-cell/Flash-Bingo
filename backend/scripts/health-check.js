@@ -215,17 +215,21 @@ async function checkRobots(robotsPerRound) {
             continue;
         }
         let fine = true;
-        const expected = Math.max(Number(c.botCount), 2); // the round floor is 2 robots
+        // The round floor is 2 robots; with a range set, any count from Min to Max is right
+        const hasRange = c.botCountMin != null && c.botCountMax != null && c.botCountMin !== '' && c.botCountMax !== '' && Number(c.botCountMax) >= 1;
+        const lo = Math.max(hasRange ? Math.min(Number(c.botCountMin), Number(c.botCountMax)) : Number(c.botCount), 2);
+        const hi = Math.max(hasRange ? Math.max(Number(c.botCountMin), Number(c.botCountMax)) : Number(c.botCount), 2);
+        const expected = lo === hi ? lo : `${lo}–${hi}`;
 
         if (!whole(c.botCount)) { bad(`${label}: robot count ${c.botCount} is not a whole number`); fine = false; }
         if (Number(c.markDelayMin) > Number(c.markDelayMax) || Number(c.claimDelayMin) > Number(c.claimDelayMax)) {
             warn(`${label}: a reaction-speed Min is above its Max (these settings aren't used by the robots at the moment)`);
         }
-        if (accounts < c.botCount) {
-            warn(`${label}: ${accounts} robot account(s), settings say ${c.botCount} — missing ones are created at the next countdown`);
+        if (accounts < hi) {
+            warn(`${label}: ${accounts} robot account(s), up to ${hi} needed — missing ones are created at the next countdown`);
             fine = false;
-        } else if (accounts > c.botCount) {
-            warn(`${label}: ${accounts} robot account(s), settings say ${c.botCount} — extras are removed after the round ends or at the next settings save`);
+        } else if (accounts > hi) {
+            warn(`${label}: ${accounts} robot account(s), at most ${hi} needed — extras are removed after the round ends or at the next settings save`);
             fine = false;
         }
 
@@ -234,17 +238,17 @@ async function checkRobots(robotsPerRound) {
             const min = Math.min(...counts);
             const max = Math.max(...counts);
             const avg = round2(counts.reduce((a, b) => a + b, 0) / counts.length);
-            detail(`${label}: robots per round over the last ${counts.length} round(s): min ${min}, max ${max}, average ${avg} (setting: ${c.botCount} per round)`);
-            if (min < expected) {
+            detail(`${label}: robots per round over the last ${counts.length} round(s): min ${min}, max ${max}, average ${avg} (setting: ${expected} per round)`);
+            if (min < lo) {
                 warn(`${label}: at least one round had ${min} robot(s), below the setting of ${expected} — robots left out, or the setting changed since. Check the logs with scripts/log-health.sh`);
                 fine = false;
             }
-            if (max > expected) {
+            if (max > hi) {
                 warn(`${label}: at least one round had ${max} robot(s), above the setting of ${expected} — likely from before the setting (or the old Min–Max range) changed`);
                 fine = false;
             }
         }
-        if (fine) ok(`${label}: on — ${c.botCount} robots per round, ${accounts} account(s)`);
+        if (fine) ok(`${label}: on — ${expected} robots per round, ${accounts} account(s)`);
     }
 
     const seen = new Map();

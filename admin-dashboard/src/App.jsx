@@ -1,6 +1,9 @@
 import React, { useState, useEffect, useRef } from 'react';
 import { io } from 'socket.io-client';
 import './App.css';
+
+// An empty input box (robot range Min/Max)
+const blank = (v) => v === '' || v === null || v === undefined;
 // The mini app's banner, so the Promotions tab previews exactly what players
 // see (vite.config.js lets the dev server read from ../frontend)
 import PromoBanner, { PROMO_STYLES } from '../../frontend/src/components/PromoBanner.jsx';
@@ -878,10 +881,33 @@ export default function App() {
       return;
     }
 
-    // Same rule the server enforces
+    // Same rules the server enforces
     if (!Number.isInteger(Number(draft.botCount)) || Number(draft.botCount) < 0) {
       alert('❌ Robot count must be a whole number, 0 or more.');
       return;
+    }
+
+    const hasMin = !blank(draft.botCountMin);
+    const hasMax = !blank(draft.botCountMax);
+    if (hasMin !== hasMax) {
+      alert('❌ Fill in both Min and Max, or leave both empty for a fixed count.');
+      return;
+    }
+    if (hasMin) {
+      const min = Number(draft.botCountMin);
+      const max = Number(draft.botCountMax);
+      if (!Number.isInteger(min) || !Number.isInteger(max) || min < 0) {
+        alert('❌ Min and Max must be whole numbers, 0 or more.');
+        return;
+      }
+      if (max < min) {
+        alert('❌ Max cannot be less than Min.');
+        return;
+      }
+      if (max < 1) {
+        alert('❌ Max must be at least 1.');
+        return;
+      }
     }
 
     try {
@@ -1910,7 +1936,11 @@ export default function App() {
                             />
                           </div>
                           <div style={{ fontSize: '0.72rem', color: 'var(--text-muted)', marginTop: '2px' }}>
-                            Range overrides fixed count
+                            {!blank(draft.botCountMin) && !blank(draft.botCountMax)
+                              ? `🎲 ${draft.botCountMin}–${draft.botCountMax} robots per round (overrides the fixed count)`
+                              : (!blank(draft.botCountMin) || !blank(draft.botCountMax))
+                                ? '⚠️ Fill in both Min and Max'
+                                : `📌 Fixed: ${draft.botCount || 0} robots every round`}
                           </div>
                         </td>
                         <td>
