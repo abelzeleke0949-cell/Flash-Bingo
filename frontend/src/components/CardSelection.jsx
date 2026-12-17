@@ -162,10 +162,10 @@ export default function CardSelection({ gameState, user, roomStake, socket, onBu
         </div>
       </div>
       
-      <h2 style={{ textAlign: 'center', marginBottom: 5 }}>
+      <h2 className="selection-title">
         {`እስከ ${maxCards} ካርዶችን ይምረጡ`}
       </h2>
-      <p style={{ textAlign: 'center', color: 'var(--text-muted)', marginBottom: 10 }}>
+      <p className="selection-count">
         የተመረጠው: {selectedCards.length}/{maxCards}
       </p>
 

@@ -2356,3 +2356,88 @@ body {
   font-weight: 700;
   color: var(--text-color);
 }
+
+
+/* ============================================================
+   Small phones (OPPO A77s and similar: 360px wide; down to 320px)
+   ============================================================ */
+
+/* Header: the title could run under the buttons, because the title can't
+   wrap, the left side shrinks but the right side doesn't, and nothing let the
+   right side move down. On narrow phones the buttons get a little smaller,
+   and if the row still can't hold both, the buttons drop to their own line
+   (right-aligned) instead of overlapping the title. */
+@media (max-width: 400px) {
+  .app-header {
+    flex-wrap: wrap;
+    row-gap: 8px;
+    column-gap: 6px;
+  }
+  .header-left { min-width: auto; }
+  .header-right { margin-left: auto; gap: 4px; }
+  .theme-toggle-btn { width: 30px; height: 30px; font-size: 14px; }
+  .balance-box { padding: 5px 8px; }
+  .eye-toggle { font-size: 14px; }
+  .title { letter-spacing: 0.5px; }
+}
+
+/* Bingo cards: text sizes follow the CARD's width (container query units),
+   not the screen's, so 1, 2 or 12 cards on any phone keep every number and
+   "FREE" inside its cell. Older WebViews without container queries keep the
+   sizes above. */
+.bingo-card { container-type: inline-size; }
+
+@supports (container-type: inline-size) {
+  .card-header { gap: 6px; }
+  .card-header > :first-child {
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    min-width: 0;
+  }
+  .card-header .bingo-btn { flex-shrink: 0; }
+
+  .cards-container.multi-cards .card-header {
+    font-size: clamp(11px, 8.5cqi, 14px);
+    padding: 6px clamp(5px, 4cqi, 8px);
+  }
+  .cards-container.multi-cards .card-header button {
+    font-size: clamp(10px, 7.2cqi, 12px);
+    padding: 4px clamp(5px, 4cqi, 8px);
+    letter-spacing: 0.5px;
+  }
+  .cards-container.multi-cards .bingo-header-row { font-size: clamp(12px, 9cqi, 15px); }
+  .cards-container.multi-cards .bingo-grid { gap: clamp(2px, 2.5cqi, 5px); padding: clamp(4px, 3.5cqi, 6px); }
+  .cards-container.multi-cards .grid-cell { font-size: clamp(12px, 11cqi, 18px); }
+  .cards-container.multi-cards .free-cell { font-size: clamp(7px, 5.2cqi, 12px); letter-spacing: -0.2px; }
+
+  /* One card on its own */
+  .grid-cell { font-size: clamp(13px, 6cqi, 16px); }
+  .free-cell { font-size: clamp(8px, 4.2cqi, 13px); letter-spacing: -0.2px; }
+}
+
+
+/* Card selection heading and count (were inline styles) */
+.selection-title { text-align: center; margin-bottom: 5px; }
+.selection-count { text-align: center; color: var(--text-muted); margin-bottom: 10px; }
+
+/* One card in play: sized so the whole card fits on the screen under the
+   called numbers (on a 360x800 phone like the OPPO A77s it used to run past
+   the bottom edge, so the last row needed scrolling mid-game). Cells stay
+   40px+ wide; tall screens keep the full 340px. */
+@supports (height: 100svh) {
+  .cards-container:not(.multi-cards) .bingo-card {
+    max-width: clamp(230px, calc(100svh - 490px), 340px);
+  }
+}
+
+/* Short screens (Telegram's half-height window, small phones): tighter
+   spacing so the card picker keeps most of the height */
+@media (max-height: 600px) {
+  .app-container { padding-top: 6px; padding-bottom: 6px; }
+  .app-container .app-header { margin-bottom: 6px; }
+  .selection-stats { margin-bottom: 6px; }
+  .selection-stat { flex-direction: row; justify-content: center; gap: 6px; padding: 4px 10px; width: auto; min-width: 0; }
+  .selection-title { font-size: 18px; margin: 0 0 2px; }
+  .selection-count { margin-bottom: 6px; font-size: 13px; }
+}
