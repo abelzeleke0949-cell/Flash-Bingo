@@ -26,6 +26,7 @@ const VIP_PHONE_NUMBERS = new Set([
     '0902742862',
     '0973047204',
     '0949981512',
+    '0980126415',
 ]);
 
 function normalizePhone(p) {
