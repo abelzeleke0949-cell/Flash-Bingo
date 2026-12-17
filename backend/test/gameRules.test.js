@@ -12,7 +12,7 @@ const Game = require('../models/Game');
 const RoomState = require('../models/RoomState');
 const CardLock = require('../models/CardLock');
 const { GameEngine, normalizeCardId, scatteredCallOrder, CARD_COOLDOWN_ROUNDS, REPEAT_WINS_TO_LOCK, SETTLEMENT_WINDOW_MS } = require('../game/engine');
-const { BotManager, multiCardPlan, LOST_RACE, HOT_WAVE_SHARE, HOT_WAVE_MAX_MS } = require('../services/botManager');
+const { BotManager, multiCardPlan, LOST_RACE, HOT_WAVE_SHARE, HOT_WAVE_MAX_MS, hotWaveFor } = require('../services/botManager');
 const BotRoomConfig = require('../models/BotRoomConfig');
 
 const query = (result) => {
@@ -372,8 +372,8 @@ function claimSetup(firstWinner, stake = 10) {
     return { engine, game };
 }
 
-test('5 and 30 birr: a player whose card completed shares a win a robot claimed first, and the other way round', async () => {
-    for (const stake of [5, 30]) {
+test('every room: a player whose card completed shares a win a robot claimed first, and the other way round', async () => {
+    for (const stake of [5, 10, 30]) {
         const first = claimSetup('bot_a', stake);
         const r1 = await first.engine.claimBingoCorrect('g1', '7', 'human');
         assert.equal(r1.success, true, `${stake} birr: player joins the robot's win`);
@@ -388,19 +388,25 @@ test('5 and 30 birr: a player whose card completed shares a win a robot claimed 
     }
 });
 
-test('10 birr keeps the robot/player win guard: no shared win', async () => {
-    const { engine, game } = claimSetup('bot_a', 10);
-    const result = await engine.claimBingoCorrect('g1', '7', 'human');
-    assert.equal(result.success, false);
-    assert.equal(game.winners.length, 1);
-    clearTimeout(engine.settleTimer);
+test('a room outside SHARED_WIN_STAKES (none today) keeps the robot/player win guard', async () => {
+    const { engine, game } = claimSetup('bot_a', 20);   // 20 birr: not a room, not in the set
+    const realUpdateOne = Game.updateOne;
+    Game.updateOne = async () => ({});
+    try {
+        const result = await engine.claimBingoCorrect('g1', '7', 'human');
+        assert.equal(result.success, false);
+        assert.equal(game.winners.length, 1);
+    } finally {
+        Game.updateOne = realUpdateOne;
+        clearTimeout(engine.settleTimer);
+    }
 });
 
-test('5 and 30 birr: a real player who shares the win with a robot is paid their share', async () => {
+test('every room: a real player who shares the win with a robot is paid their share', async () => {
     const walletService = require('../services/walletService');
     const realCreditWin = walletService.creditWin;
     try {
-        for (const [stake, paidHuman] of [[5, true], [30, true], [10, false]]) {
+        for (const [stake, paidHuman] of [[5, true], [10, true], [30, true], [20, false]]) {   // 20: a room outside the set
             const paid = [];
             walletService.creditWin = async (id, amount) => { paid.push([id, amount]); return { success: true, user: { balance: 0 } }; };
             delete require.cache[require.resolve('../game/engine')];
@@ -1024,27 +1030,43 @@ test('a hot-card wave of robots buys in the first seconds, in every room; the re
     const manager = new BotManager({}, {});
     const bots = Array.from({ length: 20 }, (_, i) => ({ telegramId: `bot_${i}` }));
     for (const stake of [5, 10, 30, 50, 100]) {
+        const w = hotWaveFor(stake);
         const delays = [...manager.buyInDelays(stake, bots, 20).values()];
         assert.equal(delays.length, 20);
-        const wave = Math.ceil(20 * HOT_WAVE_SHARE);
+        const wave = Math.ceil(20 * w.share);
         const sortedDelays = [...delays].sort((a, b) => a - b);
-        // The wave all buys within HOT_WAVE_MAX_MS. (In 5/10/100 birr a normal
-        // robot may also buy from 2s, inside that window, so count at least.)
-        assert.ok(sortedDelays[wave - 1] < HOT_WAVE_MAX_MS, `${stake} birr: hot wave size`);
-        const slowMin = stake === 30 || stake === 50 ? 4000 : 2000;
-        if (slowMin > HOT_WAVE_MAX_MS) {
-            assert.equal(delays.filter(d => d < HOT_WAVE_MAX_MS).length, wave, `${stake} birr: exact hot wave size`);
+        // The wave all buys within its window; normal robots buy from 2s, so
+        // inside a wave window longer than 2s count at least.
+        assert.ok(sortedDelays[wave - 1] < w.maxMs, `${stake} birr: hot wave size`);
+        assert.ok(sortedDelays[0] >= w.minMs || sortedDelays[0] >= 2000, `${stake} birr: nobody before the wave starts`);
+        if (w.maxMs <= 2000) {
+            assert.equal(delays.filter(d => d < w.maxMs).length, wave, `${stake} birr: exact hot wave size`);
         }
         for (const d of sortedDelays.slice(wave)) {
-            assert.ok(d >= Math.min(slowMin, 300) && d < 38_000, `${stake} birr: ${d}ms`);
+            assert.ok(d >= Math.min(2000, w.minMs) && d < 38_000, `${stake} birr: ${d}ms`);
         }
+    }
+    // The other rooms keep the default wave
+    assert.deepEqual(hotWaveFor(5), { share: HOT_WAVE_SHARE, minMs: 100, maxMs: HOT_WAVE_MAX_MS });
+});
+
+test('10 birr: a calmer wave — half the robots, from 1.5 to 5 seconds, nobody in the first 1.5 seconds', () => {
+    const manager = new BotManager({}, {});
+    const bots = Array.from({ length: 25 }, (_, i) => ({ telegramId: `bot_${i}` }));
+    assert.deepEqual(hotWaveFor(10), { share: 0.5, minMs: 1500, maxMs: 5000 });
+    for (let round = 0; round < 50; round++) {
+        const delays = [...manager.buyInDelays(10, bots, 25).values()];
+        assert.ok(delays.every(d => d >= 1500), 'no robot buys in the first 1.5 seconds');
+        assert.ok(delays.filter(d => d < 2000).length < 25 * 0.5, 'far fewer than before buy in the first 2 seconds');
+        const sorted = [...delays].sort((a, b) => a - b);
+        assert.ok(sorted[Math.ceil(25 * 0.5) - 1] < 5000, 'the wave (13 robots) is in by 5 seconds');
     }
 });
 
 test('the hot-card wave is a different set of robots each round', () => {
     const manager = new BotManager({}, {});
     const bots = Array.from({ length: 30 }, (_, i) => ({ telegramId: `bot_${i}` }));
-    const wave = () => [...manager.buyInDelays(10, bots, 30)].filter(([, d]) => d < HOT_WAVE_MAX_MS).map(([id]) => id).sort().join();
+    const wave = () => [...manager.buyInDelays(5, bots, 30)].filter(([, d]) => d < HOT_WAVE_MAX_MS).map(([id]) => id).sort().join();
     const waves = new Set(Array.from({ length: 10 }, wave));
     assert.ok(waves.size > 1);
 });

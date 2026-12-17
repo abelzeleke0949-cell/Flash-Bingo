@@ -102,7 +102,7 @@ test('a round a real player won alone records nothing', async () => {
     assert.equal(writes.length, 0);
 });
 
-test('a player blocked by the win guard is recorded once per card, marked as blocked', async () => {
+test('a player blocked by the win guard is recorded once per card, marked as blocked (in a room outside SHARED_WIN_STAKES)', async () => {
     const updates = [];
     Game.updateOne = async (filter, update) => { updates.push({ filter, update }); return {}; };
     const game = {
@@ -112,7 +112,8 @@ test('a player blocked by the win guard is recorded once per card, marked as blo
         cards: [{ ...card('2', 'human_a'), markedNumbers: ['FREE', ...row(0)] }]
     };
     Game.findById = async () => game;
-    const engine = engineFor(10);
+    const engine = engineFor(20);   // every real room shares wins today; 20 birr is outside the set
+    engine.fullCheckWin = () => true;
     for (let tap = 0; tap < 2; tap++) {
         const result = await engine.claimBingoCorrect('g1', '2', 'human_a');
         assert.equal(result.success, false);

@@ -41,9 +41,12 @@ function commissionRateFor(stake) {
 //   5 / 10 birr: 1 line, 30 birr: 2 lines, 50 birr: 3 lines, 100 birr: 4 lines
 // Rooms where a real player and a robot who complete on the same number share
 // the pot (both are paid). In other rooms the first type to claim keeps it.
-// Stakes where a real player and a robot can share the same winning round.
-// 30 birr is NOT in this set: in that room the robot always takes the full pot.
-const SHARED_WIN_STAKES = new Set([5]);
+// Stakes where a real player and a robot can share the same winning round:
+// every room. A player and a robot whose cards complete on the same number
+// split the pot, and both are paid. (A room left out of this set would go
+// back to "the first type to claim keeps the pot": the WIN-GUARD in
+// claimBingoCorrect and the CREDIT-GUARD in creditWinners.)
+const SHARED_WIN_STAKES = new Set([5, 10, 30, 50, 100]);
 
 function linesRequiredFor(stake) {
     if (stake === 5 || stake === 10) return 1;
@@ -774,9 +777,10 @@ class GameEngine extends EventEmitter {
             return { success: false, message: '1 ዝግ ይዝጉ' };
         }
 
-        // --- Robot-exclusive win guard (30 birr room) ---
+        // --- Robot/player win guard (rooms NOT in SHARED_WIN_STAKES; today
+        // every room shares, so this never triggers) ---
         // If the settlement window is already open, check whether the existing
-        // winners are of the opposite type. In the 30 birr room a robot win
+        // winners are of the opposite type. In such a room a robot win
         // locks out every real player — the full pot goes to the robot.
         // Real-player-first wins likewise lock out robots in that room.
         // Other rooms (5 birr) allow mixed winners and skip this check.
@@ -892,8 +896,8 @@ class GameEngine extends EventEmitter {
         // Safety net: if any robot is in the winners list, skip crediting real players.
         // The gate in claimBingoCorrect() already prevents mixed winners, but this
         // double-checks in case a race slipped through.
-        // Only the 5 birr room (SHARED_WIN_STAKES) allows mixed winners — in the
-        // 30 birr room the robot takes the full pot and real players get nothing.
+        // Rooms in SHARED_WIN_STAKES (today: every room) allow mixed winners and
+        // pay everyone; in any other room the robot would take the full pot.
         const sharedWinRoom = SHARED_WIN_STAKES.has(this.stake);
         const hasRobotWinner = !sharedWinRoom && game.winners.some(w => String(w.userId).startsWith('bot_'));
         const hasRealWinner  = game.winners.some(w => !String(w.userId).startsWith('bot_'));

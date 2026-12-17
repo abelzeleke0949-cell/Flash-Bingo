@@ -149,6 +149,15 @@ const SCORE_WEIGHT_WINNER_CARD = 0.30;
 const HOT_WAVE_SHARE = 0.75;
 const HOT_WAVE_MIN_MS = 100;
 const HOT_WAVE_MAX_MS = 1800;
+// Rooms with their own, calmer wave. 10 birr: in the default wave most of the
+// room's robots took a card within 2 seconds of the countdown, which looked
+// automated; here half of them buy, spread over 1.5-5 seconds.
+const HOT_WAVE_BY_STAKE = {
+    10: { share: 0.5, minMs: 1500, maxMs: 5000 },
+};
+function hotWaveFor(stake) {
+    return HOT_WAVE_BY_STAKE[stake] || { share: HOT_WAVE_SHARE, minMs: HOT_WAVE_MIN_MS, maxMs: HOT_WAVE_MAX_MS };
+}
 // A robot whose picked card was bought by someone else in the same instant
 // picks again (the next best free card) up to this many times in total,
 // instead of sitting the round out
@@ -772,22 +781,23 @@ class BotManager {
     // When each robot buys in this countdown: botId -> ms from its start.
     //  - Hot-card wave: HOT_WAVE_SHARE of the room's robots (a random subset,
     //    separate from the multi-card pick) buy within the first few seconds,
-    //    in every room. Each robot takes the best free card when it buys, so
+    //    in every room (10 birr: its own calmer wave, HOT_WAVE_BY_STAKE). Each robot takes the best free card when it buys, so
     //    this wave takes the hottest cards before players get to them.
     //  - Everyone else: staggered, human-like timing across the countdown. In
     //    30 and 50 birr rooms they wait at least 4 seconds, so the room doesn't
     //    look like it fills the instant the round opens.
     buyInDelays(stake, candidates, targetCount) {
+        const wave = hotWaveFor(stake);
         const hotWaveIds = new Set(
             shuffled(candidates)
-                .slice(0, Math.ceil(targetCount * HOT_WAVE_SHARE))
+                .slice(0, Math.ceil(targetCount * wave.share))
                 .map(bot => bot.telegramId)
         );
         const buyInMinMs = (stake === 30 || stake === 50) ? 2000 : 2000;
         const delays = new Map();
         for (const bot of candidates) {
             delays.set(bot.telegramId, hotWaveIds.has(bot.telegramId)
-                ? randomDelayMs(HOT_WAVE_MIN_MS, HOT_WAVE_MAX_MS)
+                ? randomDelayMs(wave.minMs, wave.maxMs)
                 : randomDelayMs(buyInMinMs, (FORCE_FILL_AT_SECONDS - 2) * 1000));
         }
         return delays;
@@ -1319,4 +1329,4 @@ function initBotManager(io, engines) {
     return manager;
 }
 
-module.exports = { initBotManager, syncBotPool, markRobotsPending, dedupeBotNames, BotManager, multiCardPlan, resolveRoundBotCount, botCountRange, botPoolSize, MIN_BOTS_PER_ROUND, LOST_RACE, HOT_WAVE_SHARE, HOT_WAVE_MAX_MS, buildCardSelectionProfile, buildRecentNumberWeights, scoreCardNumbers, cardBaseScores, pickHumanLikeCardIds };
+module.exports = { initBotManager, syncBotPool, markRobotsPending, dedupeBotNames, BotManager, multiCardPlan, resolveRoundBotCount, botCountRange, botPoolSize, MIN_BOTS_PER_ROUND, LOST_RACE, HOT_WAVE_SHARE, HOT_WAVE_MAX_MS, HOT_WAVE_BY_STAKE, hotWaveFor, buildCardSelectionProfile, buildRecentNumberWeights, scoreCardNumbers, cardBaseScores, pickHumanLikeCardIds };
