@@ -4,35 +4,9 @@ require('dotenv').config();
 // run (see refundAbandonedRounds below)
 const SERVER_STARTED_AT = new Date();
 
-// Players allowed to hold up to VIP_CARD_LIMIT cards per round (all rooms).
-// Identified by telegram ID or phone number (matched by last 9 digits).
-const VIP_CARD_LIMIT = 12;
-const VIP_TELEGRAM_IDS = new Set([
-    '1005788559', // Kidan251       - 0949981512
-    '8998275331', // jhone11        - 0703431313
-    '5180478962', // በፍቅርሽ          - 0902742862
-    '653440963',  // semrlaa        - 0973047204
-]);
-const VIP_PHONE_NUMBERS = new Set([
-    '0703431313',
-    '0902742862',
-    '0973047204',
-    '0949981512',
-]);
-
-function normalizePhone(p) {
-    const digits = String(p || '').replace(/\D/g, '');
-    return digits.length >= 9 ? digits.slice(-9) : digits;
-}
-const VIP_PHONE_KEYS = new Set([...VIP_PHONE_NUMBERS].map(normalizePhone));
-
-function cardLimitFor(user) {
-    if (!user) return null;
-    if (VIP_TELEGRAM_IDS.has(String(user.telegramId))) return VIP_CARD_LIMIT;
-    const key = normalizePhone(user.phoneNumber);
-    if (key && VIP_PHONE_KEYS.has(key)) return VIP_CARD_LIMIT;
-    return null; // null = use the normal room limit
-}
+// Players allowed up to 12 cards per round in every room (list and rule:
+// services/vipCards.js)
+const { VIP_CARD_LIMIT, cardLimitFor } = require('./services/vipCards');
 
 // ============================================
 // ENVIRONMENT VALIDATION
@@ -435,7 +409,7 @@ io.on('connection', (socket) => {
         if (!userId || !engines[stake]) return reply({ success: false });
         console.log(`[Socket] reserve-card request: cardNum=${cardNum}, stake=${stake}, userId=${userId}`);
         // Look up the full user doc to check VIP phone number
-        const dbUser = await User.findOne({ telegramId: userId }).select('phoneNumber').lean();
+        const dbUser = await User.findOne({ telegramId: userId }).select('telegramId phoneNumber').lean();
         const vipLimit = cardLimitFor(dbUser) ?? null;
         const success = await engines[stake].reserveCard(cardNum, userId, vipLimit); // engine validates the card number
         console.log(`[Socket] reserve-card result: ${success}`);
@@ -873,7 +847,7 @@ app.post('/api/buy-cards', requireTelegramAuth, financialLimiter, async (req, re
     const totalCost = game.stakePerCard * cardIds.length;
 
     // Look up the full user to check VIP card limit before spending money
-    const userDoc = await User.findOne({ telegramId }).select('phoneNumber').lean();
+    const userDoc = await User.findOne({ telegramId }).select('telegramId phoneNumber').lean();
     const maxCards = cardLimitFor(userDoc) ?? maxCardsPerPlayer(game.stakePerCard);
 
     // Fast pre-check on card limit before the deduct — avoids a deduct+refund
