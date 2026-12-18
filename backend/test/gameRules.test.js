@@ -11,7 +11,7 @@ const assert = require('node:assert/strict');
 const Game = require('../models/Game');
 const RoomState = require('../models/RoomState');
 const CardLock = require('../models/CardLock');
-const { GameEngine, normalizeCardId, scatteredCallOrder, CARD_COOLDOWN_ROUNDS, REPEAT_WINS_TO_LOCK, SETTLEMENT_WINDOW_MS } = require('../game/engine');
+const { GameEngine, normalizeCardId, scatteredCallOrder, CARD_COOLDOWN_ROUNDS, REPEAT_WINS_TO_LOCK, SETTLEMENT_WINDOW_MS, PLAYER_TIE_HOLD_MS } = require('../game/engine');
 const { BotManager, multiCardPlan, LOST_RACE, HOT_WAVE_SHARE, HOT_WAVE_MAX_MS, hotWaveFor } = require('../services/botManager');
 const BotRoomConfig = require('../models/BotRoomConfig');
 
@@ -431,6 +431,41 @@ test('every room: a real player who shares the win with a robot is paid their sh
 test('a real player win is settled immediately, without waiting for the next number', () => {
     const { engine, game } = claimSetup('human2');
     game.cards[0].winWindowStartDrawCount = 1; // another card completed on B1
+    assert.equal(engine.settlementDelayMs(game), SETTLEMENT_WINDOW_MS);
+});
+
+test('every room: a robot win waits for a real player whose card completed on the same number', async () => {
+    for (const stake of [5, 10, 30]) {
+        const { engine, game } = claimSetup('bot_a', stake);
+        game.cards[0].winWindowStartDrawCount = 1;              // the player's card completed on B1
+        engine.settleOpenedAt = Date.now();
+        const held = engine.settlementDelayMs(game);
+        assert.ok(held > SETTLEMENT_WINDOW_MS && held <= PLAYER_TIE_HOLD_MS, `${stake} birr: window held (${held} ms)`);
+
+        // The player presses BINGO inside the hold: they join, and the short window applies again
+        const result = await engine.claimBingoCorrect('g1', '7', 'human');
+        assert.equal(result.success, true);
+        assert.equal(game.winners.length, 2);
+        assert.equal(engine.settlementDelayMs(game), SETTLEMENT_WINDOW_MS, `${stake} birr: no hold once the player joined`);
+        clearTimeout(engine.settleTimer);
+    }
+});
+
+test('the player tie hold never outlasts its limit, and later claims do not extend it', () => {
+    const { engine, game } = claimSetup('bot_a');
+    game.cards[0].winWindowStartDrawCount = 1;
+    engine.settleOpenedAt = Date.now() - PLAYER_TIE_HOLD_MS - 50;   // hold already used up
+    assert.equal(engine.settlementDelayMs(game), SETTLEMENT_WINDOW_MS);
+    engine.settleOpenedAt = Date.now() - 1000;
+    const left = engine.settlementDelayMs(game);
+    assert.ok(left <= PLAYER_TIE_HOLD_MS - 1000 + 20 && left > SETTLEMENT_WINDOW_MS, `counted from the first claim (${left} ms)`);
+});
+
+test('no hold when no real player card completed on this number', () => {
+    const { engine, game } = claimSetup('bot_a');
+    engine.settleOpenedAt = Date.now();
+    assert.equal(engine.settlementDelayMs(game), SETTLEMENT_WINDOW_MS);   // no open window
+    game.cards[1].winWindowStartDrawCount = 1;                            // only another robot's card
     assert.equal(engine.settlementDelayMs(game), SETTLEMENT_WINDOW_MS);
 });
 
