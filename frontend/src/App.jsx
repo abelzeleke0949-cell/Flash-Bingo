@@ -28,6 +28,9 @@ const socket = io({
   }
 });
 
+// Longest a BINGO press waits for the player's mark taps to be saved first
+const MARK_WAIT_BEFORE_CLAIM_MS = 3000;
+
 // "I'm here" signal, every 2 seconds while the app is on screen. When it stops
 // (battery dead, data off, airplane mode, Telegram closed, screen locked), the
 // server marks and claims this player's bought cards for them
@@ -137,6 +140,8 @@ function App() {
   const userRef = useRef(null);
   const myCardsRef = useRef([]);
   const gameStateRef = useRef(null);
+  // Mark requests still on their way to the server (BINGO waits for them)
+  const pendingMarksRef = useRef(new Set());
 
   // ============================================
   // EFFECT 1: Run-once initialization (Telegram WebApp + User fetch)
@@ -454,8 +459,9 @@ function App() {
     ));
 
     // Server call for persistence. Taps don't wait on it; auto-play does
-    // (resolves true once the server has saved the mark).
-    return fetch('/api/mark-number', {
+    // (resolves true once the server has saved the mark). BINGO waits for
+    // every mark still in flight (see claimBingo).
+    const request = fetch('/api/mark-number', {
       method: 'POST',
       headers: getAuthHeaders(),
       body: JSON.stringify({ telegramId: user.telegramId, cardId, number, stake: roomStake })
@@ -487,10 +493,25 @@ function App() {
       revert();
       return false;
     });
+    pendingMarksRef.current.add(request);
+    request.finally(() => pendingMarksRef.current.delete(request));
+    return request;
   }, [user, roomStake]);
 
-  const claimBingo = useCallback((cardId) => {
-    if (!user) return Promise.resolve({ success: false });
+  const claimBingo = useCallback(async (cardId) => {
+    if (!user) return { success: false };
+
+    // A player who taps the last number and presses BINGO right away would
+    // otherwise send the claim before that mark is saved; the server judges
+    // a claim on saved marks only and would refuse it, losing a shared win.
+    // So wait for marks still on their way (at most a few seconds).
+    const pending = [...pendingMarksRef.current];
+    if (pending.length > 0) {
+      await Promise.race([
+        Promise.all(pending),
+        new Promise(resolve => setTimeout(resolve, MARK_WAIT_BEFORE_CLAIM_MS))
+      ]);
+    }
 
     return fetch('/api/claim-bingo', {
       method: 'POST',

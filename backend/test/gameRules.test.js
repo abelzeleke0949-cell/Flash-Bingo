@@ -428,32 +428,56 @@ test('every room: a real player who shares the win with a robot is paid their sh
     }
 });
 
-test('a real player win is settled immediately, without waiting for the next number', () => {
-    const { engine, game } = claimSetup('human2');
-    game.cards[0].winWindowStartDrawCount = 1; // another card completed on B1
-    assert.equal(engine.settlementDelayMs(game), SETTLEMENT_WINDOW_MS);
-});
+// A full 5x5 card whose top row is B1 I16 N31 G46 O61 (one line, as 5/10 birr need)
+const HOLD_CARD = ['B1','I16','N31','G46','O61', 'B2','I17','N32','G47','O62', 'B3','I18','FREE','G48','O63',
+                  'B4','I19','N34','G49','O64', 'B5','I20','N35','G50','O65'];
+const HOLD_ROW = ['B1','I16','N31','G46','O61'];
 
-test('every room: a robot win waits for a real player whose card completed on the same number', async () => {
-    for (const stake of [5, 10, 30]) {
-        const { engine, game } = claimSetup('bot_a', stake);
-        game.cards[0].winWindowStartDrawCount = 1;              // the player's card completed on B1
-        engine.settleOpenedAt = Date.now();
-        const held = engine.settlementDelayMs(game);
-        assert.ok(held > SETTLEMENT_WINDOW_MS && held <= PLAYER_TIE_HOLD_MS, `${stake} birr: window held (${held} ms)`);
+// claimSetup, but with the real line check, and the player's card complete or not
+function tieHoldSetup(firstWinner, { stake = 10, playerComplete = true } = {}) {
+    const setup = claimSetup(firstWinner, stake);
+    delete setup.engine.fullCheckWin;                       // the real line check
+    setup.game.drawnNumbers = playerComplete ? HOLD_ROW.slice() : HOLD_ROW.slice(0, 4);
+    setup.game.cards[0].numbers = HOLD_CARD.slice();         // player 'human', card 7
+    setup.game.cards[0].markedNumbers = ['FREE', ...setup.game.drawnNumbers];
+    setup.game.cards[1].numbers = HOLD_CARD.slice();         // robot 'bot_b', card 8
+    setup.engine.settleOpenedAt = Date.now();
+    return setup;
+}
 
-        // The player presses BINGO inside the hold: they join, and the short window applies again
-        const result = await engine.claimBingoCorrect('g1', '7', 'human');
-        assert.equal(result.success, true);
-        assert.equal(game.winners.length, 2);
-        assert.equal(engine.settlementDelayMs(game), SETTLEMENT_WINDOW_MS, `${stake} birr: no hold once the player joined`);
-        clearTimeout(engine.settleTimer);
+test('a lone winner is settled immediately, without waiting for the next number', () => {
+    for (const first of ['human2', 'bot_a']) {
+        const { engine, game } = tieHoldSetup(first, { playerComplete: false });   // no other player can win
+        assert.equal(engine.settlementDelayMs(game), SETTLEMENT_WINDOW_MS, `${first} first`);
     }
 });
 
+test('every room: the win waits for a real player whose card is also complete, whoever claimed first', async () => {
+    for (const stake of [5, 10, 30]) {
+        for (const first of ['bot_a', 'human2']) {
+            const { engine, game } = tieHoldSetup(first, { stake });
+            if (stake === 30) engine.fullCheckWin = () => true;   // 30 birr needs 2 lines; the rule is the same
+            const held = engine.settlementDelayMs(game);
+            assert.ok(held > SETTLEMENT_WINDOW_MS && held <= PLAYER_TIE_HOLD_MS, `${stake} birr, ${first} first: window held (${held} ms)`);
+
+            // The player presses BINGO inside the hold: they join, and the short window applies again
+            const result = await engine.claimBingoCorrect('g1', '7', 'human');
+            assert.equal(result.success, true, `${stake} birr, ${first} first: player joins`);
+            assert.equal(game.winners.length, 2);
+            assert.equal(engine.settlementDelayMs(game), SETTLEMENT_WINDOW_MS, `${stake} birr: no hold once the player joined`);
+            clearTimeout(engine.settleTimer);
+        }
+    }
+});
+
+test('the hold also covers a player card completed by an earlier number', () => {
+    const { engine, game } = tieHoldSetup('bot_a');
+    game.drawnNumbers.push('B9');                  // the robot's number came after the player's line was done
+    assert.ok(engine.settlementDelayMs(game) > SETTLEMENT_WINDOW_MS);
+});
+
 test('the player tie hold never outlasts its limit, and later claims do not extend it', () => {
-    const { engine, game } = claimSetup('bot_a');
-    game.cards[0].winWindowStartDrawCount = 1;
+    const { engine, game } = tieHoldSetup('bot_a');
     engine.settleOpenedAt = Date.now() - PLAYER_TIE_HOLD_MS - 50;   // hold already used up
     assert.equal(engine.settlementDelayMs(game), SETTLEMENT_WINDOW_MS);
     engine.settleOpenedAt = Date.now() - 1000;
@@ -461,12 +485,24 @@ test('the player tie hold never outlasts its limit, and later claims do not exte
     assert.ok(left <= PLAYER_TIE_HOLD_MS - 1000 + 20 && left > SETTLEMENT_WINDOW_MS, `counted from the first claim (${left} ms)`);
 });
 
-test('no hold when no real player card completed on this number', () => {
-    const { engine, game } = claimSetup('bot_a');
-    engine.settleOpenedAt = Date.now();
-    assert.equal(engine.settlementDelayMs(game), SETTLEMENT_WINDOW_MS);   // no open window
-    game.cards[1].winWindowStartDrawCount = 1;                            // only another robot's card
+test('no hold for robot cards: robots claim on their own', () => {
+    const { engine, game } = tieHoldSetup('bot_a', { playerComplete: false });
+    game.cards[1].numbers = HOLD_ROW.slice(0, 4).concat(HOLD_CARD.slice(4));   // robot card complete, not yet a winner
     assert.equal(engine.settlementDelayMs(game), SETTLEMENT_WINDOW_MS);
+});
+
+test('a claim that finishes out of order does not restart the hold for a player who already joined', async () => {
+    const { engine, game } = tieHoldSetup('bot_a');
+    engine.settleOpenedAt = null;
+    // The player's claim lands: robot + player are winners, short window
+    await engine.claimBingoCorrect('g1', '7', 'human');
+    const timerAfterJoin = engine.settleTimer;
+    // A second robot's claim finishes now, but its reply carries an older view (1 winner)
+    const old = { ...game, winners: [game.winners[0]] };
+    Game.findOneAndUpdate = async () => old;
+    await engine.claimBingoCorrect('g1', '8', 'bot_b');
+    assert.equal(engine.settleTimer, timerAfterJoin, 'the short window was not replaced by a new hold');
+    clearTimeout(engine.settleTimer);
 });
 
 test('another robot can still share a win a robot claimed first', async () => {
@@ -748,7 +784,7 @@ function batchSetup(robotCards, { attach = false } = {}) {
     const s = { engine, manager, reads: 0, writes: [], claims: [], claimResult: () => ({ success: true }), bulkWrite: null };
     Game.findById = () => {
         s.reads++;
-        return query({ cards: [...robotCards, { cardId: '99', ownerId: 'human', numbers: ROW_CARD }] });
+        return query({ cards: [...robotCards, { cardId: '99', ownerId: 'human', numbers: HOLD_CARD }] });
     };
     Game.bulkWrite = async (ops) => {
         if (s.bulkWrite) return s.bulkWrite(ops);
@@ -773,7 +809,7 @@ test('robots mark with one database write per number, however many robot cards t
 });
 
 test('a robot whose card a number completes claims straight away; robot cards are read only once', async () => {
-    const s = batchSetup([{ cardId: '5', ownerId: 'bot_1', numbers: ROW_CARD }]);
+    const s = batchSetup([{ cardId: '5', ownerId: 'bot_1', numbers: HOLD_CARD }]);
     for (let i = 1; i <= 4; i++) await s.manager.handleNumberCalled(10, s.engine, 'g1', ROW[i - 1], ROW.slice(0, i));
     assert.deepEqual(s.claims, []);
     await s.manager.handleNumberCalled(10, s.engine, 'g1', 'O61', ROW);
@@ -786,7 +822,7 @@ test('a robot whose card a number completes claims straight away; robot cards ar
 });
 
 test('a robot claim that was refused is tried again on the next number; a won robot is not claimed again', async () => {
-    const s = batchSetup([{ cardId: '5', ownerId: 'bot_1', numbers: ROW_CARD }]);
+    const s = batchSetup([{ cardId: '5', ownerId: 'bot_1', numbers: HOLD_CARD }]);
     let first = true;
     s.claimResult = () => { const r = first ? { success: false, message: 'busy' } : { success: true }; first = false; return r; };
     await s.manager.handleNumberCalled(10, s.engine, 'g1', 'O61', ROW);
@@ -801,15 +837,15 @@ test('a robot claim that was refused is tried again on the next number; a won ro
 
 test('a robot with several complete cards claims once', async () => {
     const s = batchSetup([
-        { cardId: '5', ownerId: 'bot_1', numbers: ROW_CARD },
-        { cardId: '6', ownerId: 'bot_1', numbers: ROW_CARD }
+        { cardId: '5', ownerId: 'bot_1', numbers: HOLD_CARD },
+        { cardId: '6', ownerId: 'bot_1', numbers: HOLD_CARD }
     ]);
     await s.manager.handleNumberCalled(10, s.engine, 'g1', 'O61', ROW);
     assert.equal(s.claims.length, 1);
 });
 
 test('claims fire even when the mark write fails (fire-and-forget marks)', async () => {
-    const s = batchSetup([{ cardId: '5', ownerId: 'bot_1', numbers: ROW_CARD }]);
+    const s = batchSetup([{ cardId: '5', ownerId: 'bot_1', numbers: HOLD_CARD }]);
     s.bulkWrite = async () => { throw new Error('not primary'); };
     await s.manager.handleNumberCalled(10, s.engine, 'g1', 'O61', ROW);
     // Claims are decoupled from marks: the claim fires before the (failing) bulkWrite
@@ -817,7 +853,7 @@ test('claims fire even when the mark write fails (fire-and-forget marks)', async
 });
 
 test('robots with a complete card join as soon as someone else claims', async () => {
-    const s = batchSetup([{ cardId: '5', ownerId: 'bot_1', numbers: ROW_CARD }], { attach: true });
+    const s = batchSetup([{ cardId: '5', ownerId: 'bot_1', numbers: HOLD_CARD }], { attach: true });
     s.engine.emit('claimOpened', { gameId: 'g1', drawnNumbers: ROW });
     await nextTick();
     assert.deepEqual(s.claims, [['bot_1', '5']]);
@@ -825,7 +861,7 @@ test('robots with a complete card join as soon as someone else claims', async ()
 });
 
 test('robots do nothing for a round that is no longer the current one', async () => {
-    const s = batchSetup([{ cardId: '5', ownerId: 'bot_1', numbers: ROW_CARD }]);
+    const s = batchSetup([{ cardId: '5', ownerId: 'bot_1', numbers: HOLD_CARD }]);
     s.engine.currentGameId = 'g2';
     await s.manager.handleNumberCalled(10, s.engine, 'g1', 'O61', ROW);
     assert.deepEqual(s.writes, []);
@@ -845,7 +881,7 @@ test('the first claim tells the robots a settlement window opened; later claims 
     engine.state = 'PLAYING';
     const game = {
         status: 'active', drawnNumbers: ROW, winners: [],
-        cards: [{ cardId: '1', ownerId: 'me', numbers: ROW_CARD, markedNumbers: ['FREE', ...ROW] }]
+        cards: [{ cardId: '1', ownerId: 'me', numbers: HOLD_CARD, markedNumbers: ['FREE', ...ROW] }]
     };
     Game.findById = async () => game;
     let winners = [{ userId: 'me' }];

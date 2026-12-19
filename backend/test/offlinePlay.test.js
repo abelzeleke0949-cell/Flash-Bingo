@@ -6,7 +6,7 @@ const { EventEmitter } = require('events');
 
 const Game = require('../models/Game');
 const { GameEngine } = require('../game/engine');
-const { PlayerPresence, OfflinePlay, OFFLINE_AFTER_MS } = require('../services/offlinePlay');
+const { PlayerPresence, OfflinePlay, OFFLINE_AFTER_MS, SETTLING_OFFLINE_AFTER_MS, SETTLING_PASSES_MS } = require('../services/offlinePlay');
 
 const real = { findById: Game.findById, bulkWrite: Game.bulkWrite, findOneAndUpdate: Game.findOneAndUpdate };
 test.after(() => Object.assign(Game, real));
@@ -154,6 +154,52 @@ test('each called number and an opened claim window trigger a pass; the round en
     assert.equal(engine.claims.length, 1);
     engine.emit('gameEnded', { gameId: 'g1' });
     assert.equal(play.claimed.has('g1'), false);
+});
+
+test('while a BINGO is being settled, a phone that went quiet 3 seconds ago already counts as offline, so the player still shares the win', async () => {
+    const c = clock();
+    const presence = new PlayerPresence(c.now);
+    presence.connected('human', 's1');
+    c.t += SETTLING_OFFLINE_AFTER_MS + 100;          // quiet for 3 s: not offline yet during play
+    const play = new OfflinePlay(presence, quiet);
+
+    fakeRound([card('7', 'human')], row(0), 'active');
+    const playing = fakeEngine();
+    await play.playRound(playing, 'g1');
+    assert.equal(playing.claims.length, 0, 'during play the 6 s rule applies');
+
+    fakeRound([card('7', 'human')], row(0), 'settling');
+    const settling = fakeEngine();
+    await play.playRound(settling, 'g1');
+    assert.equal(settling.claims.length, 1, 'while settling: claimed for them');
+});
+
+test('an opened claim window gets extra passes inside the 4 s hold, and they stop when the round ends', async () => {
+    assert.ok(SETTLING_PASSES_MS.every(ms => ms < 4000), 'all inside the engine\'s hold');
+    fakeRound([card('7', 'human')], row(0), 'settling');
+    const engine = fakeEngine();
+    const play = new OfflinePlay(new PlayerPresence(clock().now), quiet);
+    play.attach(engine);
+    engine.emit('claimOpened', { gameId: 'g1' });
+    assert.equal(play.followUps.get(engine).length, SETTLING_PASSES_MS.length);
+    engine.emit('gameEnded', { gameId: 'g1' });
+    assert.equal(play.followUps.has(engine), false);
+});
+
+test('a BINGO for an offline player that fails on a database error is tried again on the next pass', async () => {
+    fakeRound([card('7', 'human')], row(0));
+    const engine = fakeEngine();
+    let fail = true;
+    engine.claimBingoCorrect = async (gameId, cardId, userId) => {
+        if (fail) { fail = false; throw new Error('connection reset'); }
+        engine.claims.push({ gameId, cardId, userId });
+        return { success: true };
+    };
+    const play = new OfflinePlay(new PlayerPresence(clock().now), quiet);
+    await play.playRound(engine, 'g1');
+    assert.equal(engine.claims.length, 0);
+    await play.playRound(engine, 'g1');
+    assert.equal(engine.claims.length, 1);
 });
 
 test('with the real engine: an offline player\'s claim wins on the marks the server saved', async () => {

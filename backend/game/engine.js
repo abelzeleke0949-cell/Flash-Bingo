@@ -24,9 +24,9 @@ const NUMBER_CALL_INTERVAL_MS = 2700;
 const WIN_CLAIM_GRACE_MS = 1000; // extra time to press BINGO before the next number when a claim window is open
 // Shared wins: robots claim before players even receive the number, so the
 // 600 ms window closes before a player can tap it and press BINGO. While a
-// robot is among the winners and a real player's card completed on the same
-// number but they haven't claimed yet, the window stays open this long
-// (counted from the first claim) so they can join and split the pot.
+// real player who isn't a winner yet has a card that the called numbers
+// complete, the window stays open this long (counted from the first claim)
+// so they can join and split the pot.
 const PLAYER_TIE_HOLD_MS = 4000;
 
 const round2 = (n) => Math.round(n * 100) / 100;
@@ -272,6 +272,7 @@ class GameEngine extends EventEmitter {
         this.timer = null;
         this.settleTimer = null;
         this.settleOpenedAt = null;
+        this.settleWinnersSeen = 0;
         this.countdown = 0;
         this.state = 'IDLE'; // IDLE, COUNTDOWN, PLAYING
         this.availableNumbers = [];
@@ -306,6 +307,7 @@ class GameEngine extends EventEmitter {
         clearTimeout(this.settleTimer);
         this.settleTimer = null;
         this.settleOpenedAt = null;
+        this.settleWinnersSeen = 0;
         this.creditedUsers.clear();
         for (const [_, lock] of this.softLocks) clearTimeout(lock.timeout);
         this.softLocks.clear();
@@ -831,7 +833,7 @@ class GameEngine extends EventEmitter {
         // Only what the settlement window needs comes back, not the whole round
         const updatedGame = await Game.findOneAndUpdate(filter, update, {
             returnDocument: 'after',
-            projection: { winners: 1, 'cards.ownerId': 1, 'cards.winWindowStartDrawCount': 1 },
+            projection: { winners: 1, drawnNumbers: 1, 'cards.ownerId': 1, 'cards.numbers': 1 },
             lean: true
         });
 
@@ -851,13 +853,18 @@ class GameEngine extends EventEmitter {
         }
 
         // When the settlement window opened (the first claim), for the player tie hold
-        if ((updatedGame.winners || []).length === 1 || this.settleOpenedAt == null) {
-            this.settleOpenedAt = Date.now();
-        }
+        if (this.settleOpenedAt == null) this.settleOpenedAt = Date.now();
 
-        // (Re)start the settlement window so near-simultaneous claims can join
-        clearTimeout(this.settleTimer);
-        this.settleTimer = setTimeout(() => this.finalizeSettlement(), this.settlementDelayMs(updatedGame));
+        // (Re)start the settlement window so near-simultaneous claims can join.
+        // Claims can finish out of order: one whose view of the winners is
+        // older than one already handled must not restart the window, or it
+        // would wait for a player who has in fact already joined.
+        const winnersSeen = (updatedGame.winners || []).length;
+        if (winnersSeen >= (this.settleWinnersSeen || 0)) {
+            this.settleWinnersSeen = winnersSeen;
+            clearTimeout(this.settleTimer);
+            this.settleTimer = setTimeout(() => this.finalizeSettlement(), this.settlementDelayMs(updatedGame));
+        }
 
         // Instantly broadcast the winner's card to the whole room so every
         // player can see exactly how the bingo was made (marks + winning line)
@@ -885,22 +892,21 @@ class GameEngine extends EventEmitter {
     // so claims that land at almost the same moment can join and split the pot.
     //
     // Player tie hold: robots claim before the number reaches players, so a
-    // player whose card completed on the same number could never make the
-    // short window. While a robot is among the winners and a real player
-    // (not yet a winner) has a card that completed on this number (its claim
-    // window is open), the window stays open until PLAYER_TIE_HOLD_MS after
-    // the first claim. When that player joins, the short window applies again.
-    // Rounds won only by real players keep the short window.
+    // player whose card is also complete could never make the short window.
+    // While any real player who isn't a winner yet has a card the called
+    // numbers complete (whoever claimed first: robot or player), the window
+    // stays open until PLAYER_TIE_HOLD_MS after the first claim, so they can
+    // tap the number and press BINGO. Once every such player has joined, the
+    // short window applies again; a lone winner is paid right away.
     settlementDelayMs(game = null) {
         if (!game) return SETTLEMENT_WINDOW_MS;
-        const winners = game.winners || [];
-        const winnerIds = new Set(winners.map(w => String(w.userId)));
-        const robotWon = winners.some(w => String(w.userId).startsWith('bot_'));
-        if (!robotWon) return SETTLEMENT_WINDOW_MS;
+        const winnerIds = new Set((game.winners || []).map(w => String(w.userId)));
+        const called = ['FREE', ...(game.drawnNumbers || [])];
         const playerStillToClaim = (game.cards || []).some(c =>
-            c.winWindowStartDrawCount != null &&
             !String(c.ownerId).startsWith('bot_') &&
-            !winnerIds.has(String(c.ownerId))
+            !winnerIds.has(String(c.ownerId)) &&
+            Array.isArray(c.numbers) &&
+            this.fullCheckWin(c.numbers, called)
         );
         if (!playerStillToClaim) return SETTLEMENT_WINDOW_MS;
         const openedAt = this.settleOpenedAt == null ? Date.now() : this.settleOpenedAt;
@@ -1010,6 +1016,7 @@ class GameEngine extends EventEmitter {
         clearTimeout(this.settleTimer);
         this.settleTimer = null;
         this.settleOpenedAt = null;
+        this.settleWinnersSeen = 0;
 
         // Atomically close the settlement window exactly once; late stragglers
         // from here on can only enter via the grace path (which re-splits)
@@ -1169,6 +1176,7 @@ class GameEngine extends EventEmitter {
         this.timer = null;
         this.settleTimer = null;
         this.settleOpenedAt = null;
+        this.settleWinnersSeen = 0;
         this.state = 'IDLE';
         
         const game = await Game.findById(this.currentGameId);

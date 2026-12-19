@@ -28,6 +28,13 @@ const Game = require('../models/Game');
 // signals in a row and the server takes over the player's cards.
 const HEARTBEAT_MS = 2000;
 const OFFLINE_AFTER_MS = 6000;
+// While someone's BINGO is being settled, the round only stays open a few
+// seconds for others to join (engine PLAYER_TIE_HOLD_MS, 4 s). Waiting the
+// full 6 s would miss a player whose phone died just before the win, so
+// then one missed signal (+1 s margin) is enough to count as offline.
+const SETTLING_OFFLINE_AFTER_MS = 3000;
+// Extra passes after someone opens the settlement window, all inside the hold
+const SETTLING_PASSES_MS = [1500, 3200];
 const PLAYABLE = ['active', 'settling'];
 
 const isRobot = (id) => String(id).startsWith('bot_');
@@ -61,10 +68,10 @@ class PlayerPresence {
         }
     }
 
-    isOnline(userId) {
+    isOnline(userId, offlineAfterMs = OFFLINE_AFTER_MS) {
         const id = String(userId);
         if (!this.sockets.get(id)?.size) return false;
-        return this.now() - (this.lastSeen.get(id) || 0) <= OFFLINE_AFTER_MS;
+        return this.now() - (this.lastSeen.get(id) || 0) <= offlineAfterMs;
     }
 }
 
@@ -75,6 +82,7 @@ class OfflinePlay {
         this.claimed = new Map();   // gameId -> Set of players already claimed for
         this.busy = new Set();      // engines with a pass running (one at a time each)
         this.again = new Set();     // engines that got another call during a pass
+        this.followUps = new Map(); // engine -> timers of the extra passes while settling
     }
 
     attach(engine) {
@@ -83,8 +91,24 @@ class OfflinePlay {
         // window (an offline player whose card is also complete can still join
         // where the room allows a shared win)
         engine.on('numberCalled', run);
-        engine.on('claimOpened', run);
-        engine.on('gameEnded', ({ gameId }) => this.claimed.delete(String(gameId)));
+        engine.on('claimOpened', ({ gameId }) => {
+            run({ gameId });
+            // A player whose phone went quiet only a moment ago isn't offline
+            // yet at this instant; look again while the window is still open
+            this.clearFollowUps(engine);
+            this.followUps.set(engine, SETTLING_PASSES_MS.map(ms => setTimeout(() => {
+                if (String(engine.currentGameId) === String(gameId)) run({ gameId });
+            }, ms)));
+        });
+        engine.on('gameEnded', ({ gameId }) => {
+            this.clearFollowUps(engine);
+            this.claimed.delete(String(gameId));
+        });
+    }
+
+    clearFollowUps(engine) {
+        for (const t of this.followUps.get(engine) || []) clearTimeout(t);
+        this.followUps.delete(engine);
     }
 
     // Passes for one room never overlap; a call that lands during a pass runs
@@ -110,8 +134,9 @@ class OfflinePlay {
         );
         if (!game || !PLAYABLE.includes(game.status)) return result;
 
+        const offlineAfter = game.status === 'settling' ? SETTLING_OFFLINE_AFTER_MS : OFFLINE_AFTER_MS;
         const offlineCards = (game.cards || []).filter(c =>
-            !isRobot(c.ownerId) && Array.isArray(c.numbers) && !this.presence.isOnline(c.ownerId));
+            !isRobot(c.ownerId) && Array.isArray(c.numbers) && !this.presence.isOnline(c.ownerId, offlineAfter));
         if (offlineCards.length === 0) return result;
 
         // 1. Mark every called number on their cards (FREE included). Numbers
@@ -143,8 +168,15 @@ class OfflinePlay {
             if (done.has(card.ownerId)) continue;
             const marks = card.numbers.filter(n => called.has(n));
             if (!engine.fullCheckWin(card.numbers, marks)) continue;
+            let claim;
+            try {
+                claim = await engine.claimBingoCorrect(gameId, card.cardId, card.ownerId);
+            } catch (err) {
+                // A database error: not marked done, so the next pass tries again
+                this.log.error(`[OfflinePlay] ${engine.stake} birr: BINGO for offline player ${card.ownerId} failed (${err.message}) — will retry`);
+                continue;
+            }
             done.add(card.ownerId);
-            const claim = await engine.claimBingoCorrect(gameId, card.cardId, card.ownerId);
             result.claims.push({ userId: card.ownerId, cardId: card.cardId, success: !!claim?.success, message: claim?.message });
             this.log.log(`[OfflinePlay] ${engine.stake} birr: BINGO for offline player ${card.ownerId} card #${card.cardId} — ${claim?.success ? 'won' : `not won (${claim?.message})`}`);
         }
@@ -152,4 +184,4 @@ class OfflinePlay {
     }
 }
 
-module.exports = { PlayerPresence, OfflinePlay, HEARTBEAT_MS, OFFLINE_AFTER_MS };
+module.exports = { PlayerPresence, OfflinePlay, HEARTBEAT_MS, OFFLINE_AFTER_MS, SETTLING_OFFLINE_AFTER_MS, SETTLING_PASSES_MS };
