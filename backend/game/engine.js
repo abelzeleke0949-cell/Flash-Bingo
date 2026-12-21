@@ -230,7 +230,7 @@ const REPEAT_WIN_WINDOW_ROUNDS = 20;
 const CARD_COOLDOWN_ROUNDS = 5;
 // Rooms with no card cooldown: a winning card is free for anyone to pick
 // next round, and no robot takes it.
-const NO_COOLDOWN_STAKES = new Set([5, 30, 50]);
+const NO_COOLDOWN_STAKES = new Set([5, 10, 30, 50, 100]);
 
 function cardCooldownEnabled(stake) {
     return !NO_COOLDOWN_STAKES.has(stake);
