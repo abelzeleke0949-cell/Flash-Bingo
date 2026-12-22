@@ -541,18 +541,15 @@ class GameEngine extends EventEmitter {
         // card's one-call claim window opens (before the number is announced).
         await this.openWinWindowsFromDrawn(updated);
 
-        // Bots act on the new number BEFORE it is broadcast to human clients.
-        // We await the bot handler here so their mark+claim DB writes are
-        // already in-flight (and fast claims may already be landing in MongoDB)
-        // before the socket packet is even sent to human devices over the network.
-        // The hook is registered by BotManager at startup; if no hook is set
-        // this is a no-op and the behaviour is unchanged.
-        if (this.onBeforeNumberBroadcast) {
-            await this.onBeforeNumberBroadcast({ gameId: this.currentGameId, number, drawnNumbers });
-        }
-
+        // Broadcast the number to all players first.
         this.io.to(`room-${this.stake}`).emit('numberCalled', { number, drawnNumbers });
         this.emit('numberCalled', { gameId: this.currentGameId, number, drawnNumbers });
+
+        // Robots act on the number after it has been sent to players,
+        // so they have no head-start over human clients.
+        if (this.onBeforeNumberBroadcast) {
+            this.onBeforeNumberBroadcast({ gameId: this.currentGameId, number, drawnNumbers });
+        }
 
         // We do NOT check for auto-win because user must mark numbers and then claim bingo.
         // We will expose an endpoint to claim bingo.
