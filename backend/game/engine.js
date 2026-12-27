@@ -210,6 +210,66 @@ function generateCard(ownerId, ownerName, cardId, salt = 0) {
     };
 }
 
+// Lines on a bingo card that pass through the FREE center (index 12).
+// Indices are into the card's 25-element numbers array (row-major).
+//   Diag1 (top-left → bottom-right): 0,6,12,18,24
+//   Diag2 (top-right → bottom-left): 4,8,12,16,20
+//   N column (column index 2):        2,7,12,17,22
+const FREE_PASSING_LINE_INDICES = [
+    [0, 6, 12, 18, 24],
+    [4, 8, 12, 16, 20],
+    [2, 7, 12, 17, 22],
+];
+
+/**
+ * Build a 7-number rigged call sequence that guarantees the given card
+ * completes exactly one line within 7 calls (5 / 10 birr rooms, 1-line rule).
+ *
+ * Uses a FREE-passing line so only 4 non-FREE numbers are needed to close it.
+ * The 4th (completing) number is locked at sequence[6] — the 7th call — so
+ * the game ends on exactly that call if no earlier winner appears. The other
+ * 6 slots (3 must-calls + 3 fillers from the same card) are shuffled so the
+ * order looks natural to any player watching.
+ *
+ * @param {string[]} cardNumbers  25-element numbers array from generateCard()
+ * @returns {{ sequence: string[], winNumber: string }}
+ */
+function buildRiggedSequence(cardNumbers) {
+    // Pick one of the FREE-passing lines at random
+    const lineIdx = Math.floor(Math.random() * FREE_PASSING_LINE_INDICES.length);
+    const lineIndices = FREE_PASSING_LINE_INDICES[lineIdx];
+
+    // The 4 non-FREE numbers on that line (FREE is already marked for everyone)
+    const mustCall = lineIndices
+        .map(i => cardNumbers[i])
+        .filter(n => n !== 'FREE');
+
+    // The completing (win) number goes last; the other 3 must-calls go into
+    // the first 6 slots alongside 3 fillers.
+    const winNumber = mustCall[mustCall.length - 1];
+    const earlyMustCall = mustCall.slice(0, mustCall.length - 1); // 3 numbers
+
+    // 3 filler numbers: random picks from the card's other non-FREE numbers
+    const mustCallSet = new Set(mustCall);
+    const eligible = cardNumbers.filter(n => n !== 'FREE' && !mustCallSet.has(n));
+    const pool = eligible.slice();
+    const fillers = [];
+    for (let i = 0; i < 3 && pool.length > 0; i++) {
+        const idx = Math.floor(Math.random() * pool.length);
+        fillers.push(pool.splice(idx, 1)[0]);
+    }
+
+    // Shuffle the first 6 (3 early must-calls + 3 fillers) so the winning
+    // line doesn't emerge in an obvious order
+    const first6 = [...earlyMustCall, ...fillers];
+    for (let i = first6.length - 1; i > 0; i--) {
+        const j = Math.floor(Math.random() * (i + 1));
+        [first6[i], first6[j]] = [first6[j], first6[i]];
+    }
+
+    return { sequence: [...first6, winNumber], winNumber };
+}
+
 // Every room sells cards 1..TOTAL_CARDS
 const TOTAL_CARDS = 500;
 // Card cooldown: a card number that wins REPEAT_WINS_TO_LOCK times within
@@ -268,6 +328,7 @@ class GameEngine extends EventEmitter {
         this.countdown = 0;
         this.state = 'IDLE'; // IDLE, COUNTDOWN, PLAYING
         this.availableNumbers = [];
+        this.riggedSequence = null;   // 7-call guarantee (5 / 10 birr rooms)
         this.lastCalledNumber = null; // letter rule for an admin reshuffle
         this.softLocks = new Map();
         // Card cooldown: this room's round counter (RoomState.round) and the
@@ -294,6 +355,7 @@ class GameEngine extends EventEmitter {
         // re-entered for the *same* game when a round restarts for lack of
         // players, and zeroing there would blink a real pool to 0 every 45s.
         this.lastPool = 0;
+        this.riggedSequence = null;
         const game = await ensureWaitingGame(this.stake);
         this.currentGameId = game._id;
         clearTimeout(this.settleTimer);
@@ -433,6 +495,23 @@ class GameEngine extends EventEmitter {
         const players = new Set(game.cards.map(c => c.ownerId)).size - robots;
         console.log(`[Round] ${this.stake} birr: robots in round ${robots} (${robotCards.length} cards), players ${players} (${playerCards} cards)`);
 
+        // ── RIGGED SEQUENCE (5 ብር and 10 ብር rooms only) ───────────────────────
+        // Pick one bot card and build a 7-number sequence that completes its
+        // FREE-passing line. If no bots are present, fall through to normal
+        // unlimited calling. `availableNumbers` is set to [] so callNextNumber()
+        // drives entirely from the rigged sequence; it falls back to the normal
+        // pool only when riggedSequence is null.
+        this.riggedSequence = null;
+        if (this.stake === 5 || this.stake === 10) {
+            const botCard = game.cards.find(c => c.ownerId && String(c.ownerId).startsWith('bot_'));
+            if (botCard) {
+                const rig = buildRiggedSequence(botCard.numbers);
+                this.riggedSequence = { remaining: [...rig.sequence], winNumber: rig.winNumber };
+                this.availableNumbers = []; // rigged sequence drives all calls
+            }
+        }
+        // ───────────────────────────────────────────────────────────────────────
+
         // Who played this round, and with how much real money — the daily
         // streak and weekly cashback (services/rewardsService.js) listen
         this.emit('roundStarted', {
@@ -480,7 +559,11 @@ class GameEngine extends EventEmitter {
     }
 
     async callNextNumber() {
-        if (this.availableNumbers.length === 0) {
+        // If a rigged sequence is active (5 / 10 birr rooms with bots), pop from
+        // it. When the sequence empties, availableNumbers is already [] so the
+        // next call hits the length === 0 guard and fires endGame() naturally.
+        // If no rigged sequence (no bots, or 30 birr room), use the normal pool.
+        if (!this.riggedSequence && this.availableNumbers.length === 0) {
             await this.endGame();
             return;
         }
@@ -510,18 +593,33 @@ class GameEngine extends EventEmitter {
         // same atomic write — otherwise a number would be called after the
         // board froze, and only players still allowed to mark could use it.
         if (this.state !== 'PLAYING') return;
-        const number = this.availableNumbers[this.availableNumbers.length - 1];
+        // Choose the next number: rigged sequence (5/10 birr with bots) or
+        // the normal random pool.
+        let number;
+        if (this.riggedSequence && this.riggedSequence.remaining.length > 0) {
+            number = this.riggedSequence.remaining.shift();
+            // Once the last rigged number is consumed, leave availableNumbers = []
+            // so the NEXT callNextNumber() hits the endGame() guard above.
+        } else {
+            if (this.availableNumbers.length === 0) {
+                await this.endGame();
+                return;
+            }
+            number = this.availableNumbers[this.availableNumbers.length - 1];
+        }
         const updated = await Game.findOneAndUpdate(
             { _id: this.currentGameId, status: 'active' },
             { $push: { drawnNumbers: number } },
             { returnDocument: 'after' }
         );
         if (!updated) return;
-        // Removed by value, not pop(): an admin reshuffle can replace the
-        // order while the write above is in flight, and pop() would then drop
-        // a number that was never called.
-        const calledAt = this.availableNumbers.lastIndexOf(number);
-        if (calledAt !== -1) this.availableNumbers.splice(calledAt, 1);
+        // For the normal pool: remove the number by value (not pop()) so an
+        // admin reshuffle racing this write can't drop a never-called number.
+        // The rigged sequence uses shift() above, so nothing to remove here.
+        if (!this.riggedSequence) {
+            const calledAt = this.availableNumbers.lastIndexOf(number);
+            if (calledAt !== -1) this.availableNumbers.splice(calledAt, 1);
+        }
         this.lastCalledNumber = number;
         const drawnNumbers = updated.drawnNumbers;
 
@@ -841,6 +939,8 @@ class GameEngine extends EventEmitter {
             this.state = 'SETTLING';
             clearTimeout(this.timer);
             this.timer = null;
+            // Discard the rigged sequence — a winner was found, no more calls needed
+            this.riggedSequence = null;
         }
 
         // (Re)start the settlement window so near-simultaneous claims can join
@@ -989,6 +1089,7 @@ class GameEngine extends EventEmitter {
         );
         if (!game) return;
         this.state = 'IDLE';
+        this.riggedSequence = null;
 
         // Immediately tell clients the round is over — otherwise their gameState
         // stays stale at state:'PLAYING' until the next countdown tick, which made
@@ -1138,6 +1239,7 @@ class GameEngine extends EventEmitter {
         this.timer = null;
         this.settleTimer = null;
         this.state = 'IDLE';
+        this.riggedSequence = null;
         
         const game = await Game.findById(this.currentGameId);
         game.status = 'finished';
@@ -1277,4 +1379,4 @@ class GameEngine extends EventEmitter {
     }
 }
 
-module.exports = { GameEngine, COUNTDOWN_SECONDS, cardCooldownEnabled, generateCard, ensureWaitingGame, normalizeCardId, computeCommission, commissionRateFor, linesRequiredFor, maxCardsPerPlayer, scatteredCallOrder, TOTAL_CARDS, CARD_COOLDOWN_ROUNDS, REPEAT_WINS_TO_LOCK, REPEAT_WIN_WINDOW_ROUNDS, SETTLEMENT_WINDOW_MS };
+module.exports = { GameEngine, COUNTDOWN_SECONDS, cardCooldownEnabled, generateCard, buildRiggedSequence, ensureWaitingGame, normalizeCardId, computeCommission, commissionRateFor, linesRequiredFor, maxCardsPerPlayer, scatteredCallOrder, TOTAL_CARDS, CARD_COOLDOWN_ROUNDS, REPEAT_WINS_TO_LOCK, REPEAT_WIN_WINDOW_ROUNDS, SETTLEMENT_WINDOW_MS };
