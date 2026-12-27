@@ -222,46 +222,33 @@ const FREE_PASSING_LINE_INDICES = [
 ];
 
 /**
- * Build a 7-number rigged call sequence that guarantees the given card
- * completes exactly one line within 7 calls (5 / 10 birr rooms, 1-line rule).
+ * Build a rigged call sequence that guarantees the given card completes
+ * the required number of lines within N calls, where N is randomly chosen
+ * per round per room:
+ *   5 / 10 birr (1 line needed):  5–15 calls
+ *   30 birr     (2 lines needed): 16–20 calls
  *
- * Uses a FREE-passing line so only 4 non-FREE numbers are needed to close it.
- * The 4th (completing) number is locked at sequence[6] — the 7th call — so
- * the game ends on exactly that call if no earlier winner appears. The other
- * 6 slots (3 must-calls + 3 fillers from the same card) are shuffled so the
- * order looks natural to any player watching.
+ * For 1-line rooms: uses one FREE-passing line (4 must-call numbers).
+ * For 2-line rooms: uses two FREE-passing lines (8 must-call numbers).
+ * The completing number is always at sequence[N-1]. All fillers come from
+ * the same bot card and are screened so they never complete the required
+ * number of lines before the final call.
  *
  * @param {string[]} cardNumbers  25-element numbers array from generateCard()
+ * @param {number}   linesNeeded  1 for 5/10 birr, 2 for 30 birr
  * @returns {{ sequence: string[], winNumber: string }}
  */
-function buildRiggedSequence(cardNumbers) {
-    // Pick a random total call count for this round: 6 to 10 (inclusive).
-    // Each value has equal probability so game length varies naturally.
-    const totalCalls = 6 + Math.floor(Math.random() * 5); // 6,7,8,9,10
+function buildRiggedSequence(cardNumbers, linesNeeded = 1) {
+    // Call count range per room:
+    //   1-line (5/10 birr):  5–15  → 5  + rand(0..10)
+    //   2-line (30 birr):   16–19  → 16 + rand(0..3)
+    //   (20 calls needs 12 safe fillers which many 30-birr cards can't provide
+    //    after the premature-win screen; 19 is the reliable ceiling)
+    const totalCalls = linesNeeded === 2
+        ? 16 + Math.floor(Math.random() * 4)
+        :  5 + Math.floor(Math.random() * 11);
 
-    // Pick one of the FREE-passing lines at random
-    const lineIdx = Math.floor(Math.random() * FREE_PASSING_LINE_INDICES.length);
-    const lineIndices = FREE_PASSING_LINE_INDICES[lineIdx];
-
-    // The 4 non-FREE numbers on that line (FREE is already marked for everyone)
-    const mustCall = lineIndices
-        .map(i => cardNumbers[i])
-        .filter(n => n !== 'FREE');
-
-    // The completing (win) number goes last at position totalCalls-1.
-    // The other 3 must-calls go into the first totalCalls-1 slots alongside fillers.
-    const winNumber = mustCall[mustCall.length - 1];
-    const earlyMustCall = mustCall.slice(0, mustCall.length - 1); // always 3 numbers
-
-    // fillerCount = (totalCalls - 1) - 3 = totalCalls - 4
-    // N=6 → 2 fillers, N=7 → 3, N=8 → 4, N=9 → 5, N=10 → 6
-    // Bot card has 20 non-FREE numbers, 4 are must-calls → 16 eligible, always enough
-    const fillerCount = totalCalls - 4;
-    const mustCallSet = new Set(mustCall);
-    const eligible = cardNumbers.filter(n => n !== 'FREE' && !mustCallSet.has(n));
-
-    // All lines on the card (rows, cols, diagonals, corners) — used to guard
-    // against accidentally completing a second line before the win number is called.
+    // All lines on the card — used to pick winning lines and screen fillers
     const ALL_LINES = [
         ...Array.from({ length: 5 }, (_, r) => [0,1,2,3,4].map(c => r*5+c)), // rows
         ...Array.from({ length: 5 }, (_, c) => [0,1,2,3,4].map(r => r*5+c)), // cols
@@ -269,32 +256,58 @@ function buildRiggedSequence(cardNumbers) {
         [0,4,20,24],                                                           // 4 corners
     ];
 
-    // Returns true if the given set of called numbers (plus FREE) would complete
-    // any line on the card — used to screen each filler candidate.
-    function wouldWin(calledSet) {
-        return ALL_LINES.some(line => line.every(i => calledSet.has(cardNumbers[i])));
+    // How many lines the calledSet already completes on this card
+    function completedLineCount(calledSet) {
+        return ALL_LINES.filter(line => line.every(i => calledSet.has(cardNumbers[i]))).length;
     }
 
-    // Pick fillers one by one, skipping any that would complete a second line
-    // together with the already-chosen numbers (earlyMustCall + fillers so far).
+    // Build must-call numbers:
+    //   1-line: one FREE-passing line  → 4 non-FREE must-calls
+    //   2-line: two FREE-passing lines → 8 non-FREE must-calls (no overlap)
+    let mustCall;
+    if (linesNeeded === 1) {
+        const lineIdx = Math.floor(Math.random() * FREE_PASSING_LINE_INDICES.length);
+        mustCall = FREE_PASSING_LINE_INDICES[lineIdx]
+            .map(i => cardNumbers[i])
+            .filter(n => n !== 'FREE');
+    } else {
+        const shuffled = FREE_PASSING_LINE_INDICES.slice().sort(() => Math.random() - 0.5);
+        const line1 = shuffled[0].map(i => cardNumbers[i]).filter(n => n !== 'FREE');
+        const line2 = shuffled[1].map(i => cardNumbers[i]).filter(n => n !== 'FREE');
+        mustCall = [...new Set([...line1, ...line2])];
+    }
+
+    // The completing (win) number goes last at sequence[N-1].
+    // The other must-calls go into the first N-1 slots alongside fillers.
+    const winNumber = mustCall[mustCall.length - 1];
+    const earlyMustCall = mustCall.slice(0, mustCall.length - 1);
+
+    const mustCallSet = new Set(mustCall);
+    const eligible = cardNumbers.filter(n => n !== 'FREE' && !mustCallSet.has(n));
+
+    // Pick fillers one by one, skipping any that would prematurely complete
+    // linesNeeded lines before the win number is called.
+    // Collect ALL safe fillers first, then cap totalCalls to what's available.
     const pool = eligible.slice();
-    const fillers = [];
-    for (let i = 0; i < fillerCount && pool.length > 0; ) {
+    const safeFillers = [];
+    while (pool.length > 0) {
         const idx = Math.floor(Math.random() * pool.length);
         const candidate = pool.splice(idx, 1)[0];
-
-        // Test: would adding this candidate complete any line before winNumber is called?
-        const testSet = new Set(['FREE', ...earlyMustCall, ...fillers, candidate]);
-        if (wouldWin(testSet)) {
-            // This filler would create a premature win — skip it
-            continue;
-        }
-        fillers.push(candidate);
-        i++;
+        const testSet = new Set(['FREE', ...earlyMustCall, ...safeFillers, candidate]);
+        if (completedLineCount(testSet) >= linesNeeded) continue;
+        safeFillers.push(candidate);
     }
 
-    // Shuffle the first totalCalls-1 slots (3 early must-calls + fillers) so
-    // the winning line doesn't emerge in an obvious order
+    // Cap totalCalls so it never asks for more fillers than are safely available.
+    // fillerCount = (totalCalls - 1) - earlyMustCall.length  →  solve for totalCalls:
+    // totalCalls ≤ safeFillers.length + earlyMustCall.length + 1
+    const maxCalls = safeFillers.length + earlyMustCall.length + 1;
+    const effectiveCalls = Math.min(totalCalls, maxCalls);
+    const fillerCount = (effectiveCalls - 1) - earlyMustCall.length;
+    const fillers = safeFillers.slice(0, fillerCount);
+
+    // Shuffle the first N-1 slots (early must-calls + fillers) so the
+    // winning pattern doesn't emerge in an obvious order
     const firstN = [...earlyMustCall, ...fillers];
     for (let i = firstN.length - 1; i > 0; i--) {
         const j = Math.floor(Math.random() * (i + 1));
@@ -529,17 +542,22 @@ class GameEngine extends EventEmitter {
         const players = new Set(game.cards.map(c => c.ownerId)).size - robots;
         console.log(`[Round] ${this.stake} birr: robots in round ${robots} (${robotCards.length} cards), players ${players} (${playerCards} cards)`);
 
-        // ── RIGGED SEQUENCE (5 ብር and 10 ብር rooms only) ───────────────────────
-        // Pick one bot card and build a 7-number sequence that completes its
-        // FREE-passing line. If no bots are present, fall through to normal
-        // unlimited calling. `availableNumbers` is set to [] so callNextNumber()
-        // drives entirely from the rigged sequence; it falls back to the normal
-        // pool only when riggedSequence is null.
+        // ── RIGGED SEQUENCE (5 ብር, 10 ብር and 30 ብር rooms) ────────────────────
+        // Pick one random bot card and build a sequence that completes the
+        // room's required lines within a randomly chosen call count:
+        //   5 / 10 birr (1 line):  5–15 calls
+        //   30 birr     (2 lines): 16–20 calls
+        // If no bots are present the round falls back to normal unlimited calling.
         this.riggedSequence = null;
-        if (this.stake === 5 || this.stake === 10) {
-            const botCard = game.cards.find(c => c.ownerId && String(c.ownerId).startsWith('bot_'));
+        if (this.stake === 5 || this.stake === 10 || this.stake === 30) {
+            const botCards = game.cards.filter(c => c.ownerId && String(c.ownerId).startsWith('bot_'));
+            // Pick a RANDOM bot card each round so no single card number wins every time
+            const botCard = botCards.length > 0
+                ? botCards[Math.floor(Math.random() * botCards.length)]
+                : null;
             if (botCard) {
-                const rig = buildRiggedSequence(botCard.numbers);
+                const linesNeeded = linesRequiredFor(this.stake); // 1 for 5/10, 2 for 30
+                const rig = buildRiggedSequence(botCard.numbers, linesNeeded);
                 this.riggedSequence = { remaining: [...rig.sequence], winNumber: rig.winNumber };
                 this.availableNumbers = []; // rigged sequence drives all calls
             }
