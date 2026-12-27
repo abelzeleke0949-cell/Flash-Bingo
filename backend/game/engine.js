@@ -235,6 +235,10 @@ const FREE_PASSING_LINE_INDICES = [
  * @returns {{ sequence: string[], winNumber: string }}
  */
 function buildRiggedSequence(cardNumbers) {
+    // Pick a random total call count for this round: 6 to 10 (inclusive).
+    // Each value has equal probability so game length varies naturally.
+    const totalCalls = 6 + Math.floor(Math.random() * 5); // 6,7,8,9,10
+
     // Pick one of the FREE-passing lines at random
     const lineIdx = Math.floor(Math.random() * FREE_PASSING_LINE_INDICES.length);
     const lineIndices = FREE_PASSING_LINE_INDICES[lineIdx];
@@ -244,30 +248,60 @@ function buildRiggedSequence(cardNumbers) {
         .map(i => cardNumbers[i])
         .filter(n => n !== 'FREE');
 
-    // The completing (win) number goes last; the other 3 must-calls go into
-    // the first 6 slots alongside 3 fillers.
+    // The completing (win) number goes last at position totalCalls-1.
+    // The other 3 must-calls go into the first totalCalls-1 slots alongside fillers.
     const winNumber = mustCall[mustCall.length - 1];
-    const earlyMustCall = mustCall.slice(0, mustCall.length - 1); // 3 numbers
+    const earlyMustCall = mustCall.slice(0, mustCall.length - 1); // always 3 numbers
 
-    // 3 filler numbers: random picks from the card's other non-FREE numbers
+    // fillerCount = (totalCalls - 1) - 3 = totalCalls - 4
+    // N=6 → 2 fillers, N=7 → 3, N=8 → 4, N=9 → 5, N=10 → 6
+    // Bot card has 20 non-FREE numbers, 4 are must-calls → 16 eligible, always enough
+    const fillerCount = totalCalls - 4;
     const mustCallSet = new Set(mustCall);
     const eligible = cardNumbers.filter(n => n !== 'FREE' && !mustCallSet.has(n));
+
+    // All lines on the card (rows, cols, diagonals, corners) — used to guard
+    // against accidentally completing a second line before the win number is called.
+    const ALL_LINES = [
+        ...Array.from({ length: 5 }, (_, r) => [0,1,2,3,4].map(c => r*5+c)), // rows
+        ...Array.from({ length: 5 }, (_, c) => [0,1,2,3,4].map(r => r*5+c)), // cols
+        [0,6,12,18,24], [4,8,12,16,20],                                       // diagonals
+        [0,4,20,24],                                                           // 4 corners
+    ];
+
+    // Returns true if the given set of called numbers (plus FREE) would complete
+    // any line on the card — used to screen each filler candidate.
+    function wouldWin(calledSet) {
+        return ALL_LINES.some(line => line.every(i => calledSet.has(cardNumbers[i])));
+    }
+
+    // Pick fillers one by one, skipping any that would complete a second line
+    // together with the already-chosen numbers (earlyMustCall + fillers so far).
     const pool = eligible.slice();
     const fillers = [];
-    for (let i = 0; i < 3 && pool.length > 0; i++) {
+    for (let i = 0; i < fillerCount && pool.length > 0; ) {
         const idx = Math.floor(Math.random() * pool.length);
-        fillers.push(pool.splice(idx, 1)[0]);
+        const candidate = pool.splice(idx, 1)[0];
+
+        // Test: would adding this candidate complete any line before winNumber is called?
+        const testSet = new Set(['FREE', ...earlyMustCall, ...fillers, candidate]);
+        if (wouldWin(testSet)) {
+            // This filler would create a premature win — skip it
+            continue;
+        }
+        fillers.push(candidate);
+        i++;
     }
 
-    // Shuffle the first 6 (3 early must-calls + 3 fillers) so the winning
-    // line doesn't emerge in an obvious order
-    const first6 = [...earlyMustCall, ...fillers];
-    for (let i = first6.length - 1; i > 0; i--) {
+    // Shuffle the first totalCalls-1 slots (3 early must-calls + fillers) so
+    // the winning line doesn't emerge in an obvious order
+    const firstN = [...earlyMustCall, ...fillers];
+    for (let i = firstN.length - 1; i > 0; i--) {
         const j = Math.floor(Math.random() * (i + 1));
-        [first6[i], first6[j]] = [first6[j], first6[i]];
+        [firstN[i], firstN[j]] = [firstN[j], firstN[i]];
     }
 
-    return { sequence: [...first6, winNumber], winNumber };
+    return { sequence: [...firstN, winNumber], winNumber };
 }
 
 // Every room sells cards 1..TOTAL_CARDS
