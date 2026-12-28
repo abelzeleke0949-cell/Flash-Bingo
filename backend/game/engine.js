@@ -240,12 +240,9 @@ const FREE_PASSING_LINE_INDICES = [
 function buildRiggedSequence(cardNumbers, linesNeeded = 1) {
     // Call count range per room:
     //   1-line (5/10 birr): 17–19  → 17 + rand(0..2)
-    //   2-line (30 birr):   16–19  → 16 + rand(0..3)
-    //   (ceiling capped at 19: bot cards have 16 eligible fillers for 1-line
-    //    and 12 for 2-line; the premature-win screen can reduce that further,
-    //    so 19 is the highest call count all cards can reliably reach)
+    //   2-line (30 birr):   22–30  → 22 + rand(0..8)
     const totalCalls = linesNeeded === 2
-        ? 16 + Math.floor(Math.random() * 4)
+        ? 22 + Math.floor(Math.random() * 9)
         : 17 + Math.floor(Math.random() * 3);
 
     // All lines on the card — used to pick winning lines and screen fillers
@@ -339,8 +336,8 @@ function buildRiggedSequence(cardNumbers, linesNeeded = 1) {
     //                          up, making the win look natural)
     //   • 1 win number        (last slot, closes the 2nd line)
 
-    // Step 1: pick 3–4 safe card fillers
-    const cardFillerTarget = 3 + Math.floor(Math.random() * 2); // 3 or 4
+    // Step 1: pick 3–6 safe card fillers
+    const cardFillerTarget = 3 + Math.floor(Math.random() * 4); // 3,4,5,6
     const eligibleCard = cardNumbers.filter(n => n !== 'FREE' && !mustCallSet.has(n));
     const cardPool = eligibleCard.slice();
     const cardFillers = [];
