@@ -11,7 +11,7 @@ const assert = require('node:assert/strict');
 const Game = require('../models/Game');
 const RoomState = require('../models/RoomState');
 const CardLock = require('../models/CardLock');
-const { GameEngine, normalizeCardId, scatteredCallOrder, CARD_COOLDOWN_ROUNDS, REPEAT_WINS_TO_LOCK, SETTLEMENT_WINDOW_MS, PLAYER_TIE_HOLD_MS } = require('../game/engine');
+const { GameEngine, normalizeCardId, scatteredCallOrder, CARD_COOLDOWN_ROUNDS, REPEAT_WINS_TO_LOCK } = require('../game/engine');
 const { BotManager, multiCardPlan, LOST_RACE, HOT_WAVE_SHARE, HOT_WAVE_MAX_MS, hotWaveFor } = require('../services/botManager');
 const BotRoomConfig = require('../models/BotRoomConfig');
 
@@ -433,76 +433,147 @@ const HOLD_CARD = ['B1','I16','N31','G46','O61', 'B2','I17','N32','G47','O62', '
                   'B4','I19','N34','G49','O64', 'B5','I20','N35','G50','O65'];
 const HOLD_ROW = ['B1','I16','N31','G46','O61'];
 
-// claimSetup, but with the real line check, and the player's card complete or not
-function tieHoldSetup(firstWinner, { stake = 10, playerComplete = true } = {}) {
-    const setup = claimSetup(firstWinner, stake);
-    delete setup.engine.fullCheckWin;                       // the real line check
-    setup.game.drawnNumbers = playerComplete ? HOLD_ROW.slice() : HOLD_ROW.slice(0, 4);
-    setup.game.cards[0].numbers = HOLD_CARD.slice();         // player 'human', card 7
-    setup.game.cards[0].markedNumbers = ['FREE', ...setup.game.drawnNumbers];
-    setup.game.cards[1].numbers = HOLD_CARD.slice();         // robot 'bot_b', card 8
-    setup.engine.settleOpenedAt = Date.now();
-    return setup;
+// A whole round from the first BINGO to the payout, on a small in-memory game.
+// Every card has the same numbers unless `numbers` is given.
+async function playToEnd({ stake = 10, cards, drawnNumbers = HOLD_ROW, claims, totalStake = 100 }) {
+    const walletService = require('../services/walletService');
+    const User = require('../models/User');
+    const saved = { creditWin: walletService.creditWin, findOne: User.findOne };
+    const names = ['findById', 'findOneAndUpdate', 'updateOne', 'bulkWrite'];
+    const savedGame = names.map(n => Game[n]);
+    const paid = {}, sent = [], results = [], missed = [];
+    walletService.creditWin = async (id, amount) => {
+        paid[id] = Math.round(((paid[id] || 0) + amount) * 100) / 100;
+        return { success: true, user: { balance: amount } };
+    };
+    User.findOne = async () => null;
+    delete require.cache[require.resolve('../game/engine')];
+    const { GameEngine: FreshEngine } = require('../game/engine');
+    try {
+        const game = {
+            _id: 'g1', status: 'active', stakePerCard: stake, totalStake, drawnNumbers: drawnNumbers.slice(), winners: [],
+            cards: cards.map(c => ({ numbers: HOLD_CARD, ownerName: c.ownerId, markedNumbers: ['FREE', ...drawnNumbers], ...c }))
+        };
+        const copy = () => ({ ...game, winners: game.winners.map(w => ({ ...w })) });
+        Game.findById = async () => copy();
+        Game.findOneAndUpdate = async (filter, update) => {
+            if (!filter.status.$in.includes(game.status)) return null;
+            const blocked = filter['winners.userId']?.$ne;
+            if (blocked && game.winners.some(w => w.userId === blocked)) return null;
+            if (update.$push) game.winners.push(update.$push.winners);
+            Object.assign(game, update.$set);
+            return copy();
+        };
+        Game.updateOne = async (_f, update) => { Object.assign(game, update.$set); };
+        Game.bulkWrite = async (ops) => { missed.push(...ops); };
+
+        const engine = Object.assign(bareEngine(stake), {
+            state: 'PLAYING', creditedUsers: new Set(), setup() {}, trimRoundHistory() {}, recordCardWins: async () => {},
+            io: { to: () => ({ emit: (name, data) => sent.push({ name, data }) }) }
+        });
+        Object.setPrototypeOf(engine, FreshEngine.prototype);
+        const startedAt = Date.now();
+        const ended = new Promise(resolve => engine.on('gameEnded', resolve));
+        for (const [cardId, userId] of claims) results.push(await engine.claimBingoCorrect('g1', cardId, userId));
+        await ended;
+        const tookMs = Date.now() - startedAt;
+        const late = (cardId, userId) => engine.claimBingoCorrect('g1', cardId, userId);
+        const lateResults = [];
+        for (const c of game.cards) lateResults.push([c.ownerId, (await late(c.cardId, c.ownerId)).success]);
+        await new Promise(r => setImmediate(r));
+        return { game, paid, sent, results, missed, tookMs, lateResults: Object.fromEntries(lateResults) };
+    } finally {
+        walletService.creditWin = saved.creditWin;
+        User.findOne = saved.findOne;
+        names.forEach((n, i) => { Game[n] = savedGame[i]; });
+        delete require.cache[require.resolve('../game/engine')];
+    }
 }
 
-test('a lone winner is settled immediately, without waiting for the next number', () => {
-    for (const first of ['human2', 'bot_a']) {
-        const { engine, game } = tieHoldSetup(first, { playerComplete: false });   // no other player can win
-        assert.equal(engine.settlementDelayMs(game), SETTLEMENT_WINDOW_MS, `${first} first`);
-    }
-});
+const INCOMPLETE = ['B15', ...HOLD_CARD.slice(1)];
 
-test('every room: the win waits for a real player whose card is also complete, whoever claimed first', async () => {
-    for (const stake of [5, 10, 30]) {
-        for (const first of ['bot_a', 'human2']) {
-            const { engine, game } = tieHoldSetup(first, { stake });
-            if (stake === 30) engine.fullCheckWin = () => true;   // 30 birr needs 2 lines; the rule is the same
-            const held = engine.settlementDelayMs(game);
-            assert.ok(held > SETTLEMENT_WINDOW_MS && held <= PLAYER_TIE_HOLD_MS, `${stake} birr, ${first} first: window held (${held} ms)`);
-
-            // The player presses BINGO inside the hold: they join, and the short window applies again
-            const result = await engine.claimBingoCorrect('g1', '7', 'human');
-            assert.equal(result.success, true, `${stake} birr, ${first} first: player joins`);
-            assert.equal(game.winners.length, 2);
-            assert.equal(engine.settlementDelayMs(game), SETTLEMENT_WINDOW_MS, `${stake} birr: no hold once the player joined`);
-            clearTimeout(engine.settleTimer);
+test('every room: one BINGO ends the round at once and everyone who tied shares the prize', async () => {
+    for (const stake of [5, 10, 30, 50, 100]) {
+        for (const first of [['1', 'bot_a'], ['2', 'human_a']]) {
+            const r = await playToEnd({
+                stake,
+                drawnNumbers: HOLD_CARD.filter(n => n !== 'FREE' && !['O65', 'B15'].includes(n)),
+                cards: [
+                    { cardId: '1', ownerId: 'bot_a' },
+                    { cardId: '2', ownerId: 'human_a' },
+                    { cardId: '3', ownerId: 'human_b', markedNumbers: ['FREE'] },   // hasn't tapped or pressed anything
+                    { cardId: '4', ownerId: 'human_c', numbers: Array(25).fill('X') } // not complete
+                ],
+                claims: [first]
+            });
+            const pool = stake === 5 ? 60 : 80;
+            assert.deepEqual(Object.keys(r.paid).sort(), ['bot_a', 'human_a', 'human_b'], `${stake} birr`);
+            assert.equal(Math.round(Object.values(r.paid).reduce((a, b) => a + b, 0) * 100) / 100, pool);
+            assert.ok(Math.max(...Object.values(r.paid)) - Math.min(...Object.values(r.paid)) <= 0.011, 'equal shares');
+            assert.ok(r.tookMs < 500, `ended in ${r.tookMs} ms`);
+            assert.equal(r.missed.length, 0, 'nobody is recorded as won but not paid');
         }
     }
 });
 
-test('the hold also covers a player card completed by an earlier number', () => {
-    const { engine, game } = tieHoldSetup('bot_a');
-    game.drawnNumbers.push('B9');                  // the robot's number came after the player's line was done
-    assert.ok(engine.settlementDelayMs(game) > SETTLEMENT_WINDOW_MS);
+test('a lone winner gets the whole prize, at once', async () => {
+    const r = await playToEnd({
+        cards: [{ cardId: '1', ownerId: 'human_a' }, { cardId: '2', ownerId: 'human_b', numbers: INCOMPLETE }],
+        claims: [['1', 'human_a']]
+    });
+    assert.deepEqual(r.paid, { human_a: 80 });
+    assert.ok(r.tookMs < 500, `ended in ${r.tookMs} ms`);
 });
 
-test('the player tie hold never outlasts its limit, and later claims do not extend it', () => {
-    const { engine, game } = tieHoldSetup('bot_a');
-    engine.settleOpenedAt = Date.now() - PLAYER_TIE_HOLD_MS - 50;   // hold already used up
-    assert.equal(engine.settlementDelayMs(game), SETTLEMENT_WINDOW_MS);
-    engine.settleOpenedAt = Date.now() - 1000;
-    const left = engine.settlementDelayMs(game);
-    assert.ok(left <= PLAYER_TIE_HOLD_MS - 1000 + 20 && left > SETTLEMENT_WINDOW_MS, `counted from the first claim (${left} ms)`);
+test('a player is paid once, however many cards tied and however many claims landed together', async () => {
+    const r = await playToEnd({
+        cards: [
+            { cardId: '1', ownerId: 'human_a' }, { cardId: '2', ownerId: 'human_a' },
+            { cardId: '3', ownerId: 'human_b' }, { cardId: '4', ownerId: 'human_b' }
+        ],
+        claims: [['1', 'human_a'], ['3', 'human_b'], ['2', 'human_a']]
+    });
+    assert.deepEqual(r.paid, { human_a: 40, human_b: 40 });
+    assert.ok(r.results.every(x => x.success));
 });
 
-test('no hold for robot cards: robots claim on their own', () => {
-    const { engine, game } = tieHoldSetup('bot_a', { playerComplete: false });
-    game.cards[1].numbers = HOLD_ROW.slice(0, 4).concat(HOLD_CARD.slice(4));   // robot card complete, not yet a winner
-    assert.equal(engine.settlementDelayMs(game), SETTLEMENT_WINDOW_MS);
+test('pressing BINGO just after the end: no error for a player who tied, refused for anyone else', async () => {
+    const r = await playToEnd({
+        cards: [{ cardId: '1', ownerId: 'bot_a' }, { cardId: '2', ownerId: 'human_a' }, { cardId: '3', ownerId: 'human_b', numbers: INCOMPLETE }],
+        claims: [['1', 'bot_a']]
+    });
+    assert.deepEqual(r.lateResults, { bot_a: true, human_a: true, human_b: false });
+    assert.deepEqual(r.paid, { bot_a: 40, human_a: 40 });   // the late press pays nothing extra
 });
 
-test('a claim that finishes out of order does not restart the hold for a player who already joined', async () => {
-    const { engine, game } = tieHoldSetup('bot_a');
-    engine.settleOpenedAt = null;
-    // The player's claim lands: robot + player are winners, short window
-    await engine.claimBingoCorrect('g1', '7', 'human');
-    const timerAfterJoin = engine.settleTimer;
-    // A second robot's claim finishes now, but its reply carries an older view (1 winner)
-    const old = { ...game, winners: [game.winners[0]] };
-    Game.findOneAndUpdate = async () => old;
-    await engine.claimBingoCorrect('g1', '8', 'bot_b');
-    assert.equal(engine.settleTimer, timerAfterJoin, 'the short window was not replaced by a new hold');
-    clearTimeout(engine.settleTimer);
+test('the winning line is shown for a tied player who had not marked the last number', async () => {
+    const r = await playToEnd({
+        cards: [{ cardId: '1', ownerId: 'bot_a' }, { cardId: '2', ownerId: 'human_a', markedNumbers: ['FREE', 'B1'] }],
+        claims: [['1', 'bot_a']]
+    });
+    const { winners } = r.sent.find(e => e.name === 'gameEnded').data;
+    assert.deepEqual(winners.find(w => w.userId === 'human_a').winningPattern, [0, 1, 2, 3, 4]);
+});
+
+test('a number saved while someone wins is not announced', async () => {
+    const engine = bareEngine();
+    const sent = [];
+    Object.assign(engine, {
+        state: 'PLAYING', riggedSequence: null, availableNumbers: ['B1'],
+        io: { to: () => ({ emit: name => sent.push(name) }) },
+        closeOpenWinWindows: async () => {},
+        openWinWindowsFromDrawn: async () => { engine.state = 'SETTLING'; }   // the BINGO lands here
+    });
+    const realExists = Game.exists;
+    Game.exists = async () => null;
+    Game.findById = async () => ({ status: 'active' });
+    Game.findOneAndUpdate = async () => ({ drawnNumbers: ['B1'], cards: [] });
+    try {
+        await engine.callNextNumber();
+        assert.deepEqual(sent, []);
+    } finally {
+        Game.exists = realExists;
+    }
 });
 
 test('another robot can still share a win a robot claimed first', async () => {
