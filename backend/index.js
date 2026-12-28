@@ -834,14 +834,6 @@ app.post('/api/buy-cards', requireTelegramAuth, financialLimiter, async (req, re
         return res.status(400).json({ error: 'Invalid room stake' });
     }
 
-    // Cards that won recently are in their cooldown for everyone. To the
-    // player this looks exactly like another player buying it first.
-    const lockedWanted = cardIds.filter(id => engine.lockedCards.has(id));
-    if (lockedWanted.length > 0) {
-        for (const id of lockedWanted) await engine.revealLockedCard(id);
-        return res.status(400).json({ error: 'Some cards are already taken by another player' });
-    }
-
     // A card another player (or a robot mid-purchase) has selected is theirs
     // until they buy or release it — the first to select it, not the first
     // to press buy, gets it

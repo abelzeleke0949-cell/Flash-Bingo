@@ -2,12 +2,10 @@ const { EventEmitter } = require('events');
 const crypto = require('crypto');
 const Game = require('../models/Game');
 const User = require('../models/User');
-const RoomState = require('../models/RoomState');
 
 // Card-selection countdown before each round, in seconds (all rooms).
 // The robot fill timing in services/botManager.js is derived from this.
 const COUNTDOWN_SECONDS = 45;
-const CardLock = require('../models/CardLock');
 const CardShuffle = require('../models/CardShuffle');
 const { addBalance, creditWin } = require('../services/walletService');
 const { payRoundCommissions } = require('../services/agentService');
@@ -390,24 +388,6 @@ function buildRiggedSequence(cardNumbers, linesNeeded = 1) {
 
 // Every room sells cards 1..TOTAL_CARDS
 const TOTAL_CARDS = 500;
-// Card cooldown: a card number that wins REPEAT_WINS_TO_LOCK times within
-// REPEAT_WIN_WINDOW_ROUNDS rounds in a room is locked there for the next
-// CARD_COOLDOWN_ROUNDS rounds. Players can't pick it — a robot holds and
-// plays it instead (see BotManager.holdLockedCards), so it looks and pays
-// like any taken card. When the lock ends its win history starts fresh.
-// 1 = a card is locked right after any win, so the same card number can't
-// win back-to-back (with 2, a card could win twice before the lock started).
-const REPEAT_WINS_TO_LOCK = 1;
-const REPEAT_WIN_WINDOW_ROUNDS = 20;
-const CARD_COOLDOWN_ROUNDS = 5;
-// Rooms with no card cooldown: a winning card is free for anyone to pick
-// next round, and no robot takes it.
-const NO_COOLDOWN_STAKES = new Set([5, 30, 50]);
-
-function cardCooldownEnabled(stake) {
-    return !NO_COOLDOWN_STAKES.has(stake);
-}
-
 // The one accepted spelling of a card number: a whole number 1..TOTAL_CARDS
 // as a plain decimal string ("7", never "07", "7x" or 7.0). generateCard
 // seeds from parseInt, so without this "07" would be a second copy of card 7
@@ -449,14 +429,6 @@ class GameEngine extends EventEmitter {
         this.riggedSequence = null;   // 7-call guarantee (5 / 10 birr rooms)
         this.lastCalledNumber = null; // letter rule for an admin reshuffle
         this.softLocks = new Map();
-        // Card cooldown: this room's round counter (RoomState.round) and the
-        // card numbers still locked for it, loaded at the start of each round
-        this.round = 0;
-        this.lockedCards = new Set();
-        // Locked cards players are allowed to see as taken. A locked card looks
-        // free (so nobody can tell it's locked) until its robot buys it or a
-        // player tries to take it — see revealLockedCard.
-        this.revealedLocks = new Set();
         this.creditedUsers = new Set(); // winner userIds already credited this game
         // Prize pool from the last getGameState() call, cached so the all-rooms
         // snapshot in index.js can read it synchronously without a DB hit.
@@ -481,63 +453,7 @@ class GameEngine extends EventEmitter {
         this.creditedUsers.clear();
         for (const [_, lock] of this.softLocks) clearTimeout(lock.timeout);
         this.softLocks.clear();
-        await this.loadCardLocks();
         this.startCountdown();
-    }
-
-    // Load which card numbers are still in their cooldown. A card locked in
-    // round R stays locked for rounds R+1..R+CARD_COOLDOWN_ROUNDS
-    // (unlockRound = R + CARD_COOLDOWN_ROUNDS; the upcoming round is
-    // this.round + 1). A failure here only means no locks this round.
-    async loadCardLocks() {
-        try {
-            const state = await RoomState.findOne({ stake: this.stake }).lean();
-            this.round = state ? state.round : 0;
-            if (!cardCooldownEnabled(this.stake)) {
-                // Ignores any lock saved before this room's cooldown was turned off
-                this.lockedCards = new Set();
-                this.revealedLocks = new Set();
-                return;
-            }
-            const locks = await CardLock.find({ stake: this.stake, unlockRound: { $gt: this.round } })
-                .select('cardId').lean();
-            this.lockedCards = new Set(locks.map(l => l.cardId));
-            this.revealedLocks = new Set();
-        } catch (err) {
-            console.error(`[CardLock] Failed to load locks for room ${this.stake}:`, err.message);
-        }
-    }
-
-    // Record this round's winning cards. A card that has now won
-    // REPEAT_WINS_TO_LOCK times within REPEAT_WIN_WINDOW_ROUNDS rounds is
-    // locked for the next CARD_COOLDOWN_ROUNDS rounds, and its win history
-    // starts fresh. Never throws — the round is already settled.
-    async recordCardWins(winners) {
-        if (!cardCooldownEnabled(this.stake)) return;
-        const round = this.round;
-        for (const cardId of new Set((winners || []).map(w => w.cardId).filter(Boolean))) {
-            try {
-                const record = await CardLock.findOne({ stake: this.stake, cardId }).lean();
-                // A win while the card is locked (its robot won) doesn't count:
-                // the history starts fresh once the lock ends
-                if (record && round <= (record.unlockRound || 0)) continue;
-
-                const wins = [...(record?.winRounds || []), round]
-                    .filter(r => round - r <= REPEAT_WIN_WINDOW_ROUNDS);
-                const update = wins.length >= REPEAT_WINS_TO_LOCK
-                    ? { winRounds: [], unlockRound: round + CARD_COOLDOWN_ROUNDS }
-                    : { winRounds: wins };
-
-                // Only this room's engine writes its records, one card at a time
-                await CardLock.updateOne({ stake: this.stake, cardId }, { $set: update }, { upsert: true });
-                if (update.unlockRound) {
-                    this.lockedCards.add(cardId);
-                    console.log(`[CardLock] Card ${cardId} won ${wins.length}x in ${REPEAT_WIN_WINDOW_ROUNDS} rounds in room ${this.stake} — locked for ${CARD_COOLDOWN_ROUNDS} rounds`);
-                }
-            } catch (err) {
-                console.error(`[CardLock] Failed to record win for card ${cardId} in room ${this.stake}:`, err.message);
-            }
-        }
     }
 
     startCountdown() {
@@ -643,19 +559,6 @@ class GameEngine extends EventEmitter {
             startTime: game.startTime,
             cards: game.cards.map(c => ({ ownerId: c.ownerId, realFraction: c.realFraction }))
         });
-
-        // Count this round for the card cooldown. Only rounds that actually
-        // start count — a countdown restarted for lack of players doesn't.
-        try {
-            const state = await RoomState.findOneAndUpdate(
-                { stake: this.stake },
-                { $inc: { round: 1 } },
-                { upsert: true, returnDocument: 'after' }
-            );
-            this.round = state.round;
-        } catch (err) {
-            console.error(`[CardLock] Failed to advance round counter for room ${this.stake}:`, err.message);
-        }
 
         // Broadcast the transition to 'active' — clients gate marking on this status,
         // and without this emit their cached state stays stuck on 'waiting'
@@ -1274,7 +1177,6 @@ class GameEngine extends EventEmitter {
         // After the payouts, so it never delays them
         await this.recordMissedRealWins(game).catch(err =>
             console.error(`[WIN-GUARD] Could not record missed real-player wins for game ${game._id}:`, err.message));
-        await this.recordCardWins(game.winners);
         this.trimRoundHistory();
 
         // Brief pause so the winner announcement is visible, then start the next round
@@ -1423,10 +1325,6 @@ class GameEngine extends EventEmitter {
         if (this.state !== 'COUNTDOWN') return false;
         const cardId = normalizeCardId(rawCardId);
         if (!cardId) return false;
-        if (this.lockedCards.has(cardId)) {
-            await this.revealLockedCard(cardId);
-            return false;
-        }
         if (this.softLocks.has(cardId)) {
             const existing = this.softLocks.get(cardId);
             if (existing.userId !== userId) return false;
@@ -1444,17 +1342,6 @@ class GameEngine extends EventEmitter {
         this.softLocks.set(cardId, { userId, timeout: null });
         this.io.to(`room-${this.stake}`).emit('gameState', await this.getGameState());
         return true;
-    }
-
-    // A player tried to take a locked card. To them it must look like someone
-    // else just got it first: its robot (if any) buys it right now
-    // (BotManager listens for 'lockedCardWanted'), and the card shows as
-    // taken from here on, the same as any card another player bought.
-    async revealLockedCard(cardId) {
-        if (!this.lockedCards.has(cardId) || this.revealedLocks.has(cardId)) return;
-        this.revealedLocks.add(cardId);
-        this.emit('lockedCardWanted', { gameId: this.currentGameId, cardId });
-        this.io.to(`room-${this.stake}`).emit('gameState', await this.getGameState());
     }
 
     // Card numbers in `cardIds` that someone other than `userId` has selected
@@ -1499,11 +1386,7 @@ class GameEngine extends EventEmitter {
         const uniquePlayers = game.cards ? new Set(game.cards.map(c => c.ownerId)).size : 0;
         const hardTakenCards = game.cards ? game.cards.map(c => parseInt(c.cardId)) : [];
         const softTakenCards = Array.from(this.softLocks.keys()).map(c => parseInt(c));
-        // Cooldown cards show as taken (red) from the start of the countdown,
-        // like any other taken card, so nobody can pick them. Their robot
-        // buys them at a random moment in the countdown (botManager.holdLockedCards).
-        const cooldownCards = Array.from(this.lockedCards).map(c => parseInt(c, 10));
-        const takenCards = Array.from(new Set([...hardTakenCards, ...softTakenCards, ...cooldownCards]));
+        const takenCards = Array.from(new Set([...hardTakenCards, ...softTakenCards]));
 
         // Cached for buildRoomsStatus() in index.js, which has to stay synchronous
         // and DB-free. Every pot mutation is either followed by a getGameState()
@@ -1531,4 +1414,4 @@ class GameEngine extends EventEmitter {
     }
 }
 
-module.exports = { GameEngine, COUNTDOWN_SECONDS, cardCooldownEnabled, generateCard, buildRiggedSequence, ensureWaitingGame, normalizeCardId, computeCommission, commissionRateFor, linesRequiredFor, maxCardsPerPlayer, scatteredCallOrder, TOTAL_CARDS, CARD_COOLDOWN_ROUNDS, REPEAT_WINS_TO_LOCK, REPEAT_WIN_WINDOW_ROUNDS };
+module.exports = { GameEngine, COUNTDOWN_SECONDS, generateCard, buildRiggedSequence, ensureWaitingGame, normalizeCardId, computeCommission, commissionRateFor, linesRequiredFor, maxCardsPerPlayer, scatteredCallOrder, TOTAL_CARDS };

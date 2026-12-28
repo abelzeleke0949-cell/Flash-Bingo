@@ -46,7 +46,7 @@ test('a VIP may hold 12 cards in every room, the 30 birr room included; others k
             // The same steps as the 'reserve-card' socket event in index.js
             const engine = Object.create(GameEngine.prototype);
             Object.assign(engine, {
-                stake, state: 'COUNTDOWN', softLocks: new Map(), lockedCards: new Set(), revealedLocks: new Set(),
+                stake, state: 'COUNTDOWN', softLocks: new Map(),
                 io: { to: () => ({ emit: () => {} }) }, getGameState: async () => ({})
             });
             const limit = cardLimitFor(user) ?? null;
