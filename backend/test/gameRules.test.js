@@ -9,7 +9,7 @@ const { test } = require('node:test');
 const assert = require('node:assert/strict');
 
 const Game = require('../models/Game');
-const { GameEngine, normalizeCardId, scatteredCallOrder } = require('../game/engine');
+const { GameEngine, NUMBER_CALL_INTERVAL_MS, normalizeCardId, scatteredCallOrder } = require('../game/engine');
 const { BotManager, multiCardPlan, LOST_RACE } = require('../services/botManager');
 const BotRoomConfig = require('../models/BotRoomConfig');
 
@@ -481,6 +481,13 @@ test('when a human claimed first, other humans can still join the tie', async ()
 });
 
 // ---------- draw ----------
+test('numbers are called every 3.5 seconds, as the help texts tell players', () => {
+    assert.equal(NUMBER_CALL_INTERVAL_MS, 3500);
+    const read = (file) => require('fs').readFileSync(require('path').join(__dirname, file), 'utf8');
+    assert.ok(read('../services/chatAssistant.js').includes('a number is called every 3.5 seconds'));
+    assert.ok(read('../../frontend/src/utils/helpFaq.js').includes('በየ3.5 ሰከንዱ'));
+});
+
 test('every round calls all 75 numbers once, never the same letter twice in a row', () => {
     for (let round = 0; round < 500; round++) {
         const order = scatteredCallOrder();
@@ -942,50 +949,43 @@ test("a robot holds its card while paying, and players see the hold right away",
     assert.equal(s.broadcasts, 1);
 });
 
-test('5 and 10 birr robots average 1.4 cards: per 10 robots 1 takes 3 cards, 2 take 2, 7 take 1', () => {
+test('5 and 10 birr: per 10 robots 1 takes 4 cards, 2 take 3, 4 take 2, 3 take 1', () => {
     const count = (plan, n) => plan.filter(c => c === n).length;
     for (const stake of [5, 10]) {
-        // [robots, three-card robots, two-card robots]
-        for (const [robots, threes, twos] of [[10, 1, 2], [20, 2, 4], [30, 3, 6], [40, 4, 8], [50, 5, 10], [100, 10, 20]]) {
+        for (const tens of [1, 2, 3, 5, 10]) {
+            const robots = tens * 10;
             const plan = multiCardPlan(stake, robots);
-            assert.equal(count(plan, 3), threes, `${stake} birr, ${robots} robots: 3-card robots`);
-            assert.equal(count(plan, 2), twos, `${stake} birr, ${robots} robots: 2-card robots`);
-            assert.equal(plan.length, threes + twos, `${stake} birr, ${robots} robots: nobody else takes more than 1`);
+            assert.equal(count(plan, 4), tens, `${robots} robots: 4 cards`);
+            assert.equal(count(plan, 3), 2 * tens, `${robots} robots: 3 cards`);
+            assert.equal(count(plan, 2), 4 * tens, `${robots} robots: 2 cards`);
+            assert.equal(robots - plan.length, 3 * tens, `${robots} robots: 1 card`);
         }
-        // Every room size stays close to the 1.4 average, and some robots
-        // always take 1 card
+        // Other room sizes stay close to the same average (2.1 cards)
         for (let robots = 1; robots <= 150; robots++) {
             const plan = multiCardPlan(stake, robots);
             const cards = plan.reduce((a, b) => a + b, 0) + (robots - plan.length);
-            assert.ok(plan.length < robots || robots === 1, `${robots} robots: some robots take 1 card`);
-            assert.ok(Math.abs(cards - robots * 1.4) <= 1, `${stake} birr, ${robots} robots: ${cards} cards, about 1.4 each`);
-            assert.ok(plan.every(c => c === 2 || c === 3), `${robots} robots: extra robots take 2 or 3 cards`);
+            assert.ok(Math.abs(cards - robots * 2.1) <= 1.3, `${robots} robots: ${cards} cards`);
+            assert.ok(plan.every(c => c >= 2 && c <= 4), `${robots} robots: nobody above 4 cards`);
         }
     }
 });
 
-test('5 and 10 birr: small rooms scale the same 1.4 average down', () => {
-    for (const stake of [5, 10]) {
-        assert.deepEqual(multiCardPlan(stake, 1), []);          // 1 robot: 1 card
-        assert.deepEqual(multiCardPlan(stake, 2), [2]);         // 0.8 extra -> one 2-card robot
-        assert.deepEqual(multiCardPlan(stake, 3), [2]);
-        assert.deepEqual(multiCardPlan(stake, 5), [2, 2]);      // 7 cards for 5 robots
-        assert.deepEqual(multiCardPlan(stake, 9), [3, 2, 2]);   // 13 cards for 9 robots
+test('30 birr: per 10 robots 2 take 3 cards, 5 take 2, 3 take 1', () => {
+    const count = (plan, n) => plan.filter(c => c === n).length;
+    for (const tens of [1, 2, 3, 5, 10]) {
+        const robots = tens * 10;
+        const plan = multiCardPlan(30, robots);
+        assert.equal(count(plan, 3), 2 * tens, `${robots} robots: 3 cards`);
+        assert.equal(count(plan, 2), 5 * tens, `${robots} robots: 2 cards`);
+        assert.equal(robots - plan.length, 3 * tens, `${robots} robots: 1 card`);
     }
-});
-
-test('30 birr room: every robot takes exactly 1 card, never 2 or more, at any robot count', async () => {
-    // No robot is planned more than 1 card, however many robots the room has
-    for (const robots of [1, 2, 5, 9, 10, 14, 15, 20, 29, 30, 45, 100, 150]) {
-        assert.deepEqual(multiCardPlan(30, robots), [], `${robots} robots`);
+    // Other room sizes stay close to the same average (1.9 cards)
+    for (let robots = 1; robots <= 150; robots++) {
+        const plan = multiCardPlan(30, robots);
+        const cards = plan.reduce((a, b) => a + b, 0) + (robots - plan.length);
+        assert.ok(Math.abs(cards - robots * 1.9) <= 1, `${robots} robots: ${cards} cards`);
+        assert.ok(plan.every(c => c === 2 || c === 3), `${robots} robots: nobody above 3 cards`);
     }
-    // The other rooms still have multi-card robots
-    assert.equal(multiCardPlan(5, 5).length, 2);
-    assert.equal(multiCardPlan(10, 15).length, 5);
-    // A robot with no extra-card plan buys exactly 1 card
-    const s = robotBuySetup();
-    await s.manager.buyCardsForBot(30, s.engine, 'g1', 'bot_a', {}, new Set(), 1);
-    assert.equal(s.purchased.cardIds.length, 1);
 });
 
 test('a robot buys the number of cards it was planned for, never over the room limit', async () => {

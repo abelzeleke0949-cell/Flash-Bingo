@@ -80,7 +80,7 @@ ${roomRules(stakes)}
 A round
 1. Choose a room, then pick your cards while the 45-second countdown runs, and buy them. The cost is taken from your balance.
 2. A round needs at least 2 players to start; if fewer have joined, the countdown starts again.
-3. Once the round starts, a number is called every 4 seconds (announced in Amharic). Tap the called numbers on your card to mark them. There's also an auto-play option that marks numbers for you.
+3. Once the round starts, a number is called every 3.5 seconds (announced in Amharic). Tap the called numbers on your card to mark them. There's also an auto-play option that marks numbers for you.
 4. When your card has enough completed lines for the room, press BINGO.
 5. Players who don't hold a card can watch the round being played.
 

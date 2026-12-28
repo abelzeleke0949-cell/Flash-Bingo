@@ -198,10 +198,7 @@ async function checkHistory(configs) {
             const multi = [...per.values()].filter(n => n > 1);
             if (multi.length) multiRounds++;
             for (const [id, n] of per) if (n > limit) overLimit.push(`${when(g.startTime)} ${id}: ${n} cards (limit ${limit}) round ${g._id}`);
-            // Rooms of up to 10 robots draw 2–4 cards at random per multi-card
-            // robot (the 30 birr room has its own fixed plan), so allow the top
-            const smallRoom = per.size <= 10 && stake !== 30;
-            const planMax = smallRoom ? Math.min(limit, 4) : (plan.length ? Math.max(...plan) : 1);
+            const planMax = plan.length ? Math.max(...plan) : 1;
             if (multi.length > plan.length || Math.max(1, ...multi) > planMax) {
                 offPlan.push(`${when(g.startTime)} round ${g._id}: ${multi.length} robot(s) with 2+ cards (${multi.join(', ')}), plan allows ${plan.length}${plan.length ? ` (${plan.join(', ')})` : ''}`);
             }
@@ -209,7 +206,7 @@ async function checkHistory(configs) {
         if (overLimit.length) { bad(`${label}: ${overLimit.length} robot(s) above the ${limit}-card limit`); examples(overLimit); }
         if (offPlan.length) { warn(`${label}: ${offPlan.length} round(s) where robots bought more multi-card sets than the card plan`); examples(offPlan, 3); info('(possible after a settings change mid-round; frequent = a bug)'); }
         if (!overLimit.length && !offPlan.length) {
-            ok(`${label}: card counts follow the room's plan${stake === 30 ? ' (30 birr: every robot exactly 1 card)' : ''} — ${multiRounds} round(s) had multi-card robots`);
+            ok(`${label}: card counts follow the room's plan — ${multiRounds} round(s) had multi-card robots`);
         }
     }
 

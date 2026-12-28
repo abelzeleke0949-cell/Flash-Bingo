@@ -14,7 +14,7 @@
  *    is on screen) for OFFLINE_AFTER_MS.
  * The second rule matters: when a phone dies or loses signal, the server only
  * notices the dropped connection 20-45 seconds later, and numbers are called
- * every 2.7 seconds. A player who is online and watching plays their own
+ * every 3.5 seconds. A player who is online and watching plays their own
  * cards (by hand or with the app's Auto button), exactly as before.
  *
  * Offline players follow every normal rule: the claim goes through

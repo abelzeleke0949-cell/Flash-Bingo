@@ -16,9 +16,10 @@ const { stripOldRoundCards } = require('../services/roundHistory');
 // window. Everyone else whose card is complete at that moment is found on the
 // server (see tiedWinners) and shares the pot, without having to press BINGO.
 
-// Gap between called numbers. Each voice is about 1.3s of speech (2.5s at
-// most), so 2.7 seconds gives it enough time to finish before the next call.
-const NUMBER_CALL_INTERVAL_MS = 2700;
+// Gap between called numbers: 3.5 seconds. The help texts tell players this
+// number (services/chatAssistant.js, frontend/src/utils/helpFaq.js) — change
+// them with it.
+const NUMBER_CALL_INTERVAL_MS = 3500;
 const WIN_CLAIM_GRACE_MS = 1000; // extra time to press BINGO before the next number when a claim window is open
 
 const round2 = (n) => Math.round(n * 100) / 100;
@@ -1414,4 +1415,4 @@ class GameEngine extends EventEmitter {
     }
 }
 
-module.exports = { GameEngine, COUNTDOWN_SECONDS, generateCard, buildRiggedSequence, ensureWaitingGame, normalizeCardId, computeCommission, commissionRateFor, linesRequiredFor, maxCardsPerPlayer, scatteredCallOrder, TOTAL_CARDS };
+module.exports = { GameEngine, COUNTDOWN_SECONDS, NUMBER_CALL_INTERVAL_MS, generateCard, buildRiggedSequence, ensureWaitingGame, normalizeCardId, computeCommission, commissionRateFor, linesRequiredFor, maxCardsPerPlayer, scatteredCallOrder, TOTAL_CARDS };
