@@ -14,10 +14,10 @@ const { payRoundCommissions } = require('../services/agentService');
 const { recordBonusPlay } = require('../services/promotionService');
 const { stripOldRoundCards } = require('../services/roundHistory');
 
-// Short window after the first valid bingo during which simultaneous
-// claims can still join; afterwards the pot is split equally among them
-// and every winner is paid out immediately.
-const SETTLEMENT_WINDOW_MS = 2000;
+// The round ends the moment the first valid bingo lands: there is no waiting
+// window. Everyone else whose card is complete at that moment is found on the
+// server (see tiedWinners) and shares the pot, without having to press BINGO.
+
 // Gap between called numbers. Each voice is about 1.3s of speech (2.5s at
 // most), so 2.7 seconds gives it enough time to finish before the next call.
 const NUMBER_CALL_INTERVAL_MS = 2700;
@@ -752,6 +752,10 @@ class GameEngine extends EventEmitter {
         // card's one-call claim window opens (before the number is announced).
         await this.openWinWindowsFromDrawn(updated);
 
+        // Someone won while this number was being saved: the round is over, so
+        // it isn't announced
+        if (this.state !== 'PLAYING') return;
+
         // Bots act on the new number BEFORE it is broadcast to human clients.
         // We await the bot handler here so their mark+claim DB writes are
         // already in-flight (and fast claims may already be landing in MongoDB)
@@ -940,7 +944,13 @@ class GameEngine extends EventEmitter {
     // Build the public winner payload: identity + prize + the actual card with marks
     buildWinnerPayload(winnerRecord, game) {
         const card = game.cards.find(c => c.cardId === winnerRecord.cardId);
-        const marks = card ? this.effectiveMarks(winnerRecord.userId, card, game.drawnNumbers) : [];
+        let marks = card ? this.effectiveMarks(winnerRecord.userId, card, game.drawnNumbers) : [];
+        // A tied player who hadn't marked the last number yet: show the card
+        // with its called numbers, so the winning line is visible
+        if (card && !this.fullCheckWin(card.numbers, marks)) {
+            const called = new Set(['FREE', ...(game.drawnNumbers || [])]);
+            marks = card.numbers.filter(n => called.has(n));
+        }
         return {
             userId: winnerRecord.userId,
             cardId: winnerRecord.cardId,
@@ -964,6 +974,24 @@ class GameEngine extends EventEmitter {
         return card.numbers.filter(n => called.has(n));
     }
 
+    // Everyone who shares the win besides `game.winners`: each other account
+    // (player or robot) with a card the called numbers complete. One win per
+    // account, the same as for claims. The board is frozen when this is used,
+    // so the answer doesn't depend on who is quicker to tap or on their network.
+    tiedWinners(game) {
+        if (!SHARED_WIN_STAKES.has(this.stake)) return [];
+        const seen = new Set((game.winners || []).map(w => String(w.userId)));
+        const called = ['FREE', ...(game.drawnNumbers || [])];
+        const tied = [];
+        for (const card of game.cards || []) {
+            if (seen.has(String(card.ownerId)) || !Array.isArray(card.numbers)) continue;
+            if (!this.fullCheckWin(card.numbers, called)) continue;
+            seen.add(String(card.ownerId));
+            tied.push({ userId: card.ownerId, cardId: card.cardId, name: card.ownerName || 'Unknown' });
+        }
+        return tied;
+    }
+
     async claimBingoCorrect(gameId, cardId, userId) {
         // First read for validation (read-only). Only the claimed card comes
         // back, not every card in the round — with a full room the whole
@@ -975,11 +1003,19 @@ class GameEngine extends EventEmitter {
         );
         if (!game) return { success: false, message: 'Game not found' };
 
+        const card = (game.cards || []).find(c => c.cardId === cardId && c.ownerId === userId);
+
         if (game.status !== 'active' && game.status !== 'settling') {
+            // Pressed BINGO just after the round ended with their card also
+            // complete: they already share the win, so don't show an error
+            if (game.status === 'finished' && (game.winners || []).length > 0 && card &&
+                SHARED_WIN_STAKES.has(this.stake) &&
+                this.fullCheckWin(card.numbers, ['FREE', ...(game.drawnNumbers || [])])) {
+                return { success: true, message: 'BINGO!', pendingSettlement: true };
+            }
             return { success: false, message: 'Game not active' };
         }
 
-        const card = (game.cards || []).find(c => c.cardId === cardId && c.ownerId === userId);
         if (!card) return { success: false, message: 'Card not found' };
 
         // Robots only: they always mark every called number, so their win is
@@ -1027,31 +1063,35 @@ class GameEngine extends EventEmitter {
             }
         }
 
-        // Valid bingo. Atomically either open the settlement window (first winner)
-        // or join as an additional simultaneous winner. One win entry per user.
+        // Valid bingo. Atomically either end the round (first winner) or join as
+        // an additional simultaneous winner. One win entry per user.
         const filter = { _id: gameId, status: { $in: ['active', 'settling'] }, 'winners.userId': { $ne: userId } };
         const update = {
             $push: {
                 winners: {
                     userId,
                     cardId,
-                    amount: 0, // finalized when the settlement window closes
+                    amount: 0, // set in finalizeSettlement
                     name: card.ownerName || 'Unknown'
                 }
             }
         };
         if (game.status === 'active') update.$set = { status: 'settling' };
 
-        // Only what the settlement window needs comes back, not the whole round
+        // Only the winners come back, not the whole round
         const updatedGame = await Game.findOneAndUpdate(filter, update, {
             returnDocument: 'after',
-            projection: { winners: 1, 'cards.ownerId': 1, 'cards.winWindowStartDrawCount': 1 },
+            projection: { winners: 1 },
             lean: true
         });
 
         if (!updatedGame) {
-            const current = await Game.findById(gameId, { winners: 1 }, { lean: true });
-            if (current && current.winners.some(w => w.userId === userId)) {
+            const current = await Game.findById(gameId, { status: 1, winners: 1 }, { lean: true });
+            // Already a winner, or the round finished between the check above
+            // and this write: this card is complete, so tiedWinners includes it
+            const sharesWin = current && (current.winners.some(w => w.userId === userId) ||
+                (SHARED_WIN_STAKES.has(this.stake) && current.status === 'finished' && current.winners.length > 0));
+            if (sharesWin) {
                 return { success: true, message: 'BINGO!', pendingSettlement: true };
             }
             return { success: false, message: 'Another player won first — game over!' };
@@ -1066,9 +1106,9 @@ class GameEngine extends EventEmitter {
             this.riggedSequence = null;
         }
 
-        // (Re)start the settlement window so near-simultaneous claims can join
+        // End the round now. finalizeSettlement adds everyone else who tied.
         clearTimeout(this.settleTimer);
-        this.settleTimer = setTimeout(() => this.finalizeSettlement(), this.settlementDelayMs());
+        this.settleTimer = setTimeout(() => this.finalizeSettlement(), 0);
 
         // Instantly broadcast the winner's card to the whole room so every
         // player can see exactly how the bingo was made (marks + winning line)
@@ -1081,23 +1121,12 @@ class GameEngine extends EventEmitter {
             winningPattern: this.getWinningPatternIndexes(card.numbers, marksForWinCheck)
         });
 
-        // The first claim opens the settlement window: anyone else whose card
-        // is complete can still join it. Robots react to this the way players
-        // react to the 'bingoClaimed' broadcast (BotManager listens).
+        // Tell the robots and offline play that the round was won
         if ((updatedGame.winners || []).length === 1) {
             this.emit('claimOpened', { gameId, drawnNumbers: game.drawnNumbers });
         }
 
         return { success: true, message: 'BINGO!', pendingSettlement: true };
-    }
-
-    // Settlement window length after the first valid claim. It is the same
-    // short window for everyone: a real player's win is paid out right away
-    // instead of waiting out the rest of the number-call interval. The window
-    // only exists so claims that land at almost the same moment can join and
-    // split the pot.
-    settlementDelayMs() {
-        return SETTLEMENT_WINDOW_MS;
     }
 
     // Build and broadcast the final results (all winners + their cards)
@@ -1198,13 +1227,12 @@ class GameEngine extends EventEmitter {
         return missed.length;
     }
 
-    // Close the settlement window: split the pot equally among all winners
+    // End the round: split the pot equally among everyone who won or tied
     async finalizeSettlement() {
         clearTimeout(this.settleTimer);
         this.settleTimer = null;
 
-        // Atomically close the settlement window exactly once; late stragglers
-        // from here on can only enter via the grace path (which re-splits)
+        // Atomically finish the round exactly once; no claim can join after this
         const game = await Game.findOneAndUpdate(
             { _id: this.currentGameId, status: { $in: ['active', 'settling'] } },
             { $set: { status: 'finished' } },
@@ -1223,16 +1251,17 @@ class GameEngine extends EventEmitter {
         // Commission is locked at exactly the room's rate of the stake; the rest is split
         const rate = commissionRateFor(this.stake);
         const { commission, pool } = computeCommission(game.totalStake, rate);
-        const winnerCount = Math.max(1, game.winners.length);
+        // Those who claimed, plus everyone else whose card is complete
+        const everyone = [...game.winners, ...this.tiedWinners(game)];
+        const winnerCount = Math.max(1, everyone.length);
         const shares = splitEvenly(pool, winnerCount);
+        const winners = everyone.map((w, i) => ({
+            userId: w.userId, cardId: w.cardId, name: w.name, amount: shares[i]
+        }));
+        game.winners = winners;
 
-        if (game.winners.length > 0) {
-            await Game.bulkWrite(shares.map((amt, i) => ({
-                updateOne: {
-                    filter: { _id: game._id },
-                    update: { $set: { [`winners.${i}.amount`]: amt } }
-                }
-            })));
+        if (winners.length > 0) {
+            await Game.updateOne({ _id: game._id }, { $set: { winners } });
         }
 
         console.log(`[SETTLEMENT] Stake ${round2(game.totalStake)} birr — commission ${commission} birr (${Math.round(rate * 100)}%), pool ${pool} birr split by ${winnerCount} winner(s): ${shares.join(', ')}`);
@@ -1502,4 +1531,4 @@ class GameEngine extends EventEmitter {
     }
 }
 
-module.exports = { GameEngine, COUNTDOWN_SECONDS, cardCooldownEnabled, generateCard, buildRiggedSequence, ensureWaitingGame, normalizeCardId, computeCommission, commissionRateFor, linesRequiredFor, maxCardsPerPlayer, scatteredCallOrder, TOTAL_CARDS, CARD_COOLDOWN_ROUNDS, REPEAT_WINS_TO_LOCK, REPEAT_WIN_WINDOW_ROUNDS, SETTLEMENT_WINDOW_MS };
+module.exports = { GameEngine, COUNTDOWN_SECONDS, cardCooldownEnabled, generateCard, buildRiggedSequence, ensureWaitingGame, normalizeCardId, computeCommission, commissionRateFor, linesRequiredFor, maxCardsPerPlayer, scatteredCallOrder, TOTAL_CARDS, CARD_COOLDOWN_ROUNDS, REPEAT_WINS_TO_LOCK, REPEAT_WIN_WINDOW_ROUNDS };
