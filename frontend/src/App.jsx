@@ -18,7 +18,8 @@ function fmt(amount) {
 }
 import { speakNumber, preloadNumberSounds } from './utils/amharicNumbers';
 import { hasBingo } from './utils/bingoWin';
-import { playGameStart, playGameEnd } from './utils/gameSounds';
+import { playGameStart, playGameEnd, preloadGameSounds } from './utils/gameSounds';
+import { stopVoice, voiceTimeLeftMs } from './utils/voicePlayer';
 
 // Initialize socket outside component to prevent re-creation
 // Use a dynamic auth callback so it always grabs the latest Telegram initData on connect/reconnect
@@ -56,6 +57,13 @@ function takeOpenLudoRequest() {
   }
 }
 const startOnLudo = takeOpenLudoRequest();
+
+// The last number of a round stays on screen at least this long before the
+// results replace it (longer if its voice is still speaking) …
+const LAST_NUMBER_SHOWN_MS = 1000;
+// … but the results are never held back longer than this: the server opens the
+// next round 3 seconds after the results.
+const MAX_RESULTS_DELAY_MS = 1600;
 
 function App() {
   const [user, setUser] = useState(null);
@@ -114,7 +122,13 @@ function App() {
   // Load all number voices into memory early so each call plays the instant
   // the number appears, instead of downloading the file at call time.
   useEffect(() => {
-    if (soundEnabled) preloadNumberSounds();
+    soundEnabledRef.current = soundEnabled;
+    if (soundEnabled) {
+      preloadNumberSounds();
+      preloadGameSounds();
+    } else {
+      stopVoice();
+    }
   }, [soundEnabled]);
 
   const sessionRestoredRef = useRef(false);
@@ -140,6 +154,10 @@ function App() {
   const userRef = useRef(null);
   const myCardsRef = useRef([]);
   const gameStateRef = useRef(null);
+  const viewRef = useRef(view);
+  const soundEnabledRef = useRef(soundEnabled);
+  // When the newest called number appeared on screen (performance.now())
+  const numberShownAtRef = useRef(-Infinity);
   // Mark requests still on their way to the server (BINGO waits for them)
   const pendingMarksRef = useRef(new Set());
 
@@ -246,61 +264,92 @@ function App() {
   useEffect(() => {
     console.log('🔌 Setting up socket listeners...');
 
+    const inRoom = () => !['roomSelection', 'ludo'].includes(viewRef.current);
+    const ballOnScreen = () => ['play', 'watch'].includes(viewRef.current);
+
+    // Say a number at the moment its ball appears — and only if it does: a
+    // player who went back to the room list doesn't see the balls.
+    const announceNumber = (number) => {
+      if (!ballOnScreen()) return;
+      numberShownAtRef.current = performance.now();
+      if (soundEnabledRef.current) speakNumber(number);
+    };
+
+    // The results of a round, held back until its last number has been heard
+    let pendingResults = null;
+    const showPendingResults = () => {
+      if (!pendingResults) return;
+      const { timer, show } = pendingResults;
+      pendingResults = null;
+      clearTimeout(timer);
+      show();
+    };
+
     const handleGameState = (state) => {
-      const prevStatus = gameStateRef.current?.status;
-      gameStateRef.current = state;
-      setGameState(state);
+      const prev = gameStateRef.current;
+      if (prev?.id !== state?.id) showPendingResults();
+
+      const sameRound = Boolean(prev && state && prev.id === state.id);
+      const known = sameRound ? (prev.drawnNumbers || []) : [];
+      const drawn = state?.drawnNumbers || [];
+      // A snapshot read just before the newest call can arrive just after it —
+      // never step back to the previous number
+      const next = drawn.length < known.length ? { ...state, drawnNumbers: known } : state;
+      gameStateRef.current = next;
+      setGameState(next);
 
       // Announce the game starting the moment it flips from waiting/countdown to active
-      if (soundEnabled && state?.status === 'active' && prevStatus && prevStatus !== 'active') {
-        playGameStart().catch(err => {
-          console.warn('Game-start sound failed:', err.message);
-        });
+      if (state?.status === 'active' && prev?.status && prev.status !== 'active') {
+        if (soundEnabledRef.current && inRoom()) playGameStart();
+      } else if (sameRound && state.status === 'active' && drawn.length > known.length) {
+        // The snapshot brought a new number before its own message did
+        announceNumber(drawn[drawn.length - 1]);
       }
     };
 
     const handleNumberCalled = ({ number, drawnNumbers }) => {
-      // Play sound IMMEDIATELY before state update to minimize delay
-      if (soundEnabled && number) {
-        speakNumber(number).catch(err => {
-          console.warn('TTS failed:', err.message);
-        });
-      }
+      const prev = gameStateRef.current;
+      // Not showing a round yet, or a snapshot already brought this number
+      if (!prev || !number || drawnNumbers.length <= (prev.drawnNumbers || []).length) return;
 
-      // Then update state
-      setGameState(prev => {
-        if (!prev) return prev;
-        const next = { ...prev, drawnNumbers };
-        gameStateRef.current = next;
-        return next;
-      });
+      // Voice first, then the ball: both happen within the same frame
+      announceNumber(number);
+      const next = { ...prev, drawnNumbers };
+      gameStateRef.current = next;
+      setGameState(next);
     };
 
     const handleGameEnded = ({ winners }) => {
-      if (soundEnabled) {
-        playGameEnd().catch(err => {
-          console.warn('Game-end sound failed:', err.message);
-        });
-      }
-      if (winners && winners.length > 0) {
-        // Show ALL winners — the pot is split equally among them
-        setWinnerInfo({ winners });
-        // If the current user is among the winners, sync their balance from the server
-        for (const w of winners) {
-          if (w.userId && w.userId === userRef.current?.telegramId && w.newBalance != null) {
-            setUser(prev => prev ? { ...prev, balance: w.newBalance } : prev);
-          }
+      const list = winners || [];
+      // If the current user is among the winners, sync their balance from the server
+      for (const w of list) {
+        if (w.userId && w.userId === userRef.current?.telegramId && w.newBalance != null) {
+          setUser(prev => prev ? { ...prev, balance: w.newBalance } : prev);
         }
-      } else {
-        setWinnerInfo({ winners: [] });
       }
-      // Straight back to picking cards for the next round in the same room
-      setView(prev => (prev === 'roomSelection' ? prev : 'selectCards'));
-      setMyCards([]);
+
+      const show = () => {
+        if (soundEnabledRef.current && inRoom()) playGameEnd();
+        // Show ALL winners — the pot is split equally among them
+        setWinnerInfo({ winners: list });
+        // Straight back to picking cards for the next round in the same room
+        setView(prev => (prev === 'play' || prev === 'watch' ? 'selectCards' : prev));
+        setMyCards([]);
+      };
+
+      // The round can end a moment after its last number is called. Let the
+      // player see and hear that number before the results replace it.
+      const ballTimeLeft = numberShownAtRef.current + LAST_NUMBER_SHOWN_MS - performance.now();
+      const wait = ballOnScreen()
+        ? Math.min(Math.max(ballTimeLeft, voiceTimeLeftMs(), 0), MAX_RESULTS_DELAY_MS)
+        : 0;
+      showPendingResults();
+      pendingResults = { show, timer: setTimeout(showPendingResults, wait) };
     };
 
     const handleConnect = () => {
       console.log('🔌 Socket connected');
+      showPendingResults();
       setIsDisconnected(false);
       // Re-join room if we were in one
       if (currentRoomRef.current) {
@@ -354,6 +403,7 @@ function App() {
 
     return () => {
       console.log('🔌 Cleaning up socket listeners...');
+      clearTimeout(pendingResults?.timer);
       socket.off('connect', handleConnect);
       socket.off('disconnect', handleDisconnect);
       socket.off('gameState', handleGameState);
@@ -362,7 +412,7 @@ function App() {
       socket.off('balanceUpdate', handleBalanceUpdate);
       socket.off('roomsStatus', handleRoomsStatus);
     };
-  }, [soundEnabled]); // Re-run when soundEnabled changes to update the handler closure
+  }, []); // Everything that changes is read through refs
 
   // ============================================
   // EFFECT 2.5: Keep userRef in sync for socket callbacks
@@ -374,6 +424,10 @@ function App() {
   useEffect(() => {
     myCardsRef.current = myCards;
   }, [myCards]);
+
+  useEffect(() => {
+    viewRef.current = view;
+  }, [view]);
 
   // ============================================
   // EFFECT 3: Room joining (only when roomStake changes)
@@ -598,8 +652,10 @@ function App() {
   const handleBackToRooms = useCallback(() => {
     setRoomStake(null);
     setView('roomSelection');
+    gameStateRef.current = null;
     setGameState(null);
     setMyCards([]);
+    stopVoice();
   }, []);
 
   // ============================================

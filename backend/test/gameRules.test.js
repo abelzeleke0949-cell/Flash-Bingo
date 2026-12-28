@@ -970,21 +970,21 @@ test('5 and 10 birr: per 10 robots 1 takes 4 cards, 2 take 3, 4 take 2, 3 take 1
     }
 });
 
-test('30 birr: per 10 robots 2 take 3 cards, 5 take 2, 3 take 1', () => {
+test('30 birr: 10 robots hold 13 cards — 3 take 2, 7 take 1', () => {
     const count = (plan, n) => plan.filter(c => c === n).length;
     for (const tens of [1, 2, 3, 5, 10]) {
         const robots = tens * 10;
         const plan = multiCardPlan(30, robots);
-        assert.equal(count(plan, 3), 2 * tens, `${robots} robots: 3 cards`);
-        assert.equal(count(plan, 2), 5 * tens, `${robots} robots: 2 cards`);
-        assert.equal(robots - plan.length, 3 * tens, `${robots} robots: 1 card`);
+        assert.equal(count(plan, 2), 3 * tens, `${robots} robots: 2 cards`);
+        assert.equal(robots - plan.length, 7 * tens, `${robots} robots: 1 card`);
+        assert.equal(plan.reduce((a, b) => a + b, 0) + (robots - plan.length), 13 * tens, `${robots} robots: total cards`);
     }
-    // Other room sizes stay close to the same average (1.9 cards)
+    // Other room sizes stay close to the same average (1.3 cards)
     for (let robots = 1; robots <= 150; robots++) {
         const plan = multiCardPlan(30, robots);
         const cards = plan.reduce((a, b) => a + b, 0) + (robots - plan.length);
-        assert.ok(Math.abs(cards - robots * 1.9) <= 1, `${robots} robots: ${cards} cards`);
-        assert.ok(plan.every(c => c === 2 || c === 3), `${robots} robots: nobody above 3 cards`);
+        assert.ok(Math.abs(cards - robots * 1.3) <= 1, `${robots} robots: ${cards} cards`);
+        assert.ok(plan.every(c => c === 2), `${robots} robots: nobody above 2 cards`);
     }
 });
 

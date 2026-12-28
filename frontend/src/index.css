@@ -1654,15 +1654,15 @@ body {
 /* Drop in, land with a squash, one small rebound, settle. The bounce lives in
    the keyframe stops, so the easing MUST stay monotone — an overshoot bezier
    is applied between EVERY pair of stops and would turn this into a wobble.
-   Transforms and opacity only: no reflow, so nothing below the ball can move
-   while it plays. Treat that as load-bearing. */
+   Transforms only: no reflow, so nothing below the ball can move while it
+   plays. Treat that as load-bearing. No fade-in either: the voice starts with
+   the ball, so the number must be readable from the very first frame. */
 @keyframes called-ball-in {
-  0%   { opacity: 0; transform: translateY(-46%) scale(0.76); }
-  30%  { opacity: 1; }
+  0%   { transform: translateY(-46%) scale(0.76); }
   48%  { transform: translateY(0) scale(1.07, 0.93); }
   66%  { transform: translateY(-10%) scale(0.98, 1.03); }
   84%  { transform: translateY(0) scale(1.03, 0.98); }
-  100% { opacity: 1; transform: translateY(0) scale(1); }
+  100% { transform: translateY(0) scale(1); }
 }
 
 /* Light theme: box-shadow (incl. the inset one) is already stripped globally,

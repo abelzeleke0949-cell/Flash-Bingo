@@ -77,12 +77,12 @@ const FORCE_FILL_CONCURRENCY = 20;
 
 // How many cards each robot takes in a round, per 10 robots:
 //   5 and 10 birr: 1 takes 4 cards, 2 take 3, 4 take 2, 3 take 1 (21 cards)
-//   30 birr:       2 take 3 cards, 5 take 2, 3 take 1 (19 cards)
+//   30 birr:       3 take 2 cards, 7 take 1 (13 cards)
 // The same 10 repeat for bigger rooms. The order in each list keeps a room
 // that isn't a multiple of 10 close to the same average.
 const CARDS_PER_10_ROBOTS = [2, 2, 3, 1, 2, 3, 1, 4, 1, 2];
 const CARDS_PER_10_ROBOTS_BY_STAKE = {
-    30: [2, 2, 2, 1, 3, 2, 1, 3, 1, 2]
+    30: [1, 2, 1, 1, 2, 1, 1, 2, 1, 1]
 };
 
 // Card counts for the round's multi-card robots, one entry per robot, biggest
