@@ -240,13 +240,14 @@ const FREE_PASSING_LINE_INDICES = [
  */
 function buildRiggedSequence(cardNumbers, linesNeeded = 1) {
     // Call count range per room:
-    //   1-line (5/10 birr):  5–15  → 5  + rand(0..10)
+    //   1-line (5/10 birr): 17–19  → 17 + rand(0..2)
     //   2-line (30 birr):   16–19  → 16 + rand(0..3)
-    //   (20 calls needs 12 safe fillers which many 30-birr cards can't provide
-    //    after the premature-win screen; 19 is the reliable ceiling)
+    //   (ceiling capped at 19: bot cards have 16 eligible fillers for 1-line
+    //    and 12 for 2-line; the premature-win screen can reduce that further,
+    //    so 19 is the highest call count all cards can reliably reach)
     const totalCalls = linesNeeded === 2
         ? 16 + Math.floor(Math.random() * 4)
-        :  5 + Math.floor(Math.random() * 11);
+        : 17 + Math.floor(Math.random() * 3);
 
     // All lines on the card — used to pick winning lines and screen fillers
     const ALL_LINES = [
@@ -271,44 +272,114 @@ function buildRiggedSequence(cardNumbers, linesNeeded = 1) {
             .map(i => cardNumbers[i])
             .filter(n => n !== 'FREE');
     } else {
-        const shuffled = FREE_PASSING_LINE_INDICES.slice().sort(() => Math.random() - 0.5);
-        const line1 = shuffled[0].map(i => cardNumbers[i]).filter(n => n !== 'FREE');
-        const line2 = shuffled[1].map(i => cardNumbers[i]).filter(n => n !== 'FREE');
+        // Fisher-Yates shuffle to pick 2 of the 3 FREE-passing lines uniformly
+        const idxPool = [0, 1, 2];
+        const i0 = Math.floor(Math.random() * 3);
+        [idxPool[0], idxPool[i0]] = [idxPool[i0], idxPool[0]];
+        const i1 = 1 + Math.floor(Math.random() * 2);
+        [idxPool[1], idxPool[i1]] = [idxPool[i1], idxPool[1]];
+        const line1 = FREE_PASSING_LINE_INDICES[idxPool[0]].map(i => cardNumbers[i]).filter(n => n !== 'FREE');
+        const line2 = FREE_PASSING_LINE_INDICES[idxPool[1]].map(i => cardNumbers[i]).filter(n => n !== 'FREE');
         mustCall = [...new Set([...line1, ...line2])];
     }
 
-    // The completing (win) number goes last at sequence[N-1].
-    // The other must-calls go into the first N-1 slots alongside fillers.
-    const winNumber = mustCall[mustCall.length - 1];
-    const earlyMustCall = mustCall.slice(0, mustCall.length - 1);
+    // Pick the win number: must be a must-call number whose removal leaves the
+    // remaining 7 must-calls completing FEWER than linesNeeded lines (i.e. it
+    // is genuinely required to close the final line). Try candidates in random
+    // order; fall back to the last one if all are equally necessary.
+    const mustCallShuffled = mustCall.slice().sort(() => Math.random() - 0.5);
+    let winNumber = mustCallShuffled[mustCallShuffled.length - 1]; // fallback
+    for (const candidate of mustCallShuffled) {
+        const without = new Set(['FREE', ...mustCall.filter(n => n !== candidate)]);
+        if (completedLineCount(without) < linesNeeded) {
+            winNumber = candidate;
+            break;
+        }
+    }
+    // earlyMustCall = all must-calls except the win number
+    const earlyMustCall = mustCall.filter(n => n !== winNumber);
 
     const mustCallSet = new Set(mustCall);
-    const eligible = cardNumbers.filter(n => n !== 'FREE' && !mustCallSet.has(n));
+    const cardNumberSet = new Set(cardNumbers); // all numbers on the bot's card
 
-    // Pick fillers one by one, skipping any that would prematurely complete
-    // linesNeeded lines before the win number is called.
-    // Collect ALL safe fillers first, then cap totalCalls to what's available.
-    const pool = eligible.slice();
-    const safeFillers = [];
-    while (pool.length > 0) {
-        const idx = Math.floor(Math.random() * pool.length);
-        const candidate = pool.splice(idx, 1)[0];
-        const testSet = new Set(['FREE', ...earlyMustCall, ...safeFillers, candidate]);
-        if (completedLineCount(testSet) >= linesNeeded) continue;
-        safeFillers.push(candidate);
+    // ── 1-LINE PATH (5 / 10 birr) ────────────────────────────────────────────
+    // All fillers come from the bot's card. Collect every safe filler (those
+    // that don't prematurely complete the line), then cap totalCalls to however
+    // many are available.
+    if (linesNeeded === 1) {
+        const eligible = cardNumbers.filter(n => n !== 'FREE' && !mustCallSet.has(n));
+        const pool = eligible.slice();
+        const safeFillers = [];
+        while (pool.length > 0) {
+            const idx = Math.floor(Math.random() * pool.length);
+            const candidate = pool.splice(idx, 1)[0];
+            const testSet = new Set(['FREE', ...earlyMustCall, ...safeFillers, candidate]);
+            if (completedLineCount(testSet) >= linesNeeded) continue;
+            safeFillers.push(candidate);
+        }
+        const maxCalls = safeFillers.length + earlyMustCall.length + 1;
+        const effectiveCalls = Math.min(totalCalls, maxCalls);
+        const fillerCount = (effectiveCalls - 1) - earlyMustCall.length;
+        const fillers = safeFillers.slice(0, fillerCount);
+
+        const firstN = [...earlyMustCall, ...fillers];
+        for (let i = firstN.length - 1; i > 0; i--) {
+            const j = Math.floor(Math.random() * (i + 1));
+            [firstN[i], firstN[j]] = [firstN[j], firstN[i]];
+        }
+        return { sequence: [...firstN, winNumber], winNumber };
     }
 
-    // Cap totalCalls so it never asks for more fillers than are safely available.
-    // fillerCount = (totalCalls - 1) - earlyMustCall.length  →  solve for totalCalls:
-    // totalCalls ≤ safeFillers.length + earlyMustCall.length + 1
-    const maxCalls = safeFillers.length + earlyMustCall.length + 1;
-    const effectiveCalls = Math.min(totalCalls, maxCalls);
-    const fillerCount = (effectiveCalls - 1) - earlyMustCall.length;
-    const fillers = safeFillers.slice(0, fillerCount);
+    // ── 2-LINE PATH (30 birr) ─────────────────────────────────────────────────
+    // Slot breakdown (totalCalls = 16–19):
+    //   • 8 early must-calls  (always, from the 2 winning lines)
+    //   • 3–4 card fillers    (from bot's card, screened — so the winner's card
+    //                          shows ~11–12 marked cells, not suspiciously sparse)
+    //   • remaining = neutrals (numbers NOT on the bot's card at all — spread
+    //                          across the board so other players' cards also fill
+    //                          up, making the win look natural)
+    //   • 1 win number        (last slot, closes the 2nd line)
 
-    // Shuffle the first N-1 slots (early must-calls + fillers) so the
-    // winning pattern doesn't emerge in an obvious order
-    const firstN = [...earlyMustCall, ...fillers];
+    // Step 1: pick 3–4 safe card fillers
+    const cardFillerTarget = 3 + Math.floor(Math.random() * 2); // 3 or 4
+    const eligibleCard = cardNumbers.filter(n => n !== 'FREE' && !mustCallSet.has(n));
+    const cardPool = eligibleCard.slice();
+    const cardFillers = [];
+    while (cardPool.length > 0 && cardFillers.length < cardFillerTarget) {
+        const idx = Math.floor(Math.random() * cardPool.length);
+        const candidate = cardPool.splice(idx, 1)[0];
+        const testSet = new Set(['FREE', ...earlyMustCall, ...cardFillers, candidate]);
+        if (completedLineCount(testSet) >= linesNeeded) continue;
+        cardFillers.push(candidate);
+    }
+
+    // Step 2: how many neutral slots are needed
+    // slots before win = totalCalls - 1 = earlyMustCall(7) + cardFillers + neutrals
+    const neutralCount = (totalCalls - 1) - earlyMustCall.length - cardFillers.length;
+
+    // Step 3: pick neutral numbers — valid bingo numbers NOT on the bot's card
+    // Build the full 1–75 pool as "Letter+number" strings, excluding anything
+    // already on the bot's card or already chosen
+    const usedSet = new Set([...mustCall, ...cardFillers, 'FREE']);
+    const neutralPool = [];
+    for (const [letter, nums] of Object.entries(BINGO_NUMBERS)) {
+        for (const n of nums) {
+            const str = `${letter}${n}`;
+            if (!cardNumberSet.has(str) && !usedSet.has(str)) {
+                neutralPool.push(str);
+            }
+        }
+    }
+    // Shuffle the neutral pool and take what we need
+    for (let i = neutralPool.length - 1; i > 0; i--) {
+        const j = Math.floor(Math.random() * (i + 1));
+        [neutralPool[i], neutralPool[j]] = [neutralPool[j], neutralPool[i]];
+    }
+    const neutrals = neutralPool.slice(0, neutralCount);
+
+    // Step 4: shuffle all non-winning slots together so neutrals and card
+    // numbers are fully interleaved — no visible pattern
+    const firstN = [...earlyMustCall, ...cardFillers, ...neutrals];
     for (let i = firstN.length - 1; i > 0; i--) {
         const j = Math.floor(Math.random() * (i + 1));
         [firstN[i], firstN[j]] = [firstN[j], firstN[i]];
