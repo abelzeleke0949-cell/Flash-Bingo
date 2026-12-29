@@ -132,33 +132,31 @@ const card = (ownerId) => ({ ownerId, ownerName: ownerId });
 const agent = () => users.find(u => u.telegramId === 'agent1');
 
 // ---------- commission math ----------
-test('commission is 5% of cards × stake, rounded to 2 decimals', () => {
+test('commission is a fixed amount per card: 1 birr in the 10 and 30 birr rooms', () => {
     const players = new Map(users.map(u => [u.telegramId, u]));
     const agents = new Set(['agent1']);
 
     const [three] = agentService.computeRoundCommissions([card('p1'), card('p1'), card('p1')], 10, players, agents);
     assert.equal(three.ticketCost, 30);
-    assert.equal(three.commissionAmount, 1.5);
+    assert.equal(three.commissionAmount, 3);
 
     const [one] = agentService.computeRoundCommissions([card('p1')], 30, players, agents);
-    assert.equal(one.commissionAmount, 1.5);
+    assert.equal(one.ticketCost, 30);
+    assert.equal(one.commissionAmount, 1);
 
-    // 1 card × 7 birr × 5% = 0.35
+    // Any other card price pays 5%: 1 card × 7 birr × 5% = 0.35
     const [odd] = agentService.computeRoundCommissions([card('p2')], 7, players, agents);
     assert.equal(odd.commissionAmount, 0.35);
 });
 
-test('the 5 birr room pays agents 3%, every other room 5%', () => {
+test('the 5 birr room pays agents 0.50 birr per card', () => {
     const players = new Map(users.map(u => [u.telegramId, u]));
     const agents = new Set(['agent1']);
     const [five] = agentService.computeRoundCommissions([card('p1'), card('p1')], 5, players, agents);
     assert.equal(five.ticketCost, 10);
-    assert.equal(five.commissionAmount, 0.3);   // 2 cards × 5 birr × 3%
+    assert.equal(five.commissionAmount, 1);   // 2 cards × 0.50
     const [one] = agentService.computeRoundCommissions([card('p1')], 5, players, agents);
-    assert.equal(one.commissionAmount, 0.15);
-    for (const stake of [10, 30, 50, 100]) {
-        assert.equal(agentService.agentCommissionRateFor(stake), 0.05);
-    }
+    assert.equal(one.commissionAmount, 0.5);
 });
 
 test('no commission for robots, non-agent inviters, uninvited players or self-referral', () => {
@@ -181,7 +179,7 @@ test('round payout credits each agent once per invited player', async () => {
     const summary = await agentService.payRoundCommissions('g1');
 
     assert.equal(summary.paid, 2);              // p1 and p2 only
-    assert.equal(agent().agentBalance, 1.5);    // (2 + 1) cards × 10 × 5%
+    assert.equal(agent().agentBalance, 3);      // (2 + 1) cards × 1 birr
     assert.equal(earnings.length, 2);
     assert.equal(users.find(u => u.telegramId === 'plainUser').agentBalance, 0);
 });
@@ -194,7 +192,7 @@ test('retrying a payout for the same round never pays twice', async () => {
 
     assert.equal(retry.paid, 0);
     assert.equal(retry.skipped, 1);
-    assert.equal(agent().agentBalance, 0.5);
+    assert.equal(agent().agentBalance, 1);
     assert.equal(earnings.length, 1);
 });
 

@@ -6,9 +6,7 @@ const { Telegraf, Markup } = require('telegraf');
 const User = require('../models/User');
 const agentService = require('../services/agentService');
 
-const { COMMISSION_RATE, AGENT_MIN_WITHDRAWAL, TELEBIRR_PHONE_RE } = agentService;
-const COMMISSION_PERCENT = Math.round(COMMISSION_RATE * 100);
-const COMMISSION_PERCENT_5_BIRR = Math.round(agentService.agentCommissionRateFor(5) * 100);
+const { COMMISSION_TEXT, AGENT_MIN_WITHDRAWAL, TELEBIRR_PHONE_RE } = agentService;
 
 const token = process.env.AGENT_BOT_TOKEN;
 const agentBot = token ? new Telegraf(token) : null;
@@ -99,7 +97,7 @@ if (agentBot) {
     const programText =
         `💼 Light Bingo ኤጀንት ፕሮግራም (Agent Program)\n\n` +
         `👥 በግል መጋበዣ ሊንክዎ አዳዲስ ተጫዋቾችን ይጋብዙ። (Invite new players with your personal link.)\n\n` +
-        `💰 የጋበዙት ተጫዋች በሚጫወተው እያንዳንዱ ዙር፣ ከገዛው ካርድ ዋጋ ${COMMISSION_PERCENT}% ኮሚሽን ያገኛሉ (በ5 ብር ክፍል ${COMMISSION_PERCENT_5_BIRR}%)። (You earn ${COMMISSION_PERCENT}% of what your invited players spend on cards, every round they play — ${COMMISSION_PERCENT_5_BIRR}% in the 5 birr room.)\n\n` +
+        `💰 ${COMMISSION_TEXT.am} (${COMMISSION_TEXT.en})\n\n` +
         `👛 ኮሚሽኑ ከጨዋታ ሂሳብዎ በተለየ የኤጀንት ሂሳብ ውስጥ ይቀመጣል። (Commission goes into a separate agent wallet.)\n\n` +
         `💸 ከ${AGENT_MIN_WITHDRAWAL} ብር ጀምሮ ወደ ቴሌብር ማውጣት ይችላሉ፤ በአስተዳዳሪ ከፀደቀ በኋላ ይላካል። (Withdraw from ${AGENT_MIN_WITHDRAWAL} birr to Telebirr, sent after admin approval.)\n\n` +
         `ኤጀንት መሆን ይፈልጋሉ? (Do you want to become an agent?)`;

@@ -2,10 +2,9 @@
 //
 // Agents are players who invite others with their personal link (main bot
 // /start?<agentTelegramId>). For every round an invited player actually plays,
-// the agent earns COMMISSION_RATE of that player's card spend (the 5 birr
-// room pays less — see COMMISSION_RATE_BY_STAKE), paid out of the house's cut
-// into a separate agentBalance wallet that the agent withdraws from with
-// admin approval.
+// the agent earns a fixed amount for each card that player bought (see
+// COMMISSION_PER_CARD), paid out of the house's cut into a separate
+// agentBalance wallet that the agent withdraws from with admin approval.
 //
 // Every balance change here is a single atomic findOneAndUpdate/updateOne
 // with a conditional filter — never read-modify-save.
@@ -22,12 +21,22 @@ const Game = require('../models/Game');
 const Withdrawal = require('../models/Withdrawal');
 const AgentEarnings = require('../models/AgentEarnings');
 
-const COMMISSION_RATE = 0.05;
-// Rooms that pay agents a different rate than COMMISSION_RATE, by card price
-const COMMISSION_RATE_BY_STAKE = { 5: 0.03 };
+// Birr an agent earns per card an invited player buys, by card price.
+// Change COMMISSION_TEXT with it, and the places that say it in their own
+// words: services/chatAssistant.js, frontend/src/utils/helpFaq.js and the
+// Agents tab in admin-dashboard/src/App.jsx.
+const COMMISSION_PER_CARD = { 5: 0.5, 10: 1, 30: 1 };
+// Any other card price (rooms that aren't open now) pays this share of it
+const OTHER_ROOMS_RATE = 0.05;
 
-function agentCommissionRateFor(stakePerCard) {
-    return COMMISSION_RATE_BY_STAKE[stakePerCard] ?? COMMISSION_RATE;
+// How the bots explain it to players
+const COMMISSION_TEXT = {
+    am: 'የጋበዙት ተጫዋች በየዙሩ በሚገዛው እያንዳንዱ ካርድ፦ በ10 እና በ30 ብር ክፍል 1 ብር፣ በ5 ብር ክፍል 50 ሳንቲም ኮሚሽን ያገኛሉ።',
+    en: 'For every card your invited players buy, every round, you earn 1 birr in the 10 and 30 birr rooms and 0.50 birr in the 5 birr room.'
+};
+
+function agentCommissionPerCard(stakePerCard) {
+    return COMMISSION_PER_CARD[stakePerCard] ?? stakePerCard * OTHER_ROOMS_RATE;
 }
 const AGENT_MIN_WITHDRAWAL = 10;
 const AGENT_WITHDRAWAL_METHOD = 'Telebirr';
@@ -71,7 +80,7 @@ function computeRoundCommissions(cards, stakePerCard, players, agentIds) {
         if (!agentId || agentId === playerId || !agentIds.has(agentId)) continue;
 
         const ticketCost = round2(count * stakePerCard);
-        const commissionAmount = round2(ticketCost * agentCommissionRateFor(stakePerCard));
+        const commissionAmount = round2(count * agentCommissionPerCard(stakePerCard));
         if (commissionAmount <= 0) continue;
 
         payouts.push({ agentId, playerId, playerName: name || player.username, ticketCost, commissionAmount });
@@ -371,9 +380,8 @@ async function totalCommission(since) {
 }
 
 module.exports = {
-    COMMISSION_RATE,
-    COMMISSION_RATE_BY_STAKE,
-    agentCommissionRateFor,
+    COMMISSION_TEXT,
+    agentCommissionPerCard,
     AGENT_MIN_WITHDRAWAL,
     AGENT_WITHDRAWAL_METHOD,
     TELEBIRR_PHONE_RE,

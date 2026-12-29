@@ -2191,7 +2191,7 @@ export default function App() {
         {activeTab === 'agents' && (
           <div>
             <p style={{ color: 'var(--text-secondary)', marginBottom: '16px' }}>
-              Agents earn 5% of their invited players' card spend each round (3% in the 5 birr room), paid from the house cut.
+              Agents earn a fixed amount for every card their invited players buy, each round: 1 birr in the 10 and 30 birr rooms, 0.50 birr in the 5 birr room. It is paid from the house cut.
               Agent withdrawals appear in the Withdrawals Queue with a 💼 Agent label.
             </p>
             <div className="glass-panel table-container">
