@@ -22,6 +22,7 @@ const ludoManager = require('../ludo/ludoManager');
 const DepositLink = require('../models/DepositLink');
 const Promotion = require('../models/Promotion');
 const agentService = require('../services/agentService');
+const leftPlayers = require('../services/leftPlayers');
 const { notifyAgent } = require('../bot/agentBot');
 
 // The open rooms (game/rooms.js) — there's no DB-driven room config in this
@@ -200,7 +201,8 @@ router.post('/user/balance', async (req, res) => {
 
 // Permanently delete a player's account. Blocked if they have a pending
 // withdrawal — deleting the User document would strand that frozen money
-// with no account left for approve/reject to resolve it against. Historical
+// with no account left for approve/reject to resolve it against — or are in
+// a round that hasn't finished. Historical
 // Transaction/Withdrawal records are left in place (financial audit trail),
 // only the User document itself is removed.
 router.delete('/user/:telegramId', async (req, res) => {
@@ -212,13 +214,45 @@ router.delete('/user/:telegramId', async (req, res) => {
             return res.status(404).json({ error: 'User not found' });
         }
 
-        const pendingWithdrawal = await Withdrawal.findOne({ telegramId: String(telegramId), status: 'pending' });
-        if (pendingWithdrawal) {
+        const { deleted, skipped } = await leftPlayers.deletePlayers([telegramId]);
+        if (skipped.withdrawal) {
             return res.status(400).json({ error: 'Cannot delete: player has a pending withdrawal request. Approve, reject, or cancel it first.' });
         }
-
-        await User.deleteOne({ telegramId: String(telegramId) });
+        if (skipped.playing) {
+            return res.status(400).json({ error: 'Cannot delete: player is in a round that has not finished. Try again after it ends.' });
+        }
+        if (!deleted) return res.status(404).json({ error: 'User not found' });
         res.json({ success: true });
+    } catch (err) {
+        res.status(500).json({ error: err.message });
+    }
+});
+
+// Players who left the bot (blocked it or deleted their Telegram account)
+router.get('/left-players', async (req, res) => {
+    try {
+        const { deposit, search } = req.query;
+        res.json(await leftPlayers.listLeftPlayers({
+            deposit,
+            search,
+            page: Math.max(1, parseInt(req.query.page) || 1)
+        }));
+    } catch (err) {
+        res.status(500).json({ error: err.message });
+    }
+});
+
+// Delete players who left: { telegramIds: [...] } for the ones ticked in the
+// dashboard, or { all: true, deposit, search } for the whole list, which
+// leaves accounts that still hold money alone
+router.post('/left-players/delete', async (req, res) => {
+    try {
+        const { telegramIds, all, deposit, search } = req.body || {};
+        if (all === true) return res.json(await leftPlayers.deleteAllLeft({ deposit, search }));
+        if (!Array.isArray(telegramIds) || telegramIds.length === 0) {
+            return res.status(400).json({ error: 'No players selected' });
+        }
+        res.json(await leftPlayers.deletePlayers(telegramIds, { onlyLeft: true }));
     } catch (err) {
         res.status(500).json({ error: err.message });
     }

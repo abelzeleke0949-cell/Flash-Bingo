@@ -57,6 +57,13 @@ export default function App() {
   const [botPlayers, setBotPlayers] = useState([]);
   const [botRoomFilter, setBotRoomFilter] = useState('all');
   const [agents, setAgents] = useState([]);
+  // Left the Bot tab: the current page of players, its filters, ticked players
+  const [leftData, setLeftData] = useState(null);
+  const [leftFilter, setLeftFilter] = useState('all');
+  const [leftSearch, setLeftSearch] = useState('');
+  const [leftPage, setLeftPage] = useState(1);
+  const [leftSelected, setLeftSelected] = useState([]);
+  const [leftDeleting, setLeftDeleting] = useState(false);
   // Deposit-bonus promotion: the form's values and whether it's running now
   const [promoDraft, setPromoDraft] = useState(null);
   const [promoActive, setPromoActive] = useState(false);
@@ -339,6 +346,17 @@ export default function App() {
     return () => clearInterval(timer);
   }, [activeTab, isAuth]);
 
+  // Left the Bot: keep the list current while it's open, and reload it as soon
+  // as the filter or page changes
+  useEffect(() => {
+    if (!isAuth || activeTab !== 'leftPlayers') return;
+    const timer = setInterval(() => loadTabDataRef.current('leftPlayers'), 30000);
+    return () => clearInterval(timer);
+  }, [activeTab, isAuth]);
+  useEffect(() => {
+    if (isAuth && activeTab === 'leftPlayers') loadTabData('leftPlayers');
+  }, [leftFilter, leftPage]);
+
   // Reload the player list as soon as the deposit filter changes
   useEffect(() => {
     if (isAuth && activeTab === 'players') loadTabData('players');
@@ -424,6 +442,15 @@ export default function App() {
       } else if (tab === 'agents') {
         const data = await apiFetch('/agents');
         setAgents(data.agents || []);
+      } else if (tab === 'leftPlayers') {
+        // The filter is kept with the list it produced: "Delete all" must act on
+        // the list on screen, not on text typed since
+        const filter = { deposit: leftFilter, search: leftSearch.trim() };
+        const data = await apiFetch(`/left-players?${new URLSearchParams({ ...filter, page: leftPage })}`);
+        setLeftData({ ...data, filter });
+        // Untick anyone no longer on the page (deleted, or came back)
+        const shown = new Set(data.players.map(p => p.telegramId));
+        setLeftSelected(prev => prev.filter(id => shown.has(id)));
       } else if (tab === 'ludo') {
         applyLudoData(await apiFetch('/ludo'));
       } else if (tab === 'rewards') {
@@ -493,6 +520,49 @@ export default function App() {
     } catch (err) {
       alert(`❌ Error: ${err.message}`);
     }
+  };
+
+  const deleteLeftPlayers = async (body) => {
+    setLeftDeleting(true);
+    try {
+      const { deleted, skipped } = await apiFetch('/left-players/delete', { method: 'POST', body: JSON.stringify(body) });
+      const kept = [
+        skipped.money && `${skipped.money} still have money in their account`,
+        skipped.withdrawal && `${skipped.withdrawal} have a pending withdrawal`,
+        skipped.playing && `${skipped.playing} are in a round right now`,
+        skipped.returned && `${skipped.returned} came back or were already deleted`
+      ].filter(Boolean);
+      setLeftSelected([]);
+      if (leftPage === 1) await loadTabData('leftPlayers');
+      else setLeftPage(1);
+      alert(`✅ Deleted ${deleted} player(s).${kept.length ? `\n\nNot deleted:\n• ${kept.join('\n• ')}` : ''}`);
+    } catch (err) {
+      alert(`❌ Error: ${err.message}`);
+    } finally {
+      setLeftDeleting(false);
+    }
+  };
+
+  const handleDeleteLeftSelected = (players) => {
+    const money = players.reduce((sum, p) => sum + (p.balance || 0) + (p.agentBalance || 0), 0);
+    const who = players.length === 1 ? (players[0].username || players[0].telegramId) : `${players.length} players`;
+    if (!window.confirm(
+      `Delete ${who}?\n\n` +
+      `Money in ${players.length === 1 ? 'this account' : 'these accounts'}: ${Math.round(money * 100) / 100} ETB (it is deleted too)\n\n` +
+      `This cannot be undone.`
+    )) return;
+    deleteLeftPlayers({ telegramIds: players.map(p => p.telegramId) });
+  };
+
+  const handleDeleteLeftAll = () => {
+    const typed = window.prompt(
+      `Delete ALL ${leftData.total} players in this list${leftData.filter.search ? ` (search: "${leftData.filter.search}")` : ''}?\n\n` +
+      `Accounts holding more than 5 ETB, or any agent balance, are kept. This cannot be undone.\n\n` +
+      `Type DELETE to confirm:`
+    );
+    if (typed === null) return;
+    if (typed.trim() !== 'DELETE') { alert('Nothing was deleted: you did not type DELETE.'); return; }
+    deleteLeftPlayers({ all: true, ...leftData.filter });
   };
 
   const handleWithdrawalAction = async (id, action) => {
@@ -1071,6 +1141,9 @@ export default function App() {
           <div className={`nav-item ${activeTab === 'newPlayers' ? 'active' : ''}`} onClick={() => handleNavClick('newPlayers')}>
             <span className="nav-icon">🆕</span> New Players Today
           </div>
+          <div className={`nav-item ${activeTab === 'leftPlayers' ? 'active' : ''}`} onClick={() => handleNavClick('leftPlayers')}>
+            <span className="nav-icon">🚪</span> Left the Bot
+          </div>
           <div className={`nav-item ${activeTab === 'bots' ? 'active' : ''}`} onClick={() => handleNavClick('bots')}>
             <span className="nav-icon">🤖</span> RPS
           </div>
@@ -1115,6 +1188,7 @@ export default function App() {
               {activeTab === 'rooms' && 'Live Bingo Games & Winners Log'}
               {activeTab === 'profit' && 'House Profit Report — Per Game Earnings'}
               {activeTab === 'newPlayers' && 'New Players Registered Today'}
+              {activeTab === 'leftPlayers' && 'Players Who Left the Bot'}
               {activeTab === 'bots' && 'Robot Players — Per-Room Settings'}
               {activeTab === 'botProfit' && 'Bot-Only Room Profit — Rounds With No Real Players'}
               {activeTab === 'agents' && 'Agents & Affiliates — Revenue Share'}
@@ -2184,6 +2258,127 @@ export default function App() {
                 </tbody>
               </table>
             </div>
+          </div>
+        )}
+
+        {/* LEFT THE BOT: players who blocked it or deleted their Telegram account */}
+        {activeTab === 'leftPlayers' && leftData && (
+          <div>
+            <div className="kpi-grid">
+              {[['Left today', leftData.summary.today], ['Left in the last 7 days', leftData.summary.week], ['All players who left', leftData.summary.all]].map(([label, value]) => (
+                <div className="glass-panel kpi-card" key={label}>
+                  <div className="kpi-label">{label}</div>
+                  <div className="kpi-value">{value}</div>
+                </div>
+              ))}
+            </div>
+            <p style={{ color: 'var(--text-secondary)', margin: '16px 0' }}>
+              Players appear here the moment they block the bot, and disappear if they come back. A deleted Telegram account is only noticed at your next broadcast.
+            </p>
+
+            <form style={{ display: 'flex', gap: '12px', marginBottom: '16px' }} onSubmit={(e) => { e.preventDefault(); if (leftPage === 1) loadTabData('leftPlayers'); else setLeftPage(1); }}>
+              <input
+                type="text"
+                placeholder="Search by Username or Phone..."
+                className="input-field"
+                value={leftSearch}
+                onChange={(e) => setLeftSearch(e.target.value)}
+              />
+              <button className="btn-primary" type="submit">Search</button>
+            </form>
+
+            <div className="bot-filter-row" style={{ alignItems: 'center' }}>
+              {[['all', 'All'], ['real', '💰 Had deposited'], ['none', 'Never deposited']].map(([key, label]) => (
+                <button
+                  key={key}
+                  className={`bot-filter-chip ${leftFilter === key ? 'active' : ''}`}
+                  onClick={() => { setLeftSelected([]); setLeftPage(1); setLeftFilter(key); }}
+                >
+                  {label}
+                  {leftFilter === key && <span className="bot-filter-count">{leftData.total}</span>}
+                </button>
+              ))}
+            </div>
+
+            <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap', alignItems: 'center', margin: '12px 0' }}>
+              <label style={{ display: 'flex', gap: '8px', alignItems: 'center', cursor: 'pointer' }}>
+                <input
+                  type="checkbox"
+                  checked={leftData.players.length > 0 && leftSelected.length === leftData.players.length}
+                  onChange={(e) => setLeftSelected(e.target.checked ? leftData.players.map(p => p.telegramId) : [])}
+                />
+                Select everyone on this page
+              </label>
+              <button
+                className="btn-danger"
+                disabled={leftDeleting || leftSelected.length === 0}
+                onClick={() => handleDeleteLeftSelected(leftData.players.filter(p => leftSelected.includes(p.telegramId)))}
+              >
+                🗑️ Delete selected ({leftSelected.length})
+              </button>
+              <button className="btn-danger" disabled={leftDeleting || leftData.total === 0} onClick={handleDeleteLeftAll}>
+                {leftDeleting ? 'Deleting…' : `🗑️ Delete all in this list (${leftData.total})`}
+              </button>
+            </div>
+
+            <div className="glass-panel table-container">
+              <table className="data-table">
+                <thead>
+                  <tr>
+                    <th>Select</th>
+                    <th>Username / Name</th>
+                    <th>Phone Number</th>
+                    <th>Balance</th>
+                    <th>Real Deposits</th>
+                    <th>Left On</th>
+                    <th>Delete</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {leftData.players.map((p) => (
+                    <tr key={p.telegramId}>
+                      <td>
+                        <input
+                          type="checkbox"
+                          aria-label={`Select ${p.username || p.telegramId}`}
+                          checked={leftSelected.includes(p.telegramId)}
+                          onChange={(e) => setLeftSelected(prev => (e.target.checked ? [...prev, p.telegramId] : prev.filter(id => id !== p.telegramId)))}
+                        />
+                      </td>
+                      <td>
+                        <strong>{p.username || 'Unknown'}</strong>{p.isAgent && ' 💼'}
+                        <div style={{ color: 'var(--text-muted)', fontSize: '0.8rem' }}>{p.telegramId}</div>
+                      </td>
+                      <td>{p.phoneNumber || <span style={{ color: 'var(--text-muted)' }}>Not shared</span>}</td>
+                      <td>
+                        {p.balance || 0} ETB
+                        {p.agentBalance > 0 && <div style={{ fontSize: '0.8rem' }}>+ {p.agentBalance} ETB agent</div>}
+                      </td>
+                      <td>
+                        {p.totalDeposited > 0
+                          ? <strong style={{ color: 'var(--emerald)' }}>{p.totalDeposited} ETB</strong>
+                          : <span style={{ color: 'var(--text-muted)' }}>None</span>}
+                      </td>
+                      <td>{p.botBlockedAt ? new Date(p.botBlockedAt).toLocaleString() : <span style={{ color: 'var(--text-muted)' }}>Date unknown</span>}</td>
+                      <td>
+                        <button className="btn-danger" disabled={leftDeleting} style={{ padding: '8px 10px' }} title="Delete this player" aria-label={`Delete ${p.username || p.telegramId}`} onClick={() => handleDeleteLeftSelected([p])}>🗑️</button>
+                      </td>
+                    </tr>
+                  ))}
+                  {leftData.players.length === 0 && (
+                    <tr><td colSpan="7" style={{ textAlign: 'center', padding: '32px', color: 'var(--text-muted)' }}>No players in this list.</td></tr>
+                  )}
+                </tbody>
+              </table>
+            </div>
+
+            {leftData.total > leftData.limit && (
+              <div style={{ display: 'flex', gap: '12px', alignItems: 'center', justifyContent: 'center', marginTop: '16px' }}>
+                <button className="btn-ghost" disabled={leftPage <= 1} onClick={() => { setLeftSelected([]); setLeftPage(leftPage - 1); }}>← Previous</button>
+                <span>Page {leftPage} of {Math.ceil(leftData.total / leftData.limit)}</span>
+                <button className="btn-ghost" disabled={leftPage >= Math.ceil(leftData.total / leftData.limit)} onClick={() => { setLeftSelected([]); setLeftPage(leftPage + 1); }}>Next →</button>
+              </div>
+            )}
           </div>
         )}
 

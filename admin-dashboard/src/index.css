@@ -128,7 +128,11 @@ body {
   cursor: pointer;
   transition: all 0.2s;
 }
-.btn-danger:hover {
+.btn-danger:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+.btn-danger:hover:not(:disabled) {
   background: #fb7185;
   box-shadow: 0 0 15px var(--rose-glow);
 }

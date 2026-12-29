@@ -3,8 +3,10 @@ const User = require('../models/User');
 const Transaction = require('../models/Transaction');
 const Withdrawal = require('../models/Withdrawal');
 const Transfer = require('../models/Transfer');
+const DeletedPlayer = require('../models/DeletedPlayer');
 const walletService = require('../services/walletService');
 const { COMMISSION_TEXT } = require('../services/agentService');
+const { recordBotStatus } = require('../services/leftPlayers');
 const { FIRST_DEPOSIT_BONUS_PERCENT, FIRST_DEPOSIT_BONUS_MAX } = require('../services/promotionService');
 const bot = new Telegraf(process.env.BOT_TOKEN || process.env.TELEGRAM_BOT_TOKEN);
 
@@ -61,6 +63,15 @@ bot.on('text', (ctx, next) => {
     return next();
 });
 
+// Telegram sends this the moment a player blocks ('kicked') or unblocks
+// ('member') the bot. The dashboard's "Left the Bot" list comes from it.
+bot.on('my_chat_member', async (ctx) => {
+    const { chat, new_chat_member: now, date } = ctx.myChatMember;
+    if (chat.type !== 'private') return;
+    if (now.status === 'kicked') await recordBotStatus(chat.id, true, new Date(date * 1000));
+    else if (now.status === 'member') await recordBotStatus(chat.id, false);
+});
+
 // Main menu helper
 async function sendMainMenu(ctx, user) {
     const menuCommands = [
@@ -83,8 +94,8 @@ bot.hears(/^\/start|Start 🚀/i, async (ctx) => {
     if (ctx.message.text === 'Start 🚀') ctx.message.text = '/start';
     const telegramId = ctx.from.id.toString();
     const username = ctx.from.username || ctx.from.first_name || "Unknown";
-    // Unblocking the bot sends /start — they can receive broadcasts again
-    User.updateOne({ telegramId, botBlocked: true }, { $unset: { botBlocked: 1 } }).catch(() => {});
+    // They're here, so they can receive broadcasts again
+    recordBotStatus(telegramId, false);
     let existingUser = await User.findOne({ telegramId });
 
     // Invite link payload = the inviter's telegramId. Only a brand-new user
@@ -134,13 +145,19 @@ bot.on('contact', async (ctx) => {
         { upsert: true }
     ).catch(err => { if (err.code !== 11000) throw err; });
 
+    // A player an admin deleted who registers again already had the new-player
+    // bonuses, and already counted as an invite
+    const before = await DeletedPlayer.findOne({ telegramId, phoneNumber: { $nin: [null, ''] } }).lean();
+    const welcomeBonus = before ? 0 : WELCOME_BONUS;
+    const firstDepositBonusPending = before ? !!before.firstDepositBonusPending : true;
+
     // Registration = the single atomic update that gives a phone number to a
     // user who has none, together with the welcome bonus, and makes them
     // eligible for the first-deposit bonus. Two contact messages arriving at
     // once can't both match, so the welcome bonus is paid once.
     let user = await User.findOneAndUpdate(
         { telegramId, $or: [{ phoneNumber: { $exists: false } }, { phoneNumber: null }, { phoneNumber: '' }] },
-        { $set: { phoneNumber, firstDepositBonusPending: true }, $inc: { balance: WELCOME_BONUS } },
+        { $set: { phoneNumber, firstDepositBonusPending }, $inc: { balance: welcomeBonus } },
         { returnDocument: 'after' }
     );
     const isNewRegistration = !!user;
@@ -148,7 +165,7 @@ bot.on('contact', async (ctx) => {
         user = await User.findOneAndUpdate({ telegramId }, { $set: { phoneNumber } }, { returnDocument: 'after' });
     }
 
-    if (isNewRegistration && user.referredBy) {
+    if (isNewRegistration && !before && user.referredBy) {
         const referrer = await User.findOneAndUpdate(
             { telegramId: user.referredBy },
             { $inc: { referralCount: 1 } },
@@ -164,7 +181,10 @@ bot.on('contact', async (ctx) => {
         }
     }
 
-    if (isNewRegistration) {
+    if (isNewRegistration && before) {
+        await ctx.reply(`⚡ እንኳን ደህና ተመለሱ! ምዝገባው ተጠናቋል። አጠቃላይ ሂሳብ: ${user.balance} ብር። (Welcome back! You are registered.)`);
+        await sendMainMenu(ctx, user);
+    } else if (isNewRegistration) {
         await ctx.reply(
             `⚡ Light Bingo ምዝገባው ተጠናቋል! 🎉 ${WELCOME_BONUS} ብር የእንኳን ደህና መጡ ሽልማት አግኝተዋል። አጠቃላይ ሂሳብ: ${user.balance} ብር።\n\n` +
             `🎁 ለመጀመሪያ ጊዜ ገንዘብ ሲያስገቡ ${FIRST_DEPOSIT_BONUS_PERCENT}% ቦነስ ያገኛሉ (እስከ ${FIRST_DEPOSIT_BONUS_MAX} ብር)!`

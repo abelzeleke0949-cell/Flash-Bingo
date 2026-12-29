@@ -123,9 +123,12 @@ async function sendBroadcast(telegram, recipients, makeText, extra, photo = null
     }
     await Promise.all(inFlight);
 
-    // Skipped by later broadcasts; cleared when the player presses /start again
+    // Skipped by later broadcasts; cleared when the player comes back to the bot
     if (unreachable.length > 0) {
-        await User.updateMany({ telegramId: { $in: unreachable } }, { $set: { botBlocked: true } })
+        await User.updateMany(
+            { telegramId: { $in: unreachable }, botBlocked: { $ne: true } },
+            { $set: { botBlocked: true, botBlockedAt: new Date() } }
+        )
             .catch(err => console.error('[Broadcast] could not mark unreachable players:', err.message));
     }
     return stats;
