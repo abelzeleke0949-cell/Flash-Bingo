@@ -239,11 +239,21 @@ const FREE_PASSING_LINE_INDICES = [
  */
 function buildRiggedSequence(cardNumbers, linesNeeded = 1) {
     // Call count range per room:
-    //   1-line (5/10 birr): 17–19  → 17 + rand(0..2)
+    //   1-line (5/10 birr): mostly 15–18, rarely 5 or 11
     //   2-line (30 birr):   28–38  → 28 + rand(0..10)
-    const totalCalls = linesNeeded === 2
-        ? 28 + Math.floor(Math.random() * 11)
-        : 17 + Math.floor(Math.random() * 3);
+    // Weighted pick for 1-line rooms:
+    //   5  → ~3%  (rare surprise fast win)
+    //   11 → ~4%  (rare mid-range)
+    //   15–18 → ~93% split equally (~23% each)
+    let totalCalls;
+    if (linesNeeded === 2) {
+        totalCalls = 28 + Math.floor(Math.random() * 11);
+    } else {
+        const r = Math.random();
+        if      (r < 0.03)              totalCalls = 5;
+        else if (r < 0.07)              totalCalls = 11;
+        else                            totalCalls = 15 + Math.floor(Math.random() * 4); // 15,16,17,18
+    }
 
     // All lines on the card — used to pick winning lines and screen fillers
     const ALL_LINES = [
@@ -301,14 +311,18 @@ function buildRiggedSequence(cardNumbers, linesNeeded = 1) {
     // ── 1-LINE PATH (5 / 10 birr) ────────────────────────────────────────────
     // Slot breakdown (totalCalls = 17–19):
     //   • 3 early must-calls  (always, from the winning FREE-passing line)
-    //   • 3–5 card fillers    (from bot's card, screened — winner shows 7–9
-    //                          marked cells, looks natural for a ~18-call game)
+    //   • 1–5 card fillers    (capped to available slots; at 5 calls only 1
+    //                          slot exists before the win number so 0–1 fillers;
+    //                          at 15–18 calls winner shows 7–9 marked cells)
     //   • remaining = neutrals (numbers NOT on the bot's card — spread across
     //                          the board so other cards also fill up)
     //   • 1 win number        (last slot, closes the line)
     if (linesNeeded === 1) {
-        // Step 1: pick 3–5 safe card fillers
-        const cardFillerTarget = 3 + Math.floor(Math.random() * 3); // 3,4,5
+        // Step 1: pick card fillers — target 3–5 but cap to slots available
+        // Available slots before win = totalCalls - 1 - earlyMustCall.length
+        const availableSlots = (totalCalls - 1) - earlyMustCall.length;
+        const rawTarget = 3 + Math.floor(Math.random() * 3); // 3,4,5
+        const cardFillerTarget = Math.min(rawTarget, availableSlots); // at N=5: max 1
         const eligibleCard = cardNumbers.filter(n => n !== 'FREE' && !mustCallSet.has(n));
         const cardPool = eligibleCard.slice();
         const cardFillers = [];
