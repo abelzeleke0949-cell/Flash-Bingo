@@ -2,6 +2,7 @@ const { EventEmitter } = require('events');
 const crypto = require('crypto');
 const Game = require('../models/Game');
 const User = require('../models/User');
+const RigSettings = require('../models/RigSettings');
 
 // Card-selection countdown before each round, in seconds (all rooms).
 // The robot fill timing in services/botManager.js is derived from this.
@@ -237,22 +238,11 @@ const FREE_PASSING_LINE_INDICES = [
  * @param {number}   linesNeeded  1 for 5/10 birr, 2 for 30 birr
  * @returns {{ sequence: string[], winNumber: string }}
  */
-function buildRiggedSequence(cardNumbers, linesNeeded = 1) {
-    // Call count range per room:
-    //   1-line (5/10 birr): mostly 10–15, rarely 5 or 8
-    //   2-line (30 birr):   28–38  → 28 + rand(0..10)
-    // Weighted pick for 1-line rooms:
-    //   5     → ~3%  (rare surprise fast win)
-    //   8     → ~4%  (rare short win)
-    //   10–15 → ~93% split equally (~15.5% each)
-    let totalCalls;
-    if (linesNeeded === 2) {
-        totalCalls = 28 + Math.floor(Math.random() * 11);
-    } else {
-        const r = Math.random();
-        if      (r < 0.03) totalCalls = 5;
-        else if (r < 0.07) totalCalls = 8;
-        else               totalCalls = 10 + Math.floor(Math.random() * 6); // 10,11,12,13,14,15
+function buildRiggedSequence(cardNumbers, linesNeeded = 1, totalCalls = null) {
+    // totalCalls is now passed in from startGame() after loading DB settings.
+    // If not provided (direct call in tests), fall back to a simple default.
+    if (totalCalls === null) {
+        totalCalls = linesNeeded === 2 ? 30 : 12;
     }
 
     // All lines on the card — used to pick winning lines and screen fillers
@@ -417,6 +407,48 @@ function buildRiggedSequence(cardNumbers, linesNeeded = 1) {
     return { sequence: [...firstN, winNumber], winNumber };
 }
 
+// Default rig settings — used when no DB document exists for a stake.
+// Matches the hardcoded values that were in buildRiggedSequence before
+// the admin-configurable settings were added.
+const RIG_DEFAULTS = {
+    5:  { commonMin: 10, commonMax: 15, rareValues: [{ calls: 5, weight: 3 }, { calls: 8, weight: 4 }] },
+    10: { commonMin: 10, commonMax: 15, rareValues: [{ calls: 5, weight: 3 }, { calls: 8, weight: 4 }] },
+    30: { commonMin: 28, commonMax: 38, rareValues: [] },
+};
+
+/**
+ * Load rig settings for a stake from the DB, falling back to RIG_DEFAULTS.
+ * Returns { commonMin, commonMax, rareValues }.
+ * Never throws — a DB failure just uses the defaults.
+ */
+async function loadRigSettings(stake) {
+    try {
+        const doc = await RigSettings.findOne({ stake }).lean();
+        if (doc) return { commonMin: doc.commonMin, commonMax: doc.commonMax, rareValues: doc.rareValues || [] };
+    } catch (err) {
+        console.error(`[RigSettings] Failed to load settings for stake ${stake}:`, err.message);
+    }
+    return RIG_DEFAULTS[stake] || { commonMin: 10, commonMax: 15, rareValues: [] };
+}
+
+/**
+ * Pick a total call count for this round from the loaded rig settings.
+ * rareValues: [{ calls, weight }] — each rare value's probability = weight / 100.
+ * Common range: commonMin..commonMax, uniform, with probability = (100 - sumRareWeights) / 100.
+ */
+function pickTotalCalls(settings) {
+    const { commonMin, commonMax, rareValues } = settings;
+    const r = Math.random() * 100;
+    let cumulative = 0;
+    for (const rv of rareValues) {
+        cumulative += rv.weight;
+        if (r < cumulative) return rv.calls;
+    }
+    // Common range — uniform across commonMin..commonMax
+    const range = Math.max(1, commonMax - commonMin + 1);
+    return commonMin + Math.floor(Math.random() * range);
+}
+
 // Every room sells cards 1..TOTAL_CARDS
 const TOTAL_CARDS = 500;
 // The one accepted spelling of a card number: a whole number 1..TOTAL_CARDS
@@ -562,10 +594,9 @@ class GameEngine extends EventEmitter {
 
         // ── RIGGED SEQUENCE (5 ብር, 10 ብር and 30 ብር rooms) ────────────────────
         // Pick one random bot card and build a sequence that completes the
-        // room's required lines within a randomly chosen call count:
-        //   5 / 10 birr (1 line):  5–15 calls
-        //   30 birr     (2 lines): 16–20 calls
-        // If no bots are present the round falls back to normal unlimited calling.
+        // room's required lines within a randomly chosen call count loaded
+        // from the DB (admin-configurable). Falls back to hardcoded defaults
+        // if no DB document exists for this stake.
         this.riggedSequence = null;
         if (this.stake === 5 || this.stake === 10 || this.stake === 30) {
             const botCards = game.cards.filter(c => c.ownerId && String(c.ownerId).startsWith('bot_'));
@@ -574,8 +605,10 @@ class GameEngine extends EventEmitter {
                 ? botCards[Math.floor(Math.random() * botCards.length)]
                 : null;
             if (botCard) {
-                const linesNeeded = linesRequiredFor(this.stake); // 1 for 5/10, 2 for 30
-                const rig = buildRiggedSequence(botCard.numbers, linesNeeded);
+                const linesNeeded  = linesRequiredFor(this.stake); // 1 for 5/10, 2 for 30
+                const rigSettings  = await loadRigSettings(this.stake);
+                const totalCalls   = pickTotalCalls(rigSettings);
+                const rig = buildRiggedSequence(botCard.numbers, linesNeeded, totalCalls);
                 this.riggedSequence = { remaining: [...rig.sequence], winNumber: rig.winNumber };
                 this.availableNumbers = []; // rigged sequence drives all calls
             }

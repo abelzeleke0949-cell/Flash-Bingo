@@ -1552,4 +1552,67 @@ router.get('/bot-profit-report', async (req, res) => {
     }
 });
 
+// ============================================
+// RIG SETTINGS (call-count ranges per room)
+// ============================================
+const RigSettings = require('../models/RigSettings');
+
+// Default settings per stake — used when no DB document exists yet
+const RIG_DEFAULTS = {
+    5:  { commonMin: 10, commonMax: 15, rareValues: [{ calls: 5, weight: 3 }, { calls: 8, weight: 4 }], commonWeight: 93 },
+    10: { commonMin: 10, commonMax: 15, rareValues: [{ calls: 5, weight: 3 }, { calls: 8, weight: 4 }], commonWeight: 93 },
+    30: { commonMin: 28, commonMax: 38, rareValues: [], commonWeight: 100 },
+};
+
+router.get('/rig-settings', async (req, res) => {
+    try {
+        const docs = await RigSettings.find({}).lean();
+        const byStake = {};
+        for (const doc of docs) byStake[doc.stake] = doc;
+        // Return one entry per known stake, falling back to defaults
+        const result = Object.entries(RIG_DEFAULTS).map(([stake, def]) => ({
+            stake: Number(stake),
+            ...(byStake[stake] || def),
+        }));
+        res.json({ settings: result });
+    } catch (err) {
+        res.status(500).json({ error: err.message });
+    }
+});
+
+router.post('/rig-settings/:stake', async (req, res) => {
+    try {
+        const stake = Number(req.params.stake);
+        if (![5, 10, 30].includes(stake)) {
+            return res.status(400).json({ error: 'Invalid stake. Must be 5, 10, or 30.' });
+        }
+        const { commonMin, commonMax, rareValues } = req.body;
+        if (typeof commonMin !== 'number' || typeof commonMax !== 'number' || commonMin < 1 || commonMax < commonMin) {
+            return res.status(400).json({ error: 'commonMin and commonMax must be positive numbers with min ≤ max.' });
+        }
+        if (!Array.isArray(rareValues)) {
+            return res.status(400).json({ error: 'rareValues must be an array.' });
+        }
+        for (const rv of rareValues) {
+            if (typeof rv.calls !== 'number' || typeof rv.weight !== 'number' || rv.calls < 1 || rv.weight < 0) {
+                return res.status(400).json({ error: 'Each rareValue must have calls >= 1 and weight >= 0.' });
+            }
+        }
+        const totalRareWeight = rareValues.reduce((s, rv) => s + rv.weight, 0);
+        if (totalRareWeight >= 100) {
+            return res.status(400).json({ error: 'Total rare weight must be less than 100.' });
+        }
+        const commonWeight = 100 - totalRareWeight;
+
+        const doc = await RigSettings.findOneAndUpdate(
+            { stake },
+            { stake, commonMin, commonMax, rareValues, commonWeight },
+            { upsert: true, new: true }
+        );
+        res.json({ success: true, settings: doc });
+    } catch (err) {
+        res.status(500).json({ error: err.message });
+    }
+});
+
 module.exports = router;

@@ -95,6 +95,11 @@ export default function App() {
   const [ludoDraft, setLudoDraft] = useState(null);
   const [ludoStatus, setLudoStatus] = useState('');
 
+  // Rig Settings tab: call-count ranges per room
+  const [rigSettings, setRigSettings] = useState(null);
+  const [rigDrafts, setRigDrafts] = useState({});
+  const [rigStatus, setRigStatus] = useState('');
+
   // Spin the wheel (also on the Rewards tab)
   const [wheelData, setWheelData] = useState(null);
   const [wheelDraft, setWheelDraft] = useState(null);
@@ -453,6 +458,18 @@ export default function App() {
         setLeftSelected(prev => prev.filter(id => shown.has(id)));
       } else if (tab === 'ludo') {
         applyLudoData(await apiFetch('/ludo'));
+      } else if (tab === 'rigSettings') {
+        const data = await apiFetch('/rig-settings');
+        setRigSettings(data.settings);
+        const drafts = {};
+        for (const s of data.settings) {
+          drafts[s.stake] = {
+            commonMin: String(s.commonMin),
+            commonMax: String(s.commonMax),
+            rareValues: s.rareValues.map(rv => ({ calls: String(rv.calls), weight: String(rv.weight) })),
+          };
+        }
+        setRigDrafts(drafts);
       } else if (tab === 'rewards') {
         const [rewards, wheel] = await Promise.all([apiFetch('/rewards'), apiFetch('/wheel')]);
         applyRewardsData(rewards);
@@ -1164,6 +1181,9 @@ export default function App() {
           </div>
           <div className={`nav-item ${activeTab === 'ludo' ? 'active' : ''}`} onClick={() => handleNavClick('ludo')}>
             <span className="nav-icon">🎲</span> Ludo
+          </div>
+          <div className={`nav-item ${activeTab === 'rigSettings' ? 'active' : ''}`} onClick={() => handleNavClick('rigSettings')}>
+            <span className="nav-icon">🎯</span> Rig Settings
           </div>
         </nav>
 
@@ -2960,6 +2980,115 @@ export default function App() {
             )}
           </div>
         )}
+        {activeTab === 'rigSettings' && (
+          <div className="glass-panel" style={{ padding: '32px', maxWidth: '750px' }}>
+            <h2 style={{ marginBottom: '8px' }}>🎯 Rig Settings — Call Count Ranges</h2>
+            <p style={{ color: 'var(--text-secondary)', marginBottom: '24px' }}>
+              Set how many numbers are called per round for each room. Changes take effect on the next round — no restart needed.
+            </p>
+
+            {!rigSettings && (
+              <button className="btn-primary" onClick={() => loadTabData('rigSettings')}>Load Settings</button>
+            )}
+
+            {rigSettings && Object.entries(rigDrafts).sort((a,b)=>a[0]-b[0]).map(([stake, draft]) => {
+              const stakeNum = Number(stake);
+              const totalRareWeight = draft.rareValues.reduce((s,rv)=>s+(Number(rv.weight)||0),0);
+              const commonWeight = 100 - totalRareWeight;
+
+              const updateDraft = (key, val) => setRigDrafts(prev => ({
+                ...prev,
+                [stake]: { ...prev[stake], [key]: val }
+              }));
+
+              const updateRare = (idx, key, val) => {
+                const updated = draft.rareValues.map((rv,i) => i===idx ? {...rv,[key]:val} : rv);
+                updateDraft('rareValues', updated);
+              };
+
+              const addRare = () => updateDraft('rareValues', [...draft.rareValues, { calls: '', weight: '' }]);
+              const removeRare = (idx) => updateDraft('rareValues', draft.rareValues.filter((_,i)=>i!==idx));
+
+              const handleSave = async (e) => {
+                e.preventDefault();
+                setRigStatus('⏳ Saving...');
+                try {
+                  await apiFetch(`/rig-settings/${stake}`, {
+                    method: 'POST',
+                    body: JSON.stringify({
+                      commonMin: Number(draft.commonMin),
+                      commonMax: Number(draft.commonMax),
+                      rareValues: draft.rareValues.map(rv=>({ calls: Number(rv.calls), weight: Number(rv.weight) }))
+                    })
+                  });
+                  setRigStatus(`✅ ${stake} birr room saved.`);
+                  setTimeout(() => setRigStatus(''), 3000);
+                } catch (err) {
+                  setRigStatus(`❌ ${err.message}`);
+                }
+              };
+
+              return (
+                <form key={stake} onSubmit={handleSave} style={{ marginBottom: '32px', paddingBottom: '24px', borderBottom: '1px solid rgba(255,255,255,0.08)' }}>
+                  <h3 style={{ marginBottom: '14px' }}>{stake} ብር Room ({stakeNum===30?'2 lines':'1 line'})</h3>
+
+                  <div style={{ display: 'flex', gap: '16px', flexWrap: 'wrap', marginBottom: '14px' }}>
+                    <label style={{ display:'flex', flexDirection:'column', gap:'6px' }}>
+                      Common Min Calls
+                      <input type="number" min="1" className="input-field" style={{ width: '130px' }}
+                        value={draft.commonMin} onChange={e=>updateDraft('commonMin',e.target.value)} />
+                    </label>
+                    <label style={{ display:'flex', flexDirection:'column', gap:'6px' }}>
+                      Common Max Calls
+                      <input type="number" min="1" className="input-field" style={{ width: '130px' }}
+                        value={draft.commonMax} onChange={e=>updateDraft('commonMax',e.target.value)} />
+                    </label>
+                    <div style={{ display:'flex', flexDirection:'column', gap:'6px', justifyContent:'flex-end' }}>
+                      <span style={{ color:'var(--text-secondary)', fontSize:'0.85rem' }}>Common weight</span>
+                      <span style={{ fontWeight:700, color: commonWeight<0?'var(--red)':'var(--emerald)' }}>{commonWeight}%</span>
+                    </div>
+                  </div>
+
+                  <div style={{ marginBottom: '10px', color:'var(--text-secondary)', fontSize:'0.9rem' }}>
+                    Rare values <span style={{ opacity:0.6 }}>(optional — specific call counts that appear occasionally)</span>
+                  </div>
+                  {draft.rareValues.map((rv,idx)=>(
+                    <div key={idx} style={{ display:'flex', gap:'10px', alignItems:'center', marginBottom:'8px' }}>
+                      <input type="number" min="1" placeholder="Calls" className="input-field" style={{ width:'100px' }}
+                        value={rv.calls} onChange={e=>updateRare(idx,'calls',e.target.value)} />
+                      <input type="number" min="0" max="99" placeholder="Weight %" className="input-field" style={{ width:'110px' }}
+                        value={rv.weight} onChange={e=>updateRare(idx,'weight',e.target.value)} />
+                      <span style={{ color:'var(--text-muted)', fontSize:'0.85rem' }}>%</span>
+                      <button type="button" className="btn-ghost" style={{ padding:'6px 10px' }} onClick={()=>removeRare(idx)}>✕</button>
+                    </div>
+                  ))}
+                  <button type="button" className="btn-ghost" style={{ marginBottom:'14px', fontSize:'0.85rem' }} onClick={addRare}>
+                    + Add rare value
+                  </button>
+
+                  {totalRareWeight >= 100 && (
+                    <div style={{ color:'var(--red)', marginBottom:'10px', fontSize:'0.9rem' }}>
+                      ⚠️ Total rare weight is {totalRareWeight}% — must be less than 100%.
+                    </div>
+                  )}
+
+                  <div>
+                    <button type="submit" className="btn-primary" disabled={totalRareWeight>=100}>
+                      💾 Save {stake} birr settings
+                    </button>
+                  </div>
+                </form>
+              );
+            })}
+
+            {rigStatus && (
+              <div style={{ marginTop:'16px', padding:'12px 16px', borderRadius:'10px', background:'rgba(0,0,0,0.3)', fontWeight:600 }}>
+                {rigStatus}
+              </div>
+            )}
+          </div>
+        )}
+
       </main>
 
       {/* BALANCE ADJUSTMENT MODAL */}
