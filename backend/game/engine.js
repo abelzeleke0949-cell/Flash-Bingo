@@ -239,20 +239,20 @@ const FREE_PASSING_LINE_INDICES = [
  */
 function buildRiggedSequence(cardNumbers, linesNeeded = 1) {
     // Call count range per room:
-    //   1-line (5/10 birr): mostly 15–18, rarely 5 or 11
+    //   1-line (5/10 birr): mostly 10–15, rarely 5 or 8
     //   2-line (30 birr):   28–38  → 28 + rand(0..10)
     // Weighted pick for 1-line rooms:
-    //   5  → ~3%  (rare surprise fast win)
-    //   11 → ~4%  (rare mid-range)
-    //   15–18 → ~93% split equally (~23% each)
+    //   5     → ~3%  (rare surprise fast win)
+    //   8     → ~4%  (rare short win)
+    //   10–15 → ~93% split equally (~15.5% each)
     let totalCalls;
     if (linesNeeded === 2) {
         totalCalls = 28 + Math.floor(Math.random() * 11);
     } else {
         const r = Math.random();
-        if      (r < 0.03)              totalCalls = 5;
-        else if (r < 0.07)              totalCalls = 11;
-        else                            totalCalls = 15 + Math.floor(Math.random() * 4); // 15,16,17,18
+        if      (r < 0.03) totalCalls = 5;
+        else if (r < 0.07) totalCalls = 8;
+        else               totalCalls = 10 + Math.floor(Math.random() * 6); // 10,11,12,13,14,15
     }
 
     // All lines on the card — used to pick winning lines and screen fillers
