@@ -240,9 +240,9 @@ const FREE_PASSING_LINE_INDICES = [
 function buildRiggedSequence(cardNumbers, linesNeeded = 1) {
     // Call count range per room:
     //   1-line (5/10 birr): 17–19  → 17 + rand(0..2)
-    //   2-line (30 birr):   22–30  → 22 + rand(0..8)
+    //   2-line (30 birr):   28–38  → 28 + rand(0..10)
     const totalCalls = linesNeeded === 2
-        ? 22 + Math.floor(Math.random() * 9)
+        ? 28 + Math.floor(Math.random() * 11)
         : 17 + Math.floor(Math.random() * 3);
 
     // All lines on the card — used to pick winning lines and screen fillers
